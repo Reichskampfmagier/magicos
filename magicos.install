@@ -1,0 +1,20 @@
+# Службы пакет не включает (так принято в Arch) — только подсказывает.
+
+post_install() {
+	cat <<'MSG'
+==> MagicOS: Wi-Fi is run by iwd, everything else by NetworkManager.
+    Turn on iwd and stop wpa_supplicant (NetworkManager no longer needs it for Wi-Fi):
+      sudo systemctl enable --now iwd
+      sudo systemctl mask --now wpa_supplicant
+      sudo systemctl restart NetworkManager
+==> clock: systemctl --user enable --now magicos-clockd
+    sway reads /etc/sway/config.d only if your config includes it: include /etc/sway/config.d/*
+MSG
+}
+
+post_upgrade() {
+	cat <<'MSG'
+==> MagicOS: restart the graphical layer to use the new version:
+      systemctl --user restart magicos-shell
+MSG
+}

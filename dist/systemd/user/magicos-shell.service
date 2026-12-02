@@ -1,0 +1,13 @@
+# Графический слой MagicOS: quickshell с конфигом /etc/xdg/quickshell/magicos. Один процесс на весь сеанс —
+# поэтому круговое меню раскладок появляется сразу. Запускает его правило sway при входе
+# (/etc/sway/config.d/60-magicos-shell.conf). Упал — systemd поднимает снова.
+[Unit]
+Description=MagicOS graphical layer (quickshell)
+StartLimitIntervalSec=120
+StartLimitBurst=30
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/qs -p /etc/xdg/quickshell/magicos
+Restart=always
+RestartSec=2

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- MagicOS wifi: показать сохранённый пароль Wi-Fi. Помощник
+     /usr/lib/magicos/wifi-pass запускается через pkexec; auth_admin, а не
+     auth_admin_keep — пароль системы спрашивается каждый раз. -->
+<policyconfig>
+  <vendor>MagicOS</vendor>
+  <action id="org.magicos.wifi.show-password">
+    <description>Show a saved Wi-Fi password</description>
+    <message>Authentication is required to show a saved Wi-Fi password</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/wifi-pass</annotate>
+  </action>
+</policyconfig>

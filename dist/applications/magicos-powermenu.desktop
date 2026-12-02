@@ -1,0 +1,11 @@
+# powermenu MagicOS: своё окно magicos-powermenu (служба magicos-powermenu), как по win+o. Лаунчер запускает его,
+# только когда окна нет (id файла — app_id окна), поэтому --toggle здесь только открывает.
+[Desktop Entry]
+Type=Application
+Name=powermenu
+Comment=Shutdown, reboot, sleep, logout, updates
+Keywords=power;shutdown;reboot;sleep;logout;update;питание;выключение;перезагрузка;сон;обновление;
+Exec=powermenu --toggle
+Terminal=false
+Categories=System;
+X-MagicOS-Mode=full

@@ -1,0 +1,2 @@
+# Пользователь обновлялки базы стран (magicos-geoip-update.service).
+u magicos-geoip - "MagicOS GeoIP updater" /var/lib/magicos-geoip

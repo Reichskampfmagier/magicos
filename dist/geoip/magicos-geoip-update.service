@@ -1,0 +1,41 @@
+# MagicOS: база «IP → страна» DB-IP Lite для карты на вкладке vpn (wifi).
+# Запускает таймер magicos-geoip-update.timer; что и когда качать, решает
+# сама программа (/usr/lib/magicos/geoip-update).
+[Unit]
+Description=Update MagicOS IP-to-country database (DB-IP Lite)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/magicos/geoip-update
+
+# Свой пользователь из sysusers, а не DynamicUser: папка DynamicUser
+# закрыта от других, а базу читают все, кто открывает карту.
+User=magicos-geoip
+Group=magicos-geoip
+StateDirectory=magicos-geoip
+StateDirectoryMode=0755
+UMask=0022
+
+# Только сеть и своя папка.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

@@ -1,0 +1,3 @@
+# MagicOS neugier-guard (утилита intrusive, графический слой — NeugierGuard.qml):
+# проверка пароля системы, когда за ПК сели после простоя. Как у i3lock и vlock.
+auth include system-auth

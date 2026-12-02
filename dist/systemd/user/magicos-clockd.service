@@ -1,0 +1,15 @@
+# Служба таймеров, будильников, секундомеров и событий календаря MagicOS. Работает с входа в систему, чтобы то,
+# что сработало, пока компьютер был выключен или спал, сработало сразу, даже если окно clock не открыто.
+# Включается один раз: systemctl --user enable magicos-clockd. Без этого её запустит D-Bus, когда окно clock
+# первый раз обратится к org.magicos.Clock. Состояние — в ~/.local/state/magicos/clock.json.
+[Unit]
+Description=MagicOS clock: timers, alarms, stopwatches and calendar events
+
+[Service]
+Type=dbus
+BusName=org.magicos.Clock
+ExecStart=/usr/bin/magicos-clockd
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+# volume MagicOS: своё окно magicos-volume (служба magicos-volume), как по win+shift+v. Лаунчер запускает его,
+# только когда окна нет (id файла — app_id окна), поэтому --toggle здесь только открывает.
+[Desktop Entry]
+Type=Application
+Name=volume
+Comment=Sound: volume, devices, apps
+Keywords=sound;audio;volume;speakers;headphones;microphone;mixer;звук;громкость;динамики;наушники;микрофон;
+Exec=volume --toggle
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+X-MagicOS-Mode=full

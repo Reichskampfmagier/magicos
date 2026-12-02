@@ -1,0 +1,13 @@
+# Вскоре после загрузки и раз в день. Качает geoip-update, только если
+# базы нет или она старше недели — остальные запуски ничего не делают.
+[Unit]
+Description=Update MagicOS IP-to-country database
+
+[Timer]
+OnBootSec=2min
+OnCalendar=daily
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

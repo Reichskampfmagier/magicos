@@ -1,0 +1,11 @@
+# Часы MagicOS: своё окно magicos-clock (служба magicos-clock), как по win+w. --show только открывает, не закрывает.
+# Id файла (magicos-clock) — app_id окна: лаунчер узнаёт, что часы уже открыты, и переключает на них.
+[Desktop Entry]
+Type=Application
+Name=clock
+Comment=Time, timers, alarms, calendar, stopwatches
+Keywords=time;timer;alarm;calendar;stopwatch;часы;таймер;будильник;календарь;секундомер;
+Exec=magicos-clock --show
+Terminal=false
+Categories=Utility;Clock;
+X-MagicOS-Mode=full

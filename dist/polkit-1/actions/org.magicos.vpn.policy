@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- MagicOS wifi, вкладка vpn: помощник /usr/lib/magicos/vpn-conf через
+     pkexec. Правило выбирается по первому аргументу помощника (exec.argv1).
+     Список подключений — без пароля, только в своей активной сессии: это
+     имена и серверы, без ключей. Добавить и удалить — с паролем системы
+     каждый раз (auth_admin, не auth_admin_keep). Автозапуск при загрузке —
+     с паролем; без пароля его разрешает группе wheel правило
+     rules.d/50-magicos-vpn.rules. -->
+<policyconfig>
+  <vendor>MagicOS</vendor>
+  <action id="org.magicos.vpn.list">
+    <description>List MagicOS VPN connections</description>
+    <message>Authentication is required to list VPN connections</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/vpn-conf</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">list</annotate>
+  </action>
+  <action id="org.magicos.vpn.add">
+    <description>Add a VPN connection</description>
+    <message>Authentication is required to add a VPN connection</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/vpn-conf</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">add</annotate>
+  </action>
+  <action id="org.magicos.vpn.delete">
+    <description>Delete a VPN connection</description>
+    <message>Authentication is required to delete a VPN connection</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/vpn-conf</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">delete</annotate>
+  </action>
+  <action id="org.magicos.vpn.autostart">
+    <description>Choose the VPN connection started at boot</description>
+    <message>Authentication is required to choose the VPN connection started at boot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/vpn-conf</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">autostart</annotate>
+  </action>
+</policyconfig>

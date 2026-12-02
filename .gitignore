@@ -1,0 +1,19 @@
+# Сборка
+bin/
+
+# Собранные программы в корне (если собраны без -o bin/...)
+/mnt
+/wifi
+/vpn-conf
+/clock
+/layouttool
+/map
+
+# Go: тесты и профили
+*.test
+*.out
+
+# makepkg
+/src/
+/pkg/
+*.pkg.tar.*

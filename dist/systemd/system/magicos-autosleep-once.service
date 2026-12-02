@@ -1,0 +1,9 @@
+# MagicOS powermenu: автосон «только в этот раз». Запускает помощник
+# power-conf autosleep once при выходе из системы: служба один раз усыпляет
+# компьютер, когда в системе никого нет 30 секунд, и завершается, как только
+# человек вернулся (компьютер проснулся или открылась сессия).
+[Unit]
+Description=MagicOS powermenu: sleep after logout, only this time
+
+[Service]
+ExecStart=/usr/lib/magicos/power-conf autosleep-watch once

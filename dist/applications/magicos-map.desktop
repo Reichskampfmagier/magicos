@@ -1,0 +1,11 @@
+# Карта MagicOS: полноэкранная утилита в окне kitty. Id файла (magicos-map) — и app_id окна: лаунчер (launch)
+# открывает программы с Terminal=true в kitty с app_id = id и по нему узнаёт, что карта уже открыта.
+[Desktop Entry]
+Type=Application
+Name=map
+Comment=Offline map
+Keywords=osm;карта;
+Exec=map
+Terminal=true
+Categories=Utility;Maps;
+X-MagicOS-Mode=full

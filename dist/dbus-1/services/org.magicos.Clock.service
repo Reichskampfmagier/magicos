@@ -1,0 +1,5 @@
+# Запуск службы таймеров по первому обращению: D-Bus просит systemd.
+[D-BUS Service]
+Name=org.magicos.Clock
+Exec=/bin/false
+SystemdService=magicos-clockd.service

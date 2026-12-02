@@ -1,0 +1,122 @@
+#!/bin/sh
+# MagicOS VPN: килл-свич для wg-quick. Конфиги MagicOS вызывают его сами:
+#   PostUp  = /usr/lib/magicos/vpn-killswitch up %i
+#   PreDown = /usr/lib/magicos/vpn-killswitch down %i
+#
+# Пока туннель поднят, наружу (IPv4 и IPv6) уходит только:
+#   - то, что идёт через туннель, и сами пакеты туннеля (метка wg-quick);
+#   - трафик к самой машине (loopback, свои адреса);
+#   - трафик к виртуальным машинам libvirt (мосты virbr*): DHCP, DNS,
+#     доступ к ним с хоста;
+#   - DHCP и обнаружение соседей IPv6 в локальной сети — без них Wi-Fi
+#     потеряет адрес и туннель упадёт.
+# Остальное отвергается сразу (REJECT), а не теряется молча.
+#
+# Виртуальные машины: их трафик идёт в интернет только через туннель
+# (с маскарадингом и подгонкой MSS под MTU туннеля); всё, что от них ушло
+# бы мимо туннеля, отвергается. Входящие из туннеля — только ответы:
+# сервер VPN не может сам открыть соединение к виртуальным машинам.
+#
+# Все правила — в своих цепочках MAGICOS-*-<интерфейс>; down убирает их
+# целиком и никогда не падает: иначе wg-quick не опустит туннель.
+# Если up не удался, он убирает за собой всё, и wg-quick туннель не
+# поднимает — без защиты подключение не работает.
+
+set -u
+
+usage() {
+	echo "usage: vpn-killswitch up|down INTERFACE" >&2
+	exit 2
+}
+
+[ $# -eq 2 ] || usage
+act=$1
+ifc=$2
+case $ifc in
+'' | *[!A-Za-z0-9_.=+-]*) usage ;;
+esac
+[ ${#ifc} -le 15 ] || usage
+
+out=MAGICOS-O-$ifc   # OUTPUT: что машине можно отправлять
+fwd=MAGICOS-F-$ifc   # FORWARD: виртуальные машины
+nat=MAGICOS-N-$ifc   # nat POSTROUTING: маскарадинг в туннель
+mss=MAGICOS-M-$ifc   # mangle FORWARD: MSS под MTU туннеля
+vm='virbr+'          # мосты libvirt
+
+# unhook IPTABLES TABLE CHAIN OURS — убрать все переходы из CHAIN в OURS и саму OURS.
+unhook() {
+	while $1 -w -t "$2" -D "$3" -j "$4" 2>/dev/null; do :; done
+	$1 -w -t "$2" -F "$4" 2>/dev/null
+	$1 -w -t "$2" -X "$4" 2>/dev/null
+	return 0
+}
+
+down() {
+	for t in iptables ip6tables; do
+		unhook "$t" filter OUTPUT "$out"
+		unhook "$t" filter FORWARD "$fwd"
+		unhook "$t" nat POSTROUTING "$nat"
+		unhook "$t" mangle FORWARD "$mss"
+	done
+	return 0
+}
+
+up() {
+	mark=$(wg show "$ifc" fwmark) || return 1
+	case $mark in
+	'' | off)
+		echo "vpn-killswitch: $ifc has no fwmark — AllowedIPs must be 0.0.0.0/0, ::/0" >&2
+		return 1
+		;;
+	esac
+
+	for t in iptables ip6tables; do
+		# Машина.
+		$t -w -N "$out" &&
+			$t -w -A "$out" -o "$ifc" -j RETURN &&
+			$t -w -A "$out" -m mark --mark "$mark" -j RETURN &&
+			$t -w -A "$out" -m addrtype --dst-type LOCAL -j RETURN &&
+			$t -w -A "$out" -o "$vm" -j RETURN || return 1
+		if [ "$t" = iptables ]; then
+			$t -w -A "$out" -p udp --sport 68 --dport 67 -j RETURN || return 1
+		else
+			for type in router-solicitation neighbour-solicitation neighbour-advertisement; do
+				$t -w -A "$out" -p ipv6-icmp --icmpv6-type "$type" -j RETURN || return 1
+			done
+			$t -w -A "$out" -p udp --sport 546 --dport 547 -j RETURN || return 1
+		fi
+		$t -w -A "$out" -j REJECT &&
+			$t -w -I OUTPUT 1 -j "$out" || return 1
+
+		# Виртуальные машины.
+		$t -w -N "$fwd" &&
+			$t -w -A "$fwd" -i "$ifc" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT &&
+			$t -w -A "$fwd" -i "$vm" -o "$ifc" -j ACCEPT &&
+			$t -w -A "$fwd" -i "$vm" ! -o "$vm" -j REJECT &&
+			$t -w -I FORWARD 1 -j "$fwd" || return 1
+		$t -w -t nat -N "$nat" &&
+			$t -w -t nat -A "$nat" -o "$ifc" -j MASQUERADE &&
+			$t -w -t nat -A POSTROUTING -j "$nat" || return 1
+		$t -w -t mangle -N "$mss" &&
+			$t -w -t mangle -A "$mss" -o "$ifc" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu &&
+			$t -w -t mangle -A FORWARD -j "$mss" || return 1
+	done
+	return 0
+}
+
+case $act in
+up)
+	down # остатки прошлого раза (туннель упал без PreDown)
+	if ! up; then
+		echo "vpn-killswitch: could not set up the kill switch for $ifc" >&2
+		down
+		exit 1
+	fi
+	;;
+down)
+	down
+	;;
+*)
+	usage
+	;;
+esac

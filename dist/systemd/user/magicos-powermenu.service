@@ -1,0 +1,10 @@
+# Окно powermenu MagicOS: терминал 81×21 с меню в рамке. Размер — под самую длинную цепочку и самый высокий блок
+# меню (это проверяет TestWindowFits в cmd/powermenu). Открывает и закрывает его win+o (правило sway,
+# powermenu --toggle). Окно одно: если оно уже открыто, повторный запуск ничего не делает. Плавающим и по центру
+# экрана его делает правило sway (/etc/sway/config.d/50-magicos-powermenu.conf).
+[Unit]
+Description=MagicOS powermenu window
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-powermenu -o remember_window_size=no -o initial_window_width=81c -o initial_window_height=21c /usr/bin/powermenu --window

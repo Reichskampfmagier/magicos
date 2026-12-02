@@ -1,0 +1,11 @@
+# wifi MagicOS: своё окно magicos-wifi (служба magicos-wifi). Лаунчер запускает его, только когда окна нет
+# (id файла — app_id окна), поэтому --toggle здесь только открывает.
+[Desktop Entry]
+Type=Application
+Name=wifi
+Comment=Wi-Fi networks and VPN
+Keywords=wifi;wi-fi;wireless;network;vpn;wireguard;сеть;вайфай;интернет;
+Exec=wifi --toggle
+Terminal=false
+Categories=System;Network;
+X-MagicOS-Mode=full

@@ -1,0 +1,14 @@
+# Окно часов MagicOS: терминал 80×20 с часами. Его открывает win+w (правило sway) и служба clockd, когда что-то
+# сработало. Окно одно: если оно уже открыто, повторный запуск ничего не делает. Если графическая сессия ещё не
+# поднялась (сработало сразу после входа), systemd пробует снова. Плавающим окно делает правило sway
+# (/etc/sway/config.d/50-magicos-clock.conf), на своё место — ставит себя само (--place).
+[Unit]
+Description=MagicOS clock window
+StartLimitIntervalSec=120
+StartLimitBurst=30
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-clock -o remember_window_size=no -o initial_window_width=80c -o initial_window_height=20c /usr/bin/magicos-clock --place
+Restart=on-failure
+RestartSec=3

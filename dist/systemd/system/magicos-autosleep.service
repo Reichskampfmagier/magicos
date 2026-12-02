@@ -1,0 +1,12 @@
+# MagicOS powermenu: автосон «всегда». Когда в системе нет ни одной сессии
+# человека 30 секунд, усыпляет компьютер; после пробуждения считает заново.
+# Включает и выключает powermenu (помощник power-conf autosleep always|off).
+[Unit]
+Description=MagicOS powermenu: sleep after logout
+
+[Service]
+ExecStart=/usr/lib/magicos/power-conf autosleep-watch always
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# Окно wifi MagicOS: терминал 124×24 с wifi в рамке. Ширина — чтобы на вкладке vpn рядом со списком влезала
+# карта, высота — чтобы под линией с вкладками влезали карта и подпись под ней (это проверяет TestWindowFits
+# в cmd/wifi). Открывает и закрывает его wifi --toggle. Окно одно: если оно уже открыто, повторный запуск ничего
+# не делает. Плавающим и по центру экрана его делает правило sway (/etc/sway/config.d/50-magicos-wifi.conf).
+[Unit]
+Description=MagicOS wifi window
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-wifi -o remember_window_size=no -o initial_window_width=124c -o initial_window_height=24c /usr/bin/wifi --window

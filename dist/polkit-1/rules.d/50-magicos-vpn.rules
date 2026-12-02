@@ -1,0 +1,28 @@
+// MagicOS wifi, вкладка vpn: включать и выключать подключение WireGuard
+// (службу wg-quick@<имя>) и выбирать, какое запускать при загрузке, — без
+// пароля, как Wi-Fi. Только пользователю группы wheel в своей активной
+// локальной сессии:
+//   - start и stop — только службы wg-quick@; остальное — как решает
+//     systemd (с паролем);
+//   - автозапуск — помощник vpn-conf autostart (org.magicos.vpn.autostart):
+//     он сам трогает только службы подключений MagicOS. Право systemd на
+//     enable (manage-unit-files) этим правилом не даётся — его не сузить
+//     до одной службы.
+polkit.addRule(function(action, subject) {
+	if (!subject.local || !subject.active || !subject.isInGroup("wheel")) {
+		return polkit.Result.NOT_HANDLED;
+	}
+	if (action.id == "org.magicos.vpn.autostart") {
+		return polkit.Result.YES;
+	}
+	if (action.id != "org.freedesktop.systemd1.manage-units") {
+		return polkit.Result.NOT_HANDLED;
+	}
+	var unit = action.lookup("unit");
+	var verb = action.lookup("verb");
+	if (unit && /^wg-quick@[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}\.service$/.test(unit) &&
+		(verb == "start" || verb == "stop")) {
+		return polkit.Result.YES;
+	}
+	return polkit.Result.NOT_HANDLED;
+});

@@ -1,0 +1,28 @@
+// MagicOS powermenu — без пароля, только пользователю группы wheel в своей
+// активной локальной сессии:
+//   - автосон после выхода (помощник power-conf autosleep);
+//   - отменить отложенное действие с обновлением: остановить таймер
+//     magicos-power-*.timer и убрать упавшую службу (reset-failed).
+//     Остановить саму службу — то есть прервать идущий pacman — правило не
+//     разрешает. Назначить действие с обновлением — всегда с паролем: служба
+//     запускает pacman от root.
+polkit.addRule(function(action, subject) {
+	if (!subject.local || !subject.active || !subject.isInGroup("wheel")) {
+		return polkit.Result.NOT_HANDLED;
+	}
+	if (action.id == "org.magicos.power.autosleep") {
+		return polkit.Result.YES;
+	}
+	if (action.id != "org.freedesktop.systemd1.manage-units") {
+		return polkit.Result.NOT_HANDLED;
+	}
+	var unit = action.lookup("unit");
+	var verb = action.lookup("verb");
+	if (unit && /^magicos-power-[a-z-]+\.timer$/.test(unit) && verb == "stop") {
+		return polkit.Result.YES;
+	}
+	if (unit && /^magicos-power-[a-z-]+\.service$/.test(unit) && verb == "reset-failed") {
+		return polkit.Result.YES;
+	}
+	return polkit.Result.NOT_HANDLED;
+});

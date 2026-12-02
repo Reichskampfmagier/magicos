@@ -1,0 +1,11 @@
+# Окно volume MagicOS: терминал 124×24 с volume в рамке. Ширина — чтобы рядом с таблицей устройств влезали
+# шкала громкости и индикатор уровня, высота — чтобы под линией вкладок списка было десять строк (размер
+# проверяет TestWindowFits в cmd/volume). Открывает и закрывает его volume --toggle (win+shift+v). Окно одно:
+# если оно уже открыто, повторный запуск ничего не делает. Плавающим и по центру экрана его делает правило
+# sway (/etc/sway/config.d/50-magicos-volume.conf).
+[Unit]
+Description=MagicOS volume window
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-volume -o remember_window_size=no -o initial_window_width=124c -o initial_window_height=24c /usr/bin/volume --window
