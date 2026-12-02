@@ -17,3 +17,5 @@ bin/
 /src/
 /pkg/
 *.pkg.tar.*
+/keyring/src/
+/keyring/pkg/

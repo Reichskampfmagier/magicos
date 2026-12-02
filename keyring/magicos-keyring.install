@@ -1,0 +1,18 @@
+# Доверие ключу подписи MagicOS: pacman-key берёт ключи из /usr/share/pacman/keyrings/magicos*
+# (как у archlinux-keyring). Связки ключей pacman ещё нет (pacman-key --init не запускали) — ничего не делаем.
+
+populate_magicos() {
+	if usr/bin/pacman-key -l >/dev/null 2>&1; then
+		usr/bin/pacman-key --populate magicos
+	fi
+}
+
+post_install() {
+	if [ -x usr/bin/pacman-key ]; then
+		populate_magicos
+	fi
+}
+
+post_upgrade() {
+	populate_magicos
+}
