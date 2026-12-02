@@ -217,7 +217,7 @@ func TestRadialMax(t *testing.T) {
 }
 
 func TestWinSpace(t *testing.T) {
-	if !strings.Contains(layoutConf(catalog(t)[:1], true), "bindsym --no-repeat --to-code Mod4+space nop magicos-layoutmenu open\nbindsym --release Mod4+space nop magicos-layoutmenu release") {
+	if !strings.Contains(layoutConf(catalog(t)[:1], true), "bindsym --no-repeat --no-warn --to-code Mod4+space nop magicos-layoutmenu open\nbindsym --release Mod4+space nop magicos-layoutmenu release") {
 		t.Error("radial on: win+space must open the menu")
 	}
 	if !strings.Contains(layoutConf(catalog(t)[:1], false), "xkb_switch_layout next") {

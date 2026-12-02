@@ -53,11 +53,13 @@ func layoutConf(ls []layout, radial bool) string {
 // отпускание — выбор (а если меню не успело появиться — следующая
 // раскладка, как без меню). --no-repeat:
 // без него sway, пока клавиши зажаты, повторяет сигнал с частотой
-// автоповтора. Выключено — следующая раскладка.
+// автоповтора. --no-warn: эта строка заменяет win+space из
+// 50-magicos-layout.conf, и без флага sway при каждой перезагрузке
+// показывает об этом предупреждение. Выключено — следующая раскладка.
 func winSpace(radial bool) []string {
 	if radial {
 		return []string{
-			"bindsym --no-repeat --to-code Mod4+space nop magicos-layoutmenu open",
+			"bindsym --no-repeat --no-warn --to-code Mod4+space nop magicos-layoutmenu open",
 			"bindsym --release Mod4+space nop magicos-layoutmenu release",
 		}
 	}
