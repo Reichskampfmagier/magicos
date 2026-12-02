@@ -44,9 +44,9 @@ Scope {
 
 	readonly property var ng: Intrusive.neugierGuard
 	readonly property bool enabled: ng.enabled === true // по умолчанию выключена
-	readonly property int armAfter: ng.armAfter > 0 ? ng.armAfter : 10 * 60
+	readonly property int armAfter: ng.armAfter > 0 ? ng.armAfter : 20 * 60
 	readonly property bool silent: ng.silent === true
-	readonly property int wait: ng.wait > 0 ? ng.wait : 5
+	readonly property int wait: ng.wait > 0 ? ng.wait : 10
 
 	readonly property int authFor: 30 // секунд на пароль в меню
 

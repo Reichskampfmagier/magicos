@@ -164,7 +164,7 @@ func TestGuard(t *testing.T) {
 	m = press(m, '9')
 	m = press(m, tea.KeyEnter) // wait window 9s
 	c, _ := readConf(f.conf)
-	if g := c.NeugierGuard; !g.Enabled || !g.Silent || g.Wait != 9 || g.ArmAfter != 10*60 {
+	if g := c.NeugierGuard; !g.Enabled || !g.Silent || g.Wait != 9 || g.ArmAfter != 20*60 {
 		t.Fatalf("guard = %+v", g)
 	}
 	if s, _ := f.load(); s.running[neugierGuard] {
@@ -262,8 +262,8 @@ func TestPowermenuSign(t *testing.T) {
 	m = press(m, tea.KeyEnter)
 	m = press(m, '-')
 	m = press(m, tea.KeyEnter)
-	if c, _ := readConf(f.conf); c.SleepSaver.PowermenuAt != -30*60 {
-		t.Fatalf("powermenuAt = %d, want -1800", c.SleepSaver.PowermenuAt)
+	if c, _ := readConf(f.conf); c.SleepSaver.PowermenuAt != -5*60 {
+		t.Fatalf("powermenuAt = %d, want -300", c.SleepSaver.PowermenuAt)
 	}
 }
 
@@ -285,7 +285,7 @@ func TestNightLight(t *testing.T) {
 	m = press(m, '3')
 	m = press(m, tea.KeyEnter)
 	c, _ := readConf(f.conf)
-	if n := c.SleepSaver.Night; n.Temp != 2700 || n.Start != -3*3600 || n.Full != -30*60 || n.Day != 7*60 || n.Enabled {
+	if n := c.SleepSaver.Night; n.Temp != 2700 || n.Start != -(3*3600+40*60) || n.Full != -20*60 || n.Day != 6*60 || !n.Enabled {
 		t.Fatalf("night = %+v", n)
 	}
 	m = press(m, tea.KeyEnter)
@@ -348,13 +348,13 @@ func TestPreview(t *testing.T) {
 	g := &fakeGamma{}
 	mm, _ := m.Update(gammaMsg{g: g})
 	m = mm.(model)
-	if g.temp != 3400 {
-		t.Fatalf("gamma = %d, want 3400", g.temp)
+	if g.temp != 3500 {
+		t.Fatalf("gamma = %d, want 3500", g.temp)
 	}
-	m = press(m, tea.KeyDown) // 3300
+	m = press(m, tea.KeyDown) // 3400
 	b, err := os.ReadFile(f.previewFile)
 	var p struct{ Temp int }
-	if err != nil || json.Unmarshal(b, &p) != nil || p.Temp != 3300 || g.temp != 3300 {
+	if err != nil || json.Unmarshal(b, &p) != nil || p.Temp != 3400 || g.temp != 3400 {
 		t.Fatalf("preview file %s (%v), gamma %d", b, err, g.temp)
 	}
 	m = press(m, tea.KeyRight)
@@ -386,8 +386,7 @@ func TestLogoutRows(t *testing.T) {
 		t.Fatal("cancel logout must turn off at once")
 	}
 	m = press(m, tea.KeyDown)
-	m = press(m, tea.KeyEnter)
-	m = press(m, tea.KeyUp) // on
+	m = press(m, tea.KeyEnter) // уже on — по умолчанию
 	m = press(m, tea.KeyRight)
 	m = press(m, tea.KeyRight) // минуты
 	m = press(m, '4')

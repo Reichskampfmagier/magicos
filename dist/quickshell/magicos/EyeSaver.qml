@@ -27,9 +27,9 @@ Scope {
 
 	readonly property var es: Intrusive.eyeSaver
 	readonly property bool enabled: es.enabled === true // по умолчанию выключен
-	readonly property int warnAfter: es.warnAfter > 0 ? es.warnAfter : 45 * 60 // секунд
+	readonly property int warnAfter: es.warnAfter > 0 ? es.warnAfter : 15 * 60 // секунд
 	readonly property int idleReset: es.idleReset > 0 ? es.idleReset : 5 * 60
-	readonly property int lockFor: es.lockFor > 0 ? es.lockFor : 60
+	readonly property int lockFor: es.lockFor > 0 ? es.lockFor : 20
 
 	// guarded — охрана neugier-guard взведена: работу не считаем, отсчёт
 	// с нуля, рамки нет (задаёт shell.qml).

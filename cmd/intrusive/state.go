@@ -90,16 +90,16 @@ type guardConf struct {
 	Wait     int  `json:"wait"`     // окно ожидания: за ПК сели — успеть нажать win+q
 }
 
-// defaults — настройки, пока файла нет: все помощники выключены. Такие
-// же — в EyeSaver.qml, SleepSaver.qml и NeugierGuard.qml.
+// defaults — настройки, пока файла нет: все помощники выключены, а включённые внутри sleep-saver idle logout и
+// night light заработают, как только его включат. Такие же — в EyeSaver.qml, SleepSaver.qml и NeugierGuard.qml.
 func defaults() settings {
 	return settings{
-		EyeSaver: eyeConf{WarnAfter: 45 * 60, IdleReset: 5 * 60, LockFor: 60},
+		EyeSaver: eyeConf{WarnAfter: 15 * 60, IdleReset: 5 * 60, LockFor: 20},
 		SleepSaver: sleepConf{
-			WarnBefore: 30 * 60, PowermenuAt: 30 * 60, IdleLogout: idleConf{After: 15 * 60},
-			Night: nightConf{Temp: 3400, Start: -2 * 3600, Full: -30 * 60, Day: 7 * 60},
+			WarnBefore: 30 * 60, PowermenuAt: 5 * 60, IdleLogout: idleConf{Enabled: true, After: 10 * 60},
+			Night: nightConf{Enabled: true, Temp: 3500, Start: -40 * 60, Full: -20 * 60, Day: 6 * 60},
 		},
-		NeugierGuard: guardConf{ArmAfter: 10 * 60, Wait: 5},
+		NeugierGuard: guardConf{ArmAfter: 20 * 60, Wait: 10},
 	}
 }
 

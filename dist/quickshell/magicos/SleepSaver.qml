@@ -60,7 +60,7 @@ Scope {
 	readonly property var nl: ss.nightLight || ({})
 	readonly property bool enabled: ss.enabled === true // по умолчанию выключен
 	readonly property int warnBefore: ss.warnBefore > 0 ? ss.warnBefore : 30 * 60
-	readonly property int powermenuAt: ss.powermenuAt !== undefined ? ss.powermenuAt : 30 * 60 // от отхода ко сну
+	readonly property int powermenuAt: ss.powermenuAt !== undefined ? ss.powermenuAt : 5 * 60 // от отхода ко сну
 	readonly property bool lockLogout: ss.lockLogout === true
 
 	// guarded — охрана neugier-guard взведена: forced powermenu не
@@ -69,14 +69,14 @@ Scope {
 	property bool guarded: false
 	onGuardedChanged: syncMenu()
 	readonly property var il: ss.idleLogout || ({})
-	readonly property bool idleLogout: enabled && il.enabled === true
-	readonly property int idleAfter: il.after > 0 ? il.after : 15 * 60
+	readonly property bool idleLogout: enabled && il.enabled !== false // по умолчанию включён
+	readonly property int idleAfter: il.after > 0 ? il.after : 10 * 60
 
-	readonly property bool nightOn: enabled && nl.enabled === true
-	readonly property int temp: nl.temp > 0 ? nl.temp : 3400
-	readonly property int nightStart: nl.start !== undefined ? nl.start : -2 * 3600 // от отхода ко сну
-	readonly property int nightFull: nl.full !== undefined ? nl.full : -30 * 60
-	readonly property int nightDay: nl.day !== undefined ? nl.day : 7 * 60 // минуты от полуночи
+	readonly property bool nightOn: enabled && nl.enabled !== false // по умолчанию включён
+	readonly property int temp: nl.temp > 0 ? nl.temp : 3500
+	readonly property int nightStart: nl.start !== undefined ? nl.start : -40 * 60 // от отхода ко сну
+	readonly property int nightFull: nl.full !== undefined ? nl.full : -20 * 60
+	readonly property int nightDay: nl.day !== undefined ? nl.day : 6 * 60 // минуты от полуночи
 
 	// Обычная температура экрана — у wlsunset по умолчанию.
 	readonly property int dayTemp: 6500
