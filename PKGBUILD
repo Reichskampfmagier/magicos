@@ -7,6 +7,7 @@ pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, la
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
+	'magicos-keyring'                                             # ключ подписи пакетов MagicOS для pacman
 	'systemd'                                                     # всё: службы, resolved
 	'iwd' 'polkit'                                                # wifi, powermenu
 	'pacman-contrib'                                              # powermenu: checkupdates
@@ -56,6 +57,9 @@ package() {
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба magicos-volume, win+shift+v
+
+	# Вход в консоли на tty1 — сразу sway (с --unsupported-gpu, если загружен драйвер NVIDIA).
+	install -Dm644 dist/profile.d/magicos-sway.sh "$pkgdir/etc/profile.d/magicos-sway.sh"
 
 	# Графический слой: конфиг quickshell (служба magicos-shell и правило sway — ниже, со всеми).
 	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/magicos" dist/quickshell/magicos/*.qml
