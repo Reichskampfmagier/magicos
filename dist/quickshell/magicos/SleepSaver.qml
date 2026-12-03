@@ -151,13 +151,40 @@ Scope {
 	property real launchedAt: 0 // когда открыли меню, мс
 	property real notBefore: 0  // упало — открыть снова не раньше, мс
 
+	// Монитор в фокусе: kitty panel выбирает монитор только при создании,
+	// поэтому имя берём у sway и при смене монитора открываем меню заново.
+	property string focusOut: ""
+	property bool moving: false // меню перезапускается на другой монитор
+
+	Process {
+		id: focusProc
+		command: ["swaymsg", "-r", "-t", "get_outputs"]
+		stdout: StdioCollector {
+			onStreamFinished: {
+				try {
+					const f = JSON.parse(text).find(o => o.focused)
+					if (f && f.name !== sleep.focusOut) {
+						sleep.focusOut = f.name
+						if (menu.running) {
+							sleep.moving = true
+							menu.running = false
+						}
+					}
+				} catch (e) {
+				}
+			}
+		}
+	}
+
 	function syncMenu() {
+		if (forced && !focusProc.running)
+			focusProc.running = true
 		if (!forced) {
 			closes = 0
 			menu.running = false
 		} else if (guarded) {
 			menu.running = false // убрали мы, а не закрыли: закрытием не считается
-		} else if (closes < 2 && !menu.running && Date.now() >= notBefore) {
+		} else if (closes < 2 && !menu.running && focusOut !== "" && Date.now() >= notBefore) {
 			launchedAt = Date.now()
 			menu.running = true
 		}
@@ -165,12 +192,18 @@ Scope {
 
 	Process {
 		id: menu
-		command: ["kitten", "panel", "--class", "magicos-powermenu-forced",
-			"--edge", "none", "--layer", "overlay", "--exclusive-zone", "0",
+		command: ["kitten", "panel", "--class", "magicos-powermenu-forced"]
+			.concat(sleep.focusOut !== "" ? ["--output-name", sleep.focusOut] : [])
+			.concat(["--edge", "none", "--layer", "overlay", "--exclusive-zone", "0",
 			"--focus-policy", "on-demand", "--columns", "81", "--lines", "21",
-			"/usr/bin/powermenu", "--forced"].concat(sleep.lockLogout ? ["--locked"] : [])
+			"/usr/bin/powermenu", "--forced"]).concat(sleep.lockLogout ? ["--locked"] : [])
 		running: false
 		onExited: {
+			if (sleep.moving) {
+				sleep.moving = false
+				sleep.syncMenu()
+				return
+			}
 			let p = null
 			try {
 				markFile.reload()

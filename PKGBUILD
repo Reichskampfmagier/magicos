@@ -14,6 +14,7 @@ depends=(
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'udisks2' 'util-linux'                                        # mnt
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
+	'superfile'                                                   # проводник (win+e)
 	'xkeyboard-config'                                            # layouttool: список раскладок
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
@@ -65,7 +66,7 @@ package() {
 	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/magicos" dist/quickshell/magicos/*.qml
 	install -Dm644 dist/pam.d/magicos-guard "$pkgdir/etc/pam.d/magicos-guard" # пароль для neugier-guard
 
-	# Компактный терминал: настройки kitten quick-access-terminal по умолчанию (клавиши win+ctrl+d и win+shift+d — в правилах sway ниже).
+	# Компактный терминал: настройки kitten quick-access-terminal по умолчанию (клавиши win+shift+enter и win+enter — в правилах sway ниже).
 	install -Dm644 dist/kitty/quick-access-terminal.conf "$pkgdir/etc/xdg/kitty/quick-access-terminal.conf"
 
 	# Лаунчер (win+d): программа и настройки его окна — своего экземпляра quick-access-terminal. Служба
