@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 	"magicos/internal/wifi"
@@ -77,6 +78,12 @@ func (m model) widths(w int) (left, right int) {
 	return left, max(min(rightMax, w-2-left-1-2), rightMin)
 }
 
+// rightWidth — ширина правой части на экране шириной w.
+func (m model) rightWidth(w int) int {
+	_, r := m.widths(w)
+	return r
+}
+
 // logoRoom — место под логотип: всё, что осталось от рамки и подписей.
 func (m model) logoRoom() (int, int) {
 	w, h := m.size()
@@ -113,7 +120,11 @@ func (m model) render() string {
 		if i < len(right) {
 			r = right[i]
 		}
-		rows = append(rows, pad(l, lw)+line.Render("│")+pad(r, rw))
+		sep := "│"
+		if strings.HasPrefix(ansi.Strip(r), "─") { // линия справа стыкуется с разделителем частей
+			sep = "├"
+		}
+		rows = append(rows, pad(l, lw)+line.Render(sep)+pad(r, rw))
 	}
 	// Линия над install: еле видна, когда всё обязательное задано; стык
 	// с разделителем частей — всегда цвета рамки.
@@ -199,6 +210,8 @@ func (m model) rightLines(w int) []string {
 		return m.installLines(w)
 	case itemNetwork:
 		return m.networkLines(w)
+	case itemUser:
+		return m.userLines(w)
 	}
 	out := m.itemHead(m.cursor, w)
 	if m.inside {

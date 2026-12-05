@@ -200,6 +200,12 @@ func drawLogo(st theme.Styles, w, h int) *image.NRGBA {
 		return nil
 	}
 
+	return supersample(w, h, sample)
+}
+
+// supersample рисует картинку w×h пикселей: цвет каждого пикселя —
+// среднее ssSamples×ssSamples проб sample (nil — прозрачно), края гладкие.
+func supersample(w, h int, sample func(x, y float64) color.Color) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	const n = ssSamples * ssSamples
 	for py := range h {
