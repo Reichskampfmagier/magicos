@@ -30,6 +30,8 @@ func press(m model, k string) model {
 		msg = tea.KeyPressMsg{Code: tea.KeyLeft}
 	case "right":
 		msg = tea.KeyPressMsg{Code: tea.KeyRight}
+	case "alt+up":
+		msg = tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}
 	case "shift+right":
 		msg = tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift}
 	default:

@@ -62,6 +62,7 @@ type model struct {
 
 	user   userForm   // пункт user (user.go)
 	host   hostForm   // пункт hostname (hostname.go)
+	kbd    kbdForm    // пункт keyboard (keyboard.go)
 	space  spaceForm  // пункт disk, шаг space (space.go)
 	layout layoutForm // пункт disk, шаг layout (layout.go)
 
@@ -82,7 +83,8 @@ func newModel() model {
 	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
 	m.space.deleted = map[string]bool{}
 	// Значения по умолчанию — заглушки до этапа 8.
-	m.done[itemKeyboard], m.value[itemKeyboard] = true, "us"
+	m.kbd.ls = defaultLayouts()
+	m.done[itemKeyboard], m.value[itemKeyboard] = true, kbdValue(m.kbd.ls)
 	m.done[itemHostname], m.value[itemHostname] = true, hostDefault
 	return m
 }
@@ -240,6 +242,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.inside && m.cursor == itemHostname {
 		return m.hostKey(msg, k)
 	}
+	if m.inside && m.cursor == itemKeyboard {
+		return m.kbdKey(msg, k) // буквы поиска — в поле
+	}
 	if m.inside && m.cursor == itemDisk && m.layout.on && (m.layout.edit || m.layout.typing) {
 		return m.layoutEdit(msg) // цифры — в поле
 	}
@@ -312,7 +317,7 @@ type pulseMsg time.Time
 
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
-	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname)) {
+	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname || m.cursor == itemKeyboard)) {
 		return nil
 	}
 	m.ticking, m.now = true, time.Now()
@@ -330,6 +335,8 @@ func (m model) hints() []theme.KeyHint {
 		return m.userHints()
 	case m.inside && m.cursor == itemHostname:
 		return m.hostHints()
+	case m.inside && m.cursor == itemKeyboard:
+		return m.kbdHints()
 	case m.inside && m.cursor == itemDisk && m.layout.on:
 		return m.layoutHints()
 	case m.inside && m.cursor == itemDisk:
