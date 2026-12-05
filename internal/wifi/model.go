@@ -1,4 +1,4 @@
-package main
+package wifi
 
 import (
 	"time"
@@ -118,6 +118,8 @@ type model struct {
 
 	width, height int
 	window        bool // в своём окне (--window): рамка, на весь экран окна, без отступа снизу
+	mini          bool // только available и антенна (Options.Mini)
+	embedded      bool // внутри другой программы (Options.Embedded)
 	st            theme.Styles
 	now           time.Time
 	ticking       bool // идёт таймер мигания
@@ -229,6 +231,8 @@ func (m model) visibleRows() int {
 	switch {
 	case m.window && m.height > 0:
 		n = m.height - WindowFrameRows - antRows - 1 // и линия с вкладками
+	case m.embedded && m.height > 0:
+		n = m.height - (1 + antRows + 1 + 1) // заголовок, верх, линия, подсказки: отступ снизу — у хозяина
 	case m.height > 0:
 		n = m.height - (1 + antRows + 1 + 1 + theme.BottomGap) - 1
 	}
@@ -241,6 +245,9 @@ func (m model) visibleRows() int {
 }
 
 func (m model) Init() tea.Cmd {
+	if m.mini { // ни пароля системы, ни VPN
+		return tea.Batch(tea.RequestBackgroundColor, m.next(), scanAfter(m.scanGen))
+	}
 	return tea.Batch(tea.RequestBackgroundColor, m.next(), scanAfter(m.scanGen), m.waitAuth(), m.vpnLoad())
 }
 
@@ -650,7 +657,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.move(+1)
 	case "left", "right":
-		m.switchTab(k)
+		if !m.mini {
+			m.switchTab(k)
+		}
 	case "enter":
 		if m.cursor < 0 {
 			return m.radioEnter(s)
@@ -902,7 +911,11 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 	m.hideSecret()
 	m.vpn.wipe()
 	m.quit = true
-	return m, tea.Sequence(tea.Raw(m.ant.forget()+m.vmap.pics.Forget()), tea.Quit) // картинки — из памяти терминала
+	done := tea.Quit
+	if m.embedded {
+		done = func() tea.Msg { return DoneMsg{} }
+	}
+	return m, tea.Sequence(tea.Raw(m.ant.forget()+m.vmap.pics.Forget()), done) // картинки — из памяти терминала
 }
 
 // radioEnter — Enter на radio переключает сразу, без вопроса. Аппаратную
@@ -1031,6 +1044,9 @@ func (m model) submit() (tea.Model, tea.Cmd) {
 // hints — подсказки клавиш для того, что сейчас под курсором.
 func (m model) hints() []theme.KeyHint {
 	quit := theme.KeyHint{Key: "q", Do: "quit"}
+	if m.embedded {
+		quit.Do = "back" // окно закрывается, программа-хозяин — нет
+	}
 	if f := m.field; f != nil {
 		do := "connect"
 		if f.kind == fHiddenName {
@@ -1097,6 +1113,9 @@ func (m model) hints() []theme.KeyHint {
 			h = append(h, theme.KeyHint{Key: "enter", Do: "connect"})
 		}
 	}
+	if m.mini {
+		return append(h, theme.KeyHint{Key: "r", Do: "rescan"}, theme.KeyHint{Key: "a", Do: "hidden"}, quit)
+	}
 	return append(h, tabs, theme.KeyHint{Key: "r", Do: "rescan"}, theme.KeyHint{Key: "a", Do: "hidden"}, quit)
 }
 
@@ -1115,7 +1134,7 @@ func (m model) View() tea.View {
 			mc = m.vmap.view(m.st, r, ok, m.now)
 		}
 		v = tea.NewView(render(screen{
-			st: m.st, now: m.now, s: s, d: m.diag, hasDiag: m.hasDiag, width: m.width, height: m.height, window: m.window,
+			st: m.st, now: m.now, s: s, d: m.diag, hasDiag: m.hasDiag, width: m.width, height: m.height, window: m.window, mini: m.mini, embedded: m.embedded,
 			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: m.input(), radio: m.cursor < 0,
 			hints: m.hints(), help: m.help, listErr: m.tabErr(), vpn: m.vpn, mc: mc,
 		}))

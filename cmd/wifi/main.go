@@ -1,5 +1,6 @@
 // wifi — утилита MagicOS для Wi-Fi. Wi-Fi ведёт iwd, утилита показывает и
-// меняет его состояние по D-Bus. Своих служб нет.
+// меняет его состояние по D-Bus. Своих служб нет. Само окно — в пакете
+// internal/wifi (его же, мини-версией, показывает установщик).
 //
 //	wifi           — строчная: блок прямо под командой в терминале;
 //	wifi --window  — то же в своём плавающем окне с рамкой (его запускает
@@ -15,11 +16,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"magicos/internal/theme"
+	"magicos/internal/wifi"
 )
-
-// WindowUnit — служба systemd пользователя с окном wifi: через неё окно
-// всегда одно.
-const WindowUnit = "magicos-wifi.service"
 
 func main() {
 	window := false
@@ -36,12 +34,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: wifi [--window | --toggle]")
 		os.Exit(2)
 	}
-	w, err := watch()
+	m, err := wifi.New(wifi.Options{Window: window})
 	if err != nil {
 		fail(err)
 	}
-	m := newModel(w)
-	m.window = window
 	// Строчная — без alt-screen: блок рисуется прямо под командой.
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fail(err)
@@ -50,11 +46,12 @@ func main() {
 
 // toggle — окно открыто — закрыть (остановить его службу), нет — открыть.
 func toggle() error {
-	if exec.Command("systemctl", "--user", "is-active", "--quiet", WindowUnit).Run() == nil {
-		return exec.Command("systemctl", "--user", "stop", WindowUnit).Run()
+	unit := wifi.WindowUnit
+	if exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() == nil {
+		return exec.Command("systemctl", "--user", "stop", unit).Run()
 	}
-	exec.Command("systemctl", "--user", "reset-failed", WindowUnit).Run() // после неудачных запусков
-	return exec.Command("systemctl", "--user", "start", WindowUnit).Run()
+	exec.Command("systemctl", "--user", "reset-failed", unit).Run() // после неудачных запусков
+	return exec.Command("systemctl", "--user", "start", unit).Run()
 }
 
 func fail(err error) {

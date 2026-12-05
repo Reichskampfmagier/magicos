@@ -1,7 +1,8 @@
-package main
+package wifi
 
 import (
 	"image/color"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -41,22 +42,24 @@ const (
 
 // screen — всё, что нужно для кадра.
 type screen struct {
-	st      theme.Styles
-	now     time.Time
-	s       status
-	d       diag
-	hasDiag bool
-	width   int // 0 — неизвестна
-	height  int // высота — только для окна
-	window  bool
-	av      antView
-	list    listInput
-	radio   bool // курсор на radio
-	hints   []theme.KeyHint
-	help    bool   // h зажата
-	listErr string // ошибка над списком
-	vpn     vpnData
-	mc      mapCell // карта справа от списка; cols 0 — нет
+	st       theme.Styles
+	now      time.Time
+	s        status
+	d        diag
+	hasDiag  bool
+	width    int // 0 — неизвестна
+	height   int // высота — только для окна
+	window   bool
+	mini     bool // только available; вместо vpn — адрес
+	embedded bool // внутри другой программы: без отступа снизу
+	av       antView
+	list     listInput
+	radio    bool // курсор на radio
+	hints    []theme.KeyHint
+	help     bool   // h зажата
+	listErr  string // ошибка над списком
+	vpn      vpnData
+	mc       mapCell // карта справа от списка; cols 0 — нет
 }
 
 // render рисует окно шириной не больше width. В узком терминале антенна
@@ -121,6 +124,9 @@ func render(sc screen) string {
 		reading("signal:", signalValue(st, s, sc.d, sc.hasDiag)),
 		reading("link speed:", speedValue(st, s, sc.d, sc.hasDiag)),
 	}
+	if sc.mini {
+		left[3] = reading("address:", addressValue(st, s))
+	}
 	for i, l := range left {
 		if antenna {
 			l = pad(l, leftW) + " " + antennaCell(st, s, sc.av, i, antW)
@@ -133,6 +139,9 @@ func render(sc screen) string {
 	tabs := make([]theme.Tab, nTabs)
 	for i, n := range tabNames {
 		tabs[i] = theme.Tab{Name: n}
+	}
+	if sc.mini {
+		tabs = tabs[:tabKnown]
 	}
 	note := ""
 	switch {
@@ -197,6 +206,9 @@ func render(sc screen) string {
 		out = append(out, hints)
 	} else {
 		add(hints)
+	}
+	if sc.embedded {
+		return strings.Join(out, "\n") // отступ снизу — забота хозяина
 	}
 	return strings.Join(out, "\n") + theme.Gap()
 }
@@ -398,4 +410,42 @@ func mapRow(mc mapCell, row int) string {
 		return strings.Repeat(" ", mc.cols)
 	}
 	return theme.PlaceholderRow(mc.id, row, mc.cols)
+}
+
+// addressValue — адрес интерфейса (мини-версия, вместо vpn): по нему видно,
+// что подключение не только к точке, но и к сети — DHCP выдал адрес.
+func addressValue(st theme.Styles, s status) string {
+	if s.kind != kConnected || s.device == "" {
+		return unknown(st)
+	}
+	if a := ifaceAddr(s.device); a != "" {
+		return lipgloss.NewStyle().Foreground(st.Gray[3]).Render(a)
+	}
+	return lipgloss.NewStyle().Foreground(st.Color(theme.Progress)).Render(theme.GlyphInactive + " waiting for address…")
+}
+
+// ifaceAddr — адрес IPv4 интерфейса, если его нет — глобальный IPv6; "" — ни того ни другого.
+func ifaceAddr(name string) string {
+	ifc, err := net.InterfaceByName(name)
+	if err != nil {
+		return ""
+	}
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return ""
+	}
+	v6 := ""
+	for _, a := range addrs {
+		n, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if n.IP.To4() != nil {
+			return n.IP.String()
+		}
+		if v6 == "" && n.IP.IsGlobalUnicast() {
+			v6 = n.IP.String()
+		}
+	}
+	return v6
 }
