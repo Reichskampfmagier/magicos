@@ -39,8 +39,8 @@ import (
 // Подтверждение — общее правило: вопрос у строки, Enter — да, повторная
 // клавиша ничего не меняет, Esc и любая другая клавиша снимают вопрос.
 
-// uefi — компьютер загружен в режиме UEFI: без этого systemd-boot не
-// поставить. Тесты подменяют.
+// uefi — компьютер загружен в режиме UEFI: загрузчик systemd-boot. Нет —
+// старый BIOS: GRUB. Тесты подменяют.
 var uefi = func() bool {
 	_, err := os.Stat("/sys/firmware/efi")
 	return err == nil
@@ -236,6 +236,10 @@ func (f *spaceForm) question(r rowRef, k string) (askKind, string) {
 		return askDelete, ""
 	case k == "f" && st == stPart:
 		return askNone, "delete " + s.name + " first: x"
+	case k == "f" && (st == stFree || st == stDeleted) && d.table == "dos":
+		// В старой таблице MBR — не больше четырёх разделов: рядом с чужими
+		// не поместиться. Весь диск — новая таблица GPT.
+		return askNone, "old msdos table: use the whole disk: f on " + d.name
 	case k == "f" && (st == stFree || st == stDeleted):
 		if g := f.around(r.disk, r.seg); g.end-g.start < minLinux {
 			return askNone, "too small: magicos needs " + humanSize(minLinux)

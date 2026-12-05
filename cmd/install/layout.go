@@ -65,8 +65,17 @@ const (
 	rootDefault = 100 * gib
 	swapLow     = 4 * gib
 	swapHigh    = 8 * gib
-	bootSize    = 1 * gib // раздел EFI (/boot) — всегда свой, первым в месте под Linux
+	bootSize    = 1 * gib // раздел /boot — всегда свой, первым в месте под Linux
+	biosGrub    = 1       // без UEFI перед ним ещё раздел BIOS boot для GRUB, 1M
 )
+
+// bootMiB — сколько места под Linux уходит на загрузку.
+func bootMiB() int64 {
+	if uefi() {
+		return bootSize
+	}
+	return bootSize + biosGrub
+}
 
 // sizeMin — меньше нельзя; mustHave — обязательный раздел: делит
 // освободившееся место, пока его не трогали.
@@ -145,7 +154,7 @@ func (f *layoutForm) open(r region) {
 	if r != f.region {
 		f.region = r
 		f.row = 0
-		f.reset(int64((r.end-r.start)>>20) - bootSize) // /boot — до раздела строк
+		f.reset(int64((r.end-r.start)>>20) - bootMiB()) // /boot — до разделов строк
 	}
 }
 
@@ -427,10 +436,15 @@ func (m model) layoutList(w int) []string {
 }
 
 // bootRow — строка раздела /boot: серая, без правки, курсор её обходит.
+// UEFI — раздел EFI и systemd-boot, старый BIOS — GRUB.
 func (m model) bootRow(w int) string {
 	st := m.st
+	how := "efi · systemd-boot"
+	if !uefi() {
+		how = "bios · grub"
+	}
 	body := pad("/boot", 8) + strings.Repeat(" ", max(7-lipgloss.Width(sizeText(bootSize)), 0)) + sizeText(bootSize)
-	return "  " + st.Glyph(theme.Inactive) + " " + st.Header.Render(body) + "  " + st.Dim.Render(trunc("efi · systemd-boot", max(w-22, 0)))
+	return "  " + st.Glyph(theme.Inactive) + " " + st.Header.Render(body) + "  " + st.Dim.Render(trunc(how, max(w-22, 0)))
 }
 
 // layoutRow — строка списка шириной w: курсор, отступ in (у вложенных

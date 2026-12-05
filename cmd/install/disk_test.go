@@ -202,13 +202,25 @@ func TestDiskKindReal(t *testing.T) {
 	}
 }
 
-// Без UEFI дисков не предлагает: systemd-boot ставится только в UEFI.
-func TestNeedsUEFI(t *testing.T) {
+// Без UEFI — GRUB: диски те же, у /boot подпись «bios · grub», ещё 1M —
+// разделу BIOS boot. Диск со старой таблицей MBR — только целиком.
+func TestBIOS(t *testing.T) {
 	uefi, uefiOff = func() bool { return false }, true
 	defer func() { uefiOff = false }()
-	m := diskModel(t)
-	if len(m.space.disks) != 0 || !strings.Contains(frame(m), "needs UEFI") || strings.Contains(frame(m), "pick free space") {
-		t.Fatalf("no UEFI:\n%s", frame(m))
+	m := layoutModel(t)
+	l := m.layout
+	if l.total != int64((l.region.end-l.region.start)>>20)-bootSize-biosGrub {
+		t.Errorf("total %d for region %d", l.total, (l.region.end-l.region.start)>>20)
+	}
+	if fr := frame(m); !strings.Contains(fr, "bios · grub") {
+		t.Errorf("no grub in boot row:\n%s", fr)
+	}
+
+	m = diskModel(t)
+	m.space.disks[0].table = "dos"
+	m = press(to(t, m, "free 49G"), "f")
+	if m.space.linux.ok || !strings.Contains(m.space.msg, "whole disk") {
+		t.Errorf("dos table: linux %v, msg %q", m.space.linux.ok, m.space.msg)
 	}
 }
 
