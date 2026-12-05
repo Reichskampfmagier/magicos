@@ -212,6 +212,8 @@ func (m model) rightLines(w int) []string {
 		return m.networkLines(w)
 	case itemUser:
 		return m.userLines(w)
+	case itemDisk:
+		return m.diskLines(w)
 	}
 	out := m.itemHead(m.cursor, w)
 	if m.inside {

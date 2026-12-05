@@ -60,21 +60,24 @@ type model struct {
 	cable   link   // подключение по проводу
 	cableOK bool
 
-	user userForm // пункт user (user.go)
+	user  userForm  // пункт user (user.go)
+	space spaceForm // пункт disk, шаг space (space.go)
 
 	now     time.Time // время кадра: мигание места ввода
 	ticking bool      // идёт таймер мигания
 
-	logo   *theme.Pics // картинка логотипа у терминала
-	lock   *theme.Pics // замок в пункте user (lock.go)
-	arrows *theme.Pics // наконечники стрелок в цепочке шагов
-	cw, ch int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
+	logo     *theme.Pics // картинка логотипа у терминала
+	lock     *theme.Pics // замок в пункте user (lock.go)
+	arrows   *theme.Pics // наконечники стрелок в цепочке шагов
+	diskPics *theme.Pics // картинка диска в пункте disk (diskpic.go)
+	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
 
 	width, height int
 }
 
 func newModel() model {
-	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID)}
+	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID)}
+	m.space.deleted = map[string]bool{}
 	// Значения по умолчанию — заглушки до этапа 8.
 	m.done[itemKeyboard], m.value[itemKeyboard] = true, "us"
 	m.done[itemHostname], m.value[itemHostname] = true, "magicos"
@@ -136,7 +139,8 @@ func (m model) missing() []string {
 }
 
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, func() tea.Msg { l, ok := wired(); return wiredMsg{l, ok} }}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, func() tea.Msg { l, ok := wired(); return wiredMsg{l, ok} },
+		func() tea.Msg { d, err := loadDisks(); return disksMsg{d, err} }}
 	if m.wifiOK {
 		cmds = append(cmds, m.wifi.Init())
 	}
@@ -155,6 +159,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if w, _ := m.size(); m.cursor == itemUser && m.lockFits(m.rightWidth(w)) {
 		cmd = tea.Batch(cmd, m.lock.Sync([]theme.PicSpec{m.lockSpec()}))
+	}
+	if w, _ := m.size(); m.cursor == itemDisk && m.diskPicFits(m.rightWidth(w)) {
+		cmd = tea.Batch(cmd, m.diskPics.Sync([]theme.PicSpec{m.diskSpec()}))
 	}
 	cmd = tea.Batch(cmd, m.arrows.Sync(m.arrowSpecs()))
 	return m, cmd
@@ -182,10 +189,16 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m, cmd = m.toWifi(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 		}
 		return m, tea.Batch(cmd, wiredAfter())
+	case disksMsg:
+		f := &m.space
+		f.loaded, f.disks = true, msg.disks
+		if msg.err != nil {
+			f.loadErr = msg.err.Error()
+		}
 	case wifi.DoneMsg:
 		return m.leaveNetwork(), nil
 	case tea.RawMsg:
-		for _, p := range []*theme.Pics{m.logo, m.lock, m.arrows} {
+		for _, p := range []*theme.Pics{m.logo, m.lock, m.arrows, m.diskPics} {
 			p.Delivered(msg)
 		}
 	case tea.BackgroundColorMsg:
@@ -257,24 +270,15 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// insideKey — курсор в содержимом пункта. Пока заглушка: F отмечает disk
-// настроенным, чтобы видеть цвета меню; настоящее содержимое — этапы 6–8.
+// insideKey — курсор в содержимом пункта: у disk — список дисков, у
+// остальных (keyboard, hostname — этап 8) пока только выход.
 func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
+	if m.cursor == itemDisk {
+		return m.diskKey(k)
+	}
 	switch k {
 	case "esc", "left", "q":
 		m.inside = false
-	case "f":
-		i := m.cursor
-		if i != itemDisk { // сеть и пользователь — настоящие; у остальных — значение по умолчанию
-			return m, nil
-		}
-		m.done[i] = !m.done[i]
-		m.value[i] = ""
-		m.inside = false
-		if m.done[i] {
-			m.value[i] = "stub"
-			m.move(min(m.cursor+1, m.last())) // настроили — курсор сам идёт к следующему пункту
-		}
 	}
 	return m, nil
 }
@@ -282,14 +286,14 @@ func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
 // quit — выход: картинки — из памяти терминала.
 func (m model) quit() (tea.Model, tea.Cmd) {
 	m.user.wipe() // пароль — из памяти
-	return m, tea.Sequence(tea.Raw(m.logo.Forget()+m.lock.Forget()+m.arrows.Forget()), tea.Quit)
+	return m, tea.Sequence(tea.Raw(m.logo.Forget()+m.lock.Forget()+m.arrows.Forget()+m.diskPics.Forget()), tea.Quit)
 }
 
 type pulseMsg time.Time
 
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
-	if m.ticking || !(m.inside && m.cursor == itemUser) {
+	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk)) {
 		return nil
 	}
 	m.ticking, m.now = true, time.Now()
@@ -305,12 +309,10 @@ func (m model) hints() []theme.KeyHint {
 		return m.wifi.Hints()
 	case m.inside && m.cursor == itemUser:
 		return m.userHints()
+	case m.inside && m.cursor == itemDisk:
+		return m.diskHints()
 	case m.inside:
-		h := []theme.KeyHint{{Key: "esc", Do: "back"}}
-		if m.cursor == itemDisk {
-			h = append([]theme.KeyHint{{Key: "f", Do: "mark done (stub)"}}, h...)
-		}
-		return h
+		return []theme.KeyHint{{Key: "esc", Do: "back"}}
 	}
 	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}}
 	switch {

@@ -89,6 +89,10 @@ type Palette struct {
 	// Accent2 — второй акцент: линия между временем и датой. Оттенок пробный.
 	Accent2 color.Color
 
+	// BusyDeep — занято системой, трогать нельзя: смонтированный раздел в
+	// установщике. Темнее и насыщеннее Busy. Оттенок пробный.
+	BusyDeep color.Color
+
 	// LogoTop — верх логотипа MagicOS (установщик): буквы — перелив сверху
 	// вниз от LogoTop ко второму акценту (Accent2). Оттенок пробный.
 	LogoTop color.Color
@@ -175,6 +179,7 @@ func NewPalette(isDark bool, bg color.Color) Palette {
 	p.Notice = ld(c("#2F6FD6"), c("#5C9DFF"))    // синий (пробный)
 	p.Crosshair = ld(c("#C8102E"), c("#F04D4D")) // красный из макета карты
 	p.LogoTop = ld(c("#7A3FD6"), c("#A85CFF"))   // фиолетовый (пробный)
+	p.BusyDeep = ld(c("#3A1285"), c("#6528D8"))  // тёмный насыщенный фиолетовый (пробный)
 	p.MapInk = p.Gray[2]                         // приглушённые тайлы (пробный)
 	if bg == nil {
 		bg = ld(fallbackLight, fallbackDark)
