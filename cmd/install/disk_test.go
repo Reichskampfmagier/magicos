@@ -65,6 +65,9 @@ func TestParseDisks(t *testing.T) {
 }
 
 func diskModel(t *testing.T) model {
+	if !uefiOff {
+		uefi = func() bool { return true } // машина тестов может быть без UEFI
+	}
 	m := newModel()
 	m.width, m.height = 160, 50
 	m = update(m, disksMsg{disks: testDisks(t)})
@@ -198,3 +201,16 @@ func TestDiskKindReal(t *testing.T) {
 		t.Errorf("cursor on sda: no hdd caption:\n%s", f)
 	}
 }
+
+// Без UEFI дисков не предлагает: systemd-boot ставится только в UEFI.
+func TestNeedsUEFI(t *testing.T) {
+	uefi, uefiOff = func() bool { return false }, true
+	defer func() { uefiOff = false }()
+	m := diskModel(t)
+	if len(m.space.disks) != 0 || !strings.Contains(frame(m), "needs UEFI") {
+		t.Fatalf("no UEFI:\n%s", frame(m))
+	}
+}
+
+// uefiOff — тест без UEFI: diskModel не включает его обратно.
+var uefiOff bool

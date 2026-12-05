@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/color"
+	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -37,6 +38,13 @@ import (
 //
 // Подтверждение — общее правило: вопрос у строки, Enter — да, повторная
 // клавиша ничего не меняет, Esc и любая другая клавиша снимают вопрос.
+
+// uefi — компьютер загружен в режиме UEFI: без этого systemd-boot не
+// поставить. Тесты подменяют.
+var uefi = func() bool {
+	_, err := os.Stat("/sys/firmware/efi")
+	return err == nil
+}
 
 // minLinux — меньше места MagicOS не поместится.
 const minLinux = 20 << 30

@@ -65,6 +65,7 @@ const (
 	rootDefault = 100 * gib
 	swapLow     = 4 * gib
 	swapHigh    = 8 * gib
+	bootSize    = 1 * gib // раздел EFI (/boot) — всегда свой, первым в месте под Linux
 )
 
 // sizeMin — меньше нельзя; mustHave — обязательный раздел: делит
@@ -144,7 +145,7 @@ func (f *layoutForm) open(r region) {
 	if r != f.region {
 		f.region = r
 		f.row = 0
-		f.reset(int64((r.end - r.start) >> 20))
+		f.reset(int64((r.end-r.start)>>20) - bootSize) // /boot — до раздела строк
 	}
 }
 
@@ -399,6 +400,7 @@ func (m model) layoutList(w int) []string {
 	st, f := m.st, &m.layout
 	line := lipgloss.NewStyle().Foreground(st.Line)
 	out := []string{" " + m.diskSteps(), line.Render(strings.Repeat("─", w))}
+	out = append(out, m.bootRow(w))
 	for i := range nParts {
 		out = append(out, m.partRow(i, w))
 	}
@@ -415,7 +417,20 @@ func (m model) layoutList(w int) []string {
 			out = append(out[:i], out[i+1:]...)
 		}
 	}
+	if len(out) > panelIn && f.msg == "" && !f.menu && !f.fsMenu {
+		out = out[:len(out)-1] // всё равно не влезает — без подписи «512G on …»
+	}
+	if len(out) > panelIn {
+		out = append(out[:2], out[3:]...) // и без справочной строки /boot
+	}
 	return out
+}
+
+// bootRow — строка раздела /boot: серая, без правки, курсор её обходит.
+func (m model) bootRow(w int) string {
+	st := m.st
+	body := pad("/boot", 8) + strings.Repeat(" ", max(7-lipgloss.Width(sizeText(bootSize)), 0)) + sizeText(bootSize)
+	return "  " + st.Glyph(theme.Inactive) + " " + st.Header.Render(body) + "  " + st.Dim.Render(trunc("efi · systemd-boot", max(w-22, 0)))
 }
 
 // layoutRow — строка списка шириной w: курсор, отступ in (у вложенных

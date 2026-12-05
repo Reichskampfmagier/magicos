@@ -208,6 +208,9 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			f.loadErr = msg.err.Error()
 		}
+		if !uefi() { // systemd-boot — только UEFI
+			f.disks, f.loadErr = nil, "magicos needs UEFI: start this computer in UEFI mode"
+		}
 	case wifi.DoneMsg:
 		return m.leaveNetwork(), nil
 	case tea.RawMsg:

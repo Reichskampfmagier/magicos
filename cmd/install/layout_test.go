@@ -265,7 +265,7 @@ func TestMonolith(t *testing.T) {
 
 	m.cw, m.ch = 10, 20
 	m = press(m, "down") // перерисовать
-	if fr := frame(m); !strings.Contains(fr, "ext4 · 249G") || !strings.Contains(fr, "┬") {
+	if fr := frame(m); !strings.Contains(fr, "ext4 · 248G") || !strings.Contains(fr, "┬") {
 		t.Errorf("no monolith cell:\n%s", fr)
 	}
 }
