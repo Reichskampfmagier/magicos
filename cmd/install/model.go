@@ -4,6 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"magicos/internal/theme"
+	"magicos/internal/wifi"
 )
 
 // Установщик — двойное меню: слева пункты, справа содержимое пункта под
@@ -48,6 +49,14 @@ type model struct {
 
 	help     bool // h зажата: подсказки сеткой
 	releases bool // терминал сообщает об отпускании клавиш
+
+	// Сеть (network.go): провод — сам, Wi-Fi — мини-версия утилиты wifi
+	// справа.
+	wifi    wifi.Model
+	wifiOK  bool   // окно Wi-Fi есть (iwd на шине)
+	wifiErr string // почему его нет
+	cable   link   // подключение по проводу
+	cableOK bool
 
 	logo   *theme.Pics // картинка логотипа у терминала
 	cw, ch int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
@@ -117,13 +126,20 @@ func (m model) missing() []string {
 	return n
 }
 
-func (m model) Init() tea.Cmd { return tea.RequestBackgroundColor }
+func (m model) Init() tea.Cmd {
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, func() tea.Msg { l, ok := wired(); return wiredMsg{l, ok} }}
+	if m.wifiOK {
+		cmds = append(cmds, m.wifi.Init())
+	}
+	return tea.Batch(cmds...)
+}
 
 // Update — обработка сообщения и, если картинка логотипа устарела,
 // передача новой терминалу.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, cmd := m.update(msg)
 	m = mm.(model)
+	m.syncNetwork()
 	if spec, ok := m.logoSpec(); ok {
 		cmd = tea.Batch(cmd, m.logo.Sync([]theme.PicSpec{spec}))
 	}
@@ -131,7 +147,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, key := msg.(tea.KeyPressMsg); !key {
+		var cmd tea.Cmd
+		m, cmd = m.toWifi(msg) // всё, кроме клавиш, окну Wi-Fi — всегда: оно живёт и закрытым
+		mm, own := m.own(msg)
+		return mm, tea.Batch(cmd, own)
+	}
+	return m.own(msg)
+}
+
+func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case wiredMsg:
+		was := m.cableOK
+		m.cable, m.cableOK = msg.l, msg.ok
+		var cmd tea.Cmd
+		if was != m.cableOK && m.width > 0 { // строка провода над окном Wi-Fi появилась или пропала
+			m, cmd = m.toWifi(tea.WindowSizeMsg{Width: m.width, Height: m.height})
+		}
+		return m, tea.Batch(cmd, wiredAfter())
+	case wifi.DoneMsg:
+		return m.leaveNetwork(), nil
 	case tea.RawMsg:
 		m.logo.Delivered(msg)
 	case tea.BackgroundColorMsg:
@@ -157,6 +193,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
 	if k == "ctrl+c" {
 		return m.quit()
+	}
+	if m.inside && m.cursor == itemNetwork && m.wifiOK {
+		return m.toWifi(msg) // клавиши — окну Wi-Fi, выход из него — DoneMsg
 	}
 	if k == "backspace" {
 		k = "esc" // вне полей ввода Backspace — то же, что Esc
@@ -194,16 +233,16 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// insideKey — курсор в содержимом пункта. Пока заглушка: F отмечает
-// обязательный пункт настроенным, чтобы видеть цвета меню; настоящее
-// содержимое — этапы 4–8.
+// insideKey — курсор в содержимом пункта. Пока заглушка: F отмечает user
+// и disk настроенными, чтобы видеть цвета меню; настоящее содержимое —
+// этапы 5–8.
 func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "left", "q":
 		m.inside = false
 	case "f":
 		i := m.cursor
-		if !required[i] { // у остальных — значение по умолчанию, заглушке менять нечего
+		if !required[i] || i == itemNetwork { // сеть — настоящая; у остальных — значение по умолчанию
 			return m, nil
 		}
 		m.done[i] = !m.done[i]
@@ -227,9 +266,11 @@ func (m model) hints() []theme.KeyHint {
 	switch {
 	case m.ask:
 		return []theme.KeyHint{{Key: "enter", Do: "install"}, {Key: "esc", Do: "cancel"}}
+	case m.inside && m.cursor == itemNetwork && m.wifiOK:
+		return m.wifi.Hints()
 	case m.inside:
 		h := []theme.KeyHint{{Key: "esc", Do: "back"}}
-		if required[m.cursor] {
+		if required[m.cursor] && m.cursor != itemNetwork {
 			h = append([]theme.KeyHint{{Key: "f", Do: "mark done (stub)"}}, h...)
 		}
 		return h

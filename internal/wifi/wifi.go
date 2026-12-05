@@ -7,7 +7,7 @@
 // антенна, внутри чужого окна.
 package wifi
 
-import tea "charm.land/bubbletea/v2"
+import "magicos/internal/theme"
 
 // WindowUnit — служба systemd пользователя с окном wifi: через неё окно
 // всегда одно.
@@ -25,17 +25,47 @@ type Options struct {
 	Embedded bool
 }
 
+// Width — ширина окна с антенной в знаках: уже — антенна прячется.
+const Width = blockW
+
+// Model — окно. Хозяин встроенного окна передаёт ему все сообщения
+// (клавиши — пока окно открыто), кадр берёт из View().Content, а
+// подсказки клавиш (Hints) рисует у себя.
+type Model = model
+
 // DoneMsg — встроенное окно закрыли (q или Esc): программе-хозяину пора
-// убрать его и вернуться к себе.
+// убрать его и вернуться к себе. Само окно живёт дальше: его можно
+// открыть снова.
 type DoneMsg struct{}
 
 // New подключается к iwd и возвращает окно.
-func New(o Options) (tea.Model, error) {
+func New(o Options) (Model, error) {
 	w, err := watch()
 	if err != nil {
-		return nil, err
+		return model{}, err
 	}
 	m := newModel(w)
 	m.window, m.mini, m.embedded = o.Window, o.Mini, o.Embedded
 	return m, nil
+}
+
+// Hints — подсказки клавиш для того, что сейчас под курсором.
+func (m Model) Hints() []theme.KeyHint { return m.hints() }
+
+// Connected — Wi-Fi подключён и получил адрес: сеть и адрес. ok — можно
+// пользоваться сетью.
+func (m Model) Connected() (network, addr string, ok bool) {
+	s := m.status()
+	if s.kind != kConnected || s.device == "" {
+		return "", "", false
+	}
+	addr = ifaceAddr(s.device)
+	return s.network, addr, addr != ""
+}
+
+// Blur — окно видно, но клавиши идут не ему (курсор у хозяина): курсор в
+// окне не рисуется. on false — курсор снова в окне.
+func (m Model) Blur(on bool) Model {
+	m.blurred = on
+	return m
 }

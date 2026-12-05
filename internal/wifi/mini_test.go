@@ -1,11 +1,12 @@
 package wifi
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"magicos/internal/theme"
 )
 
 // miniModel — мини-версия во встроенном окне, со снимком s.
@@ -34,42 +35,50 @@ func TestMiniOneTab(t *testing.T) {
 	}
 }
 
-// Встроенное окно: q не закрывает программу, а присылает DoneMsg.
+// Встроенное окно: q не закрывает программу и само окно, а присылает
+// DoneMsg; его можно открыть снова.
 func TestEmbeddedDone(t *testing.T) {
 	m := miniModel(around())
 	m, cmd := key(m, 'q')
-	if !m.quit || cmd == nil {
-		t.Fatal("q did not close the embedded window")
+	if m.quit || cmd == nil {
+		t.Fatal("q quit the embedded window or did nothing")
 	}
-	var msgs []tea.Msg
-	msg := cmd()
-	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice { // tea.Sequence: команды по порядку
-		for i := range v.Len() {
-			if c, ok := v.Index(i).Interface().(tea.Cmd); ok && c != nil {
-				msgs = append(msgs, c())
-			}
-		}
-	} else {
-		msgs = append(msgs, msg)
+	if _, ok := cmd().(DoneMsg); !ok {
+		t.Fatal("no DoneMsg after q")
 	}
-	done := false
-	for _, x := range msgs {
-		if _, ok := x.(tea.QuitMsg); ok {
-			t.Fatal("embedded window quit the whole program")
-		}
-		if _, ok := x.(DoneMsg); ok {
-			done = true
-		}
-	}
-	if !done {
-		t.Fatalf("no DoneMsg in %#v", msgs)
+	if strings.TrimSpace(strings.Join(frame(m), "")) == "" {
+		t.Fatal("embedded window is blank after q")
 	}
 }
 
-// Встроенное окно — без отступа снизу: последняя строка — подсказки.
-func TestEmbeddedNoGap(t *testing.T) {
-	f := frame(miniModel(around()))
-	if last := f[len(f)-1]; !strings.Contains(last, "q back") {
-		t.Fatalf("last line %q, want hints", last)
+// Встроенное окно — без заголовка, подсказок и отступа снизу: подсказки
+// берёт хозяин (Hints).
+func TestEmbeddedFrame(t *testing.T) {
+	m := miniModel(around())
+	m.width, m.height = Width, 12
+	f := frame(m)
+	if strings.Contains(f[0], "wifi") {
+		t.Errorf("embedded frame has a title: %q", f[0])
+	}
+	if last := f[len(f)-1]; strings.Contains(last, "back") || strings.TrimSpace(last) == "" {
+		t.Errorf("last line %q, want a list row", last)
+	}
+	if len(f) > 12 {
+		t.Errorf("frame %d rows, height 12", len(f))
+	}
+	if !strings.Contains(theme.HintLine(Model(m).Hints()), "q back") {
+		t.Errorf("hints %v, want q back", Model(m).Hints())
+	}
+}
+
+// Без фокуса (Blur) курсора в окне нет: ни у radio, ни в списке.
+func TestBlur(t *testing.T) {
+	m := miniModel(around())
+	m.width, m.height = Width, 12
+	if !strings.Contains(strings.Join(frame(m), "\n"), "›") {
+		t.Fatal("focused window has no cursor")
+	}
+	if f := strings.Join(frame(Model(m).Blur(true)), "\n"); strings.Contains(f, "›") {
+		t.Errorf("blurred window has a cursor:\n%s", f)
 	}
 }

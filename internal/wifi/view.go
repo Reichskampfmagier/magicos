@@ -51,7 +51,7 @@ type screen struct {
 	height   int // высота — только для окна
 	window   bool
 	mini     bool // только available; вместо vpn — адрес
-	embedded bool // внутри другой программы: без отступа снизу
+	embedded bool // внутри другой программы: без заголовка, подсказок и отступа снизу
 	av       antView
 	list     listInput
 	radio    bool // курсор на radio
@@ -103,8 +103,9 @@ func render(sc screen) string {
 	put := func(r string) { out = append(out, margin+r) }
 	add := func(r string) { put(ansi.Truncate(r, w, "…")) }
 
-	// Заголовок: «wifi · wlan0». В окне — в верхней линии рамки.
-	if !sc.window {
+	// Заголовок: «wifi · wlan0». В окне — в верхней линии рамки, во
+	// встроенном — у хозяина.
+	if !sc.window && !sc.embedded {
 		title := strings.Repeat(" ", labelIn) + value.Render("wifi")
 		if s.device != "" {
 			title += label.Render(" · " + s.device)
@@ -186,6 +187,9 @@ func render(sc screen) string {
 		put(ansi.Truncate(r, listW, "…"))
 	}
 
+	if sc.embedded {
+		return strings.Join(out, "\n") // подсказки и отступ снизу — у хозяина (Hints)
+	}
 	hints := hintLine(st, sc.hints)
 	if !fits {
 		hints = label.Render(bar)
@@ -206,9 +210,6 @@ func render(sc screen) string {
 		out = append(out, hints)
 	} else {
 		add(hints)
-	}
-	if sc.embedded {
-		return strings.Join(out, "\n") // отступ снизу — забота хозяина
 	}
 	return strings.Join(out, "\n") + theme.Gap()
 }

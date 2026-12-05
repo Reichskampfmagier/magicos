@@ -120,6 +120,7 @@ type model struct {
 	window        bool // в своём окне (--window): рамка, на весь экран окна, без отступа снизу
 	mini          bool // только available и антенна (Options.Mini)
 	embedded      bool // внутри другой программы (Options.Embedded)
+	blurred       bool // встроенное окно видно, но курсор у хозяина (Blur)
 	st            theme.Styles
 	now           time.Time
 	ticking       bool // идёт таймер мигания
@@ -232,7 +233,7 @@ func (m model) visibleRows() int {
 	case m.window && m.height > 0:
 		n = m.height - WindowFrameRows - antRows - 1 // и линия с вкладками
 	case m.embedded && m.height > 0:
-		n = m.height - (1 + antRows + 1 + 1) // заголовок, верх, линия, подсказки: отступ снизу — у хозяина
+		n = m.height - antRows - 1 // верх и линия: заголовок, подсказки и отступ — у хозяина
 	case m.height > 0:
 		n = m.height - (1 + antRows + 1 + 1 + theme.BottomGap) - 1
 	}
@@ -651,7 +652,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	s := m.status()
 	switch k {
 	case "h":
-		m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
+		if !m.embedded { // во встроенном подсказки показывает хозяин
+			m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
+		}
 	case "up", "k":
 		m.move(-1)
 	case "down", "j":
@@ -910,12 +913,11 @@ func (m model) exit() (tea.Model, tea.Cmd) {
 	}
 	m.hideSecret()
 	m.vpn.wipe()
-	m.quit = true
-	done := tea.Quit
-	if m.embedded {
-		done = func() tea.Msg { return DoneMsg{} }
+	if m.embedded { // окно ещё откроют снова: не закрываемся, картинки оставляем
+		return m, func() tea.Msg { return DoneMsg{} }
 	}
-	return m, tea.Sequence(tea.Raw(m.ant.forget()+m.vmap.pics.Forget()), done) // картинки — из памяти терминала
+	m.quit = true
+	return m, tea.Sequence(tea.Raw(m.ant.forget()+m.vmap.pics.Forget()), tea.Quit) // картинки — из памяти терминала
 }
 
 // radioEnter — Enter на radio переключает сразу, без вопроса. Аппаратную
@@ -1133,9 +1135,13 @@ func (m model) View() tea.View {
 			r, ok := m.vpn.current()
 			mc = m.vmap.view(m.st, r, ok, m.now)
 		}
+		list := m.input()
+		if m.blurred {
+			list.cursor = -2 // курсора нет нигде: ни на radio, ни в списке
+		}
 		v = tea.NewView(render(screen{
 			st: m.st, now: m.now, s: s, d: m.diag, hasDiag: m.hasDiag, width: m.width, height: m.height, window: m.window, mini: m.mini, embedded: m.embedded,
-			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: m.input(), radio: m.cursor < 0,
+			av: m.ant.view(m.st, s, m.diag, m.hasDiag, m.now), list: list, radio: m.cursor < 0 && !m.blurred,
 			hints: m.hints(), help: m.help, listErr: m.tabErr(), vpn: m.vpn, mc: mc,
 		}))
 	}

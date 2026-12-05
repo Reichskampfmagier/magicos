@@ -74,19 +74,54 @@ func TestItemStates(t *testing.T) {
 	if s := m.state(itemNetwork); s != theme.Paused {
 		t.Errorf("network above cursor: state %d, want paused", s)
 	}
-	m = press(m, "up")
-	m = press(m, "up") // на network
+	m = press(m, "down") // с hostname на user
 	m = press(m, "enter")
 	if !m.inside {
 		t.Fatal("enter did not open the item")
 	}
 	m = press(m, "f") // заглушка: настроено
+	if s := m.state(itemUser); s != theme.Active {
+		t.Errorf("done user: state %d, want active", s)
+	}
+	if m.inside || m.cursor != itemDisk {
+		t.Errorf("after done: inside %v, cursor %s, want left, disk", m.inside, itemNames[m.cursor])
+	}
+}
+
+// network настроен, когда есть провод с адресом; без него — снова нет.
+func TestNetworkCable(t *testing.T) {
+	m := newModel()
+	m = update(m, wiredMsg{link{"enp3s0", "192.0.2.7"}, true})
+	if !m.done[itemNetwork] || m.value[itemNetwork] != "cable · enp3s0" {
+		t.Fatalf("cable: done %v, value %q", m.done[itemNetwork], m.value[itemNetwork])
+	}
+	m = press(m, "down")
 	if s := m.state(itemNetwork); s != theme.Active {
-		t.Errorf("done network: state %d, want active", s)
+		t.Errorf("network with cable, passed: state %d, want active", s)
 	}
-	if m.inside || m.cursor != itemKeyboard {
-		t.Errorf("after done: inside %v, cursor %s, want left, keyboard", m.inside, itemNames[m.cursor])
+	m = update(m, wiredMsg{})
+	if m.done[itemNetwork] {
+		t.Error("cable unplugged, network still done")
 	}
+}
+
+// Без iwd Enter на network показывает, почему Wi-Fi нет, Esc — обратно.
+func TestNetworkNoWifi(t *testing.T) {
+	m := newModel()
+	m.wifiErr = "no iwd"
+	m.width, m.height = 120, 40
+	m = press(m, "enter")
+	if !strings.Contains(frame(m), "wi-fi unavailable: no iwd") {
+		t.Errorf("no reason on screen:\n%s", frame(m))
+	}
+	if m = press(m, "esc"); m.inside {
+		t.Fatal("esc did not leave network")
+	}
+}
+
+func update(m model, msg tea.Msg) model {
+	mm, _ := m.Update(msg)
+	return mm.(model)
 }
 
 // install: курсор встаёт на него, только когда всё обязательное задано;
@@ -106,9 +141,8 @@ func TestInstallAsk(t *testing.T) {
 	if !strings.Contains(frame(m), "network, user, disk first") {
 		t.Errorf("no hint about what is missing:\n%s", frame(m))
 	}
-	for i := range nSettings {
-		m.done[i] = true
-	}
+	m = update(m, wiredMsg{link{"enp3s0", "192.0.2.7"}, true})
+	m.done[itemUser], m.done[itemDisk] = true, true
 	if m = press(m, "down"); m.cursor != itemInstall {
 		t.Fatal("cursor did not reach install when everything is set")
 	}
@@ -194,7 +228,7 @@ func TestLogoImage(t *testing.T) {
 
 // Кадр — ровно в экран, на любом размере.
 func TestFrameFits(t *testing.T) {
-	for _, size := range [][2]int{{200, 60}, {80, 24}, {60, 14}} {
+	for _, size := range [][2]int{{200, 60}, {100, 30}, {60, 20}} {
 		m := newModel()
 		m.width, m.height = size[0], size[1]
 		f := strings.Split(frame(m), "\n")

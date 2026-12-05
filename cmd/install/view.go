@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"magicos/internal/theme"
+	"magicos/internal/wifi"
 )
 
 // Экран — весь терминал, всё по центру: маленькое «welcome to», логотип,
@@ -31,10 +32,10 @@ import (
 //	│  install magicos   user, disk first                      │
 //	└──────────── ↑↓ move · enter open · q quit ───────────────┘
 const (
-	leftMin  = 14 // левая часть — не уже (и не уже заголовка в верхней линии)
-	rightMax = 54 // правая часть — не шире
+	leftMin  = 14         // левая часть — не уже (и не уже заголовка в верхней линии)
+	rightMax = wifi.Width // правая часть — не шире: в ней помещается окно Wi-Fi с антенной
 	rightMin = 30
-	panelIn  = 7 // строк в двух частях
+	panelIn  = 12 // строк в двух частях: окно Wi-Fi — верхний блок и пять сетей
 	panelH   = panelIn + 4
 	aboveLog = 2 // «welcome to» и пустая строка под ним
 	belowLog = 3 // линия и пустые строки до рамки
@@ -193,11 +194,23 @@ func (m model) installLine(w int) string {
 
 // rightLines — правая часть шириной w: содержимое пункта под курсором.
 func (m model) rightLines(w int) []string {
-	st := m.st
-	if m.cursor == itemInstall {
+	switch m.cursor {
+	case itemInstall:
 		return m.installLines(w)
+	case itemNetwork:
+		return m.networkLines(w)
 	}
-	i := m.cursor
+	out := m.itemHead(m.cursor, w)
+	if m.inside {
+		out = append(out, "", " "+m.st.Dim.Render("not ready yet"))
+	}
+	return out
+}
+
+// itemHead — заголовок пункта справа: имя, состояние и значение, под ними —
+// что в нём настраивается.
+func (m model) itemHead(i item, w int) []string {
+	st := m.st
 	title := st.Header
 	if m.inside {
 		title = st.Selected // курсор здесь — заголовок ярче
@@ -206,15 +219,19 @@ func (m model) rightLines(w int) []string {
 	if m.done[i] {
 		value = m.value[i]
 	}
-	out := []string{
+	return []string{
 		" " + title.Render(itemNames[i]) + "  " + st.Glyph(m.state(i)) + " " + st.Row.Render(value),
 		"",
 		" " + st.Header.Render(trunc(about[i], w-2)),
 	}
-	if m.inside {
-		out = append(out, "", " "+st.Dim.Render("not ready yet"))
+}
+
+// splitLines — строки текста; пустой текст — ни одной.
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
 	}
-	return out
+	return strings.Split(s, "\n")
 }
 
 // installLines — правая часть у install: что выбрано и чего не хватает.

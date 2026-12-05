@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"magicos/internal/theme"
+	"magicos/internal/wifi"
 )
 
 func main() {
@@ -29,6 +30,13 @@ func main() {
 	}
 	m := newModel()
 	m.dry = dry
+	// Wi-Fi — мини-версия утилиты wifi внутри меню. Нет iwd — пункт network
+	// всё равно работает по проводу, а справа — почему Wi-Fi нет.
+	if w, err := wifi.New(wifi.Options{Mini: true, Embedded: true}); err != nil {
+		m.wifiErr = err.Error()
+	} else {
+		m.wifi, m.wifiOK = w, true
+	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("install: "+err.Error()))
 		os.Exit(1)
