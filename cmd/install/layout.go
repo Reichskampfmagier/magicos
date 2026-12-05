@@ -23,19 +23,26 @@ import (
 //	   ● swap         8G
 //	   ○ free         0B
 //
+//	   ● filesystem  ext4   classic · recommended
+//	   ● encryption  on     luks
+//	       ● passphrase  ••••••
+//	       ● repeat      ••••••  match
 //	 512G on nvme0n1
 //
 // Строки — разделы будущей системы и место, которое останется свободным
-// (на шаге space его не оставить: место под Linux берётся целиком).
-//   - ←→ — размер строки на 1G, с Shift — на 10G; F — ввести размер
-//     числом (в гигабайтах), Enter — задать, Esc — отменить.
+// (на шаге space его не оставить: место под Linux берётся целиком), под
+// ними — файловая система (fs.go) и шифрование (crypt.go). Выбор — на
+// Enter везде, где не нужно подтверждения; ←→ — шаги space ⇄ layout.
+//   - Enter на размере — менять, как поле табло в clock: ↑↓ — на 1G, с
+//     Shift — на 10G, цифры — размер числом в гигабайтах (первая заменяет
+//     старый), Enter — готово, Esc — вернуть как было.
 //   - Сумма всегда равна месту под Linux. Что строка взяла или отдала,
 //     поровну делят обязательные разделы (/ и /home), которые ещё не
 //     трогали (подпись auto). Если таких нет — берётся из свободного и
 //     отдаётся в свободное.
 //   - R — «reset?», Enter — всё как по умолчанию: / 100G, swap 4–8G (по
 //     объёму памяти), /home — остальное, свободного нет.
-//   - Esc и Backspace — назад, к шагу space.
+//   - ←, Esc и Backspace — назад, к шагу space.
 //
 // Размеры — в мебибайтах: так их удобно делить и выравнивать.
 
@@ -74,11 +81,18 @@ type layoutForm struct {
 	size    [nParts]int64
 	touched [nParts]bool // размер задан руками
 	row     int          // строка под курсором: размеры, потом шифрование
-	edit    bool         // вводится размер числом
-	text    []rune       // введённое
+	edit    bool         // меняется размер строки row
+	text    []rune       // набранное число; nil — не набирали
 	picked  time.Time    // когда открыли поле: от этого мигает место ввода
 	ask     bool         // «reset?»
 	msg     string       // почему не вышло; "" — нет
+
+	saved        [nParts]int64 // размеры до правки: Esc возвращает
+	savedTouched [nParts]bool
+
+	fs     fsKind // файловая система (fs.go)
+	fsMenu bool   // открыт список файловых систем
+	fsRow  fsKind // строка под курсором в нём
 
 	// Шифрование (crypt.go).
 	crypt   bool      // включено
@@ -117,6 +131,9 @@ func (f *layoutForm) reset(total int64) {
 	}
 	root = min(root, rest-sizeMin[partHome])
 	f.size = [nParts]int64{root, rest - root, swap, 0}
+	if f.fs == fsBtrfs { // у btrfs место / — у /home
+		f.size = [nParts]int64{0, rest, swap, 0}
+	}
 }
 
 // open — открыть шаг для места под Linux r: размеры — по умолчанию, если
@@ -134,7 +151,7 @@ func (f *layoutForm) open(r region) {
 func (f *layoutForm) pool(i part) []part {
 	var out []part
 	for j := range nParts {
-		if j != i && mustHave[j] && !f.touched[j] {
+		if j != i && mustHave[j] && !f.touched[j] && (j != partRoot || f.fs != fsBtrfs) {
 			out = append(out, j)
 		}
 	}
@@ -148,7 +165,7 @@ func (f *layoutForm) take(from []part, need int64) int64 {
 	for need > got {
 		var spare []part
 		for _, j := range from {
-			if f.size[j] > sizeMin[j] {
+			if f.size[j] > f.minOf(j) {
 				spare = append(spare, j)
 			}
 		}
@@ -157,7 +174,7 @@ func (f *layoutForm) take(from []part, need int64) int64 {
 		}
 		share := max((need-got)/int64(len(spare)), 1)
 		for _, j := range spare {
-			d := min(share, f.size[j]-sizeMin[j], need-got)
+			d := min(share, f.size[j]-f.minOf(j), need-got)
 			f.size[j] -= d
 			got += d
 		}
@@ -177,7 +194,7 @@ func (f *layoutForm) give(to []part, n int64) {
 // resize — строке i размер want МиБ; разница — у остальных (см. выше).
 // Если не вышло — почему.
 func (f *layoutForm) resize(i part, want int64) string {
-	want = max(want, sizeMin[i])
+	want = max(want, f.minOf(i))
 	old := f.size[i]
 	pool := f.pool(i)
 	switch {
@@ -216,7 +233,7 @@ func sizeText(mib int64) string {
 
 // --- Клавиши. ---
 
-// layoutKey — клавиша в шаге layout (вне поля ввода).
+// layoutKey — клавиша в шаге layout (вне полей ввода).
 func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 	f := &m.layout
 	if f.ask {
@@ -230,118 +247,163 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	f.msg = ""
-	if !f.menu {
-		switch k {
-		case "esc":
-			f.on = false // назад, к space
-			return m, nil
-		case "up", "k":
-			f.row = max(f.row-1, 0)
-			return m, nil
-		case "down", "j":
-			f.row = min(f.row+1, f.nRows()-1)
-			return m, nil
-		}
+	switch {
+	case f.menu:
+		return m.cryptKey(k)
+	case f.fsMenu:
+		return m.fsKey(k)
 	}
-	if f.row >= int(nParts) {
+	switch k {
+	case "esc", "left":
+		f.on = false // назад, к space
+		return m, nil
+	case "up", "k":
+		f.row = max(f.row-1, 0)
+		return m, nil
+	case "down", "j":
+		f.row = min(f.row+1, f.nRows()-1)
+		return m, nil
+	}
+	switch {
+	case f.row == rowFS:
+		return m.fsRowKey(k)
+	case f.row >= rowCrypt:
 		return m.cryptKey(k)
 	}
 	i := part(f.row)
-	step := int64(0)
 	switch k {
-	case "left":
-		step = -gib
-	case "right":
-		step = gib
-	case "shift+left":
-		step = -10 * gib
-	case "shift+right":
-		step = 10 * gib
-	case "f":
-		f.edit, f.picked = true, time.Now()
-		f.text = []rune(strconv.FormatInt(f.size[i]/gib, 10))
+	case "enter":
+		if i == partRoot && f.fs == fsBtrfs {
+			f.msg = "btrfs: / shares space with /home"
+			break
+		}
+		f.edit, f.picked, f.text = true, time.Now(), nil
+		f.saved, f.savedTouched = f.size, f.touched
 	case "r":
 		f.ask = true
-	case "enter":
-		m.inside = false // размеры заданы — к пунктам
-	}
-	if step != 0 {
-		// Шаг — до ровных гигабайт: 99.6G → 100G → 101G.
-		cur := f.size[i]
-		want := (cur/gib + step/gib) * gib
-		if step < 0 {
-			want = ((cur+gib-1)/gib + step/gib) * gib
-		}
-		f.msg = f.resize(i, max(want, 0))
 	}
 	return m, nil
 }
 
-// layoutEdit — клавиша, пока вводится размер числом.
+// layoutEdit — клавиша, пока меняется размер (как поле табло в clock):
+// ↑↓ — на 1G (с Shift — на 10G) сразу, цифры — новый размер числом
+// (первая заменяет старый), Enter — готово, Esc — вернуть как было.
 // Пока печатается пароль — cryptType.
 func (m model) layoutEdit(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	f := &m.layout
 	if f.typing {
 		return m.cryptType(msg)
 	}
-	switch theme.Key(msg) {
+	i := part(f.row)
+	step := int64(0)
+	switch k := theme.Key(msg); k {
 	case "esc":
-		f.edit = false
+		f.size, f.touched, f.edit, f.text = f.saved, f.savedTouched, false, nil
 		return m, nil
 	case "enter":
 		f.edit = false
-		s := strings.ReplaceAll(strings.TrimSpace(string(f.text)), ",", ".")
-		if s == "" {
-			s = "0" // пустое поле — ноль: убрать строку (swap, free)
+		if f.text != nil {
+			f.msg = f.setTyped(i)
 		}
-		v, err := strconv.ParseFloat(s, 64)
-		if err != nil || v < 0 {
-			f.msg = "size: a number of gigabytes"
-			return m, nil
+		f.text = nil
+		return m, nil
+	case "up":
+		step = gib
+	case "down":
+		step = -gib
+	case "shift+up":
+		step = 10 * gib
+	case "shift+down":
+		step = -10 * gib
+	case "backspace":
+		if f.text == nil {
+			f.text = []rune(strconv.FormatInt(f.size[i]/gib, 10))
 		}
-		f.msg = f.resize(part(f.row), int64(v*gib))
+		f.text = f.text[:max(len(f.text)-1, 0)]
+		return m, nil
+	default:
+		if len(msg.Text) == 1 && strings.ContainsAny(msg.Text, "0123456789.,") {
+			if f.text == nil {
+				f.text = []rune{}
+			}
+			if len(f.text) < 7 {
+				f.text = append(f.text, []rune(msg.Text)...)
+			}
+		}
 		return m, nil
 	}
-	if msg.Text != "" && !strings.ContainsAny(msg.Text, "0123456789.,") {
-		return m, nil // в поле — только число
+	if f.text != nil { // сначала — набранное
+		if f.msg = f.setTyped(i); f.msg != "" {
+			return m, nil
+		}
+		f.text = nil
 	}
-	if t, ok := theme.EditText(msg, f.text, 7); ok {
-		f.text = t
+	// Шаг — до ровных гигабайт: 99.6G → 100G → 101G.
+	cur := f.size[i]
+	want := (cur/gib + step/gib) * gib
+	if step < 0 {
+		want = ((cur+gib-1)/gib + step/gib) * gib
 	}
+	f.msg = f.resize(i, max(want, 0))
 	return m, nil
+}
+
+// setTyped — размер строки i из набранного числа гигабайт.
+func (f *layoutForm) setTyped(i part) string {
+	s := strings.ReplaceAll(strings.TrimSpace(string(f.text)), ",", ".")
+	if s == "" {
+		s = "0" // пустое поле — ноль: убрать строку (swap, free)
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 {
+		return "size: a number of gigabytes"
+	}
+	return f.resize(i, int64(v*gib))
 }
 
 // --- Вид. ---
 
-// layoutLines — правая часть у disk на шаге layout шириной w.
+// layoutLines — правая часть у disk на шаге layout шириной w. Не влезает —
+// без пустых строк.
 func (m model) layoutLines(w int) []string {
-	st := m.st
+	st, f := m.st, &m.layout
 	line := lipgloss.NewStyle().Foreground(st.Line)
 	out := []string{" " + m.diskSteps(), line.Render(strings.Repeat("─", w))}
 	for i := range nParts {
 		out = append(out, m.partRow(i, w))
 	}
-	out = append(append(out, ""), m.cryptLines(w)...)
-	if !m.layout.menu {
+	out = append(out, "")
+	out = append(out, m.fsLines(w)...)
+	if !f.fsMenu {
+		out = append(out, m.cryptLines(w)...)
+	}
+	if !f.menu && !f.fsMenu {
 		out = append(out, "", " "+m.layoutNote(w-2))
+	}
+	for i := len(out) - 1; len(out) > panelIn && i > 1; i-- {
+		if out[i] == "" {
+			out = append(out[:i], out[i+1:]...)
+		}
 	}
 	return out
 }
 
-// layoutRow — строка списка шириной w: курсор, глиф состояния s цвета gc,
-// текст body, подпись note стилем ns, вопрос ask у строки.
-func (m model) layoutRow(cur bool, s theme.State, gc color.Color, body, note string, ns lipgloss.Style, ask string, w int) string {
+// layoutRow — строка списка шириной w: курсор, отступ in (у вложенных
+// строк), глиф состояния s цвета gc, текст body, подпись note стилем ns,
+// вопрос ask у строки.
+func (m model) layoutRow(cur bool, in int, s theme.State, gc color.Color, body, note string, ns lipgloss.Style, ask string, w int) string {
 	st := m.st
 	cur = cur && m.inside
 	lead := "  "
 	if cur {
 		lead = st.Cursor.Render(theme.GlyphCursor) + " "
 	}
+	lead += strings.Repeat(" ", in)
 	gst := lipgloss.NewStyle().Foreground(gc)
 	text := st.Row.Render(" "+body+"  ") + ns.Render(note)
 	if cur {
 		gst = gst.Background(st.Tint[theme.Inactive])
-		rw := w - 4
+		rw := w - 4 - in
 		if ask != "" {
 			rw -= len(ask) + 3 // место под вопрос у строки
 		}
@@ -361,19 +423,29 @@ func (m model) partRow(i part, w int) string {
 	st, f := m.st, &m.layout
 	cur := int(i) == f.row
 	s, gc := theme.Active, st.Active
-	if f.size[i] == 0 {
+	if f.size[i] == 0 && !(i == partRoot && f.fs == fsBtrfs) { // у btrfs / есть, просто без своего места
 		s, gc = theme.Inactive, st.Color(theme.Inactive)
 	} else if i == partFree {
 		s, gc = theme.Paused, st.Color(theme.Paused)
 	}
 	size := sizeText(f.size[i])
-	if cur && f.edit {
-		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Background(st.Tint[theme.Inactive]).Render(theme.GlyphCaret)
-		size = string(f.text) + caret + "G"
+	if i == partRoot && f.fs == fsBtrfs {
+		size = "—"
+	}
+	if cur && f.edit && m.inside {
+		// Меняется: число гаснет раз в секунду; набранное — с местом ввода.
+		blink := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Background(st.Tint[theme.Inactive])
+		if f.text != nil {
+			size = st.Highlight(theme.Inactive).Render(string(f.text)) + blink.Render(theme.GlyphCaret) + "G"
+		} else {
+			size = blink.Render(size)
+		}
 	}
 	body := pad(partNames[i], 8) + strings.Repeat(" ", max(7-lipgloss.Width(size), 0)) + size
 	note := ""
 	switch {
+	case i == partRoot && f.fs == fsBtrfs:
+		note = "shares /home (btrfs)"
 	case mustHave[i] && !f.touched[i]:
 		note = "auto"
 	case i == partSwap && f.size[i] == 0:
@@ -383,7 +455,7 @@ func (m model) partRow(i part, w int) string {
 	if cur && f.ask {
 		ask = "reset?"
 	}
-	return m.layoutRow(cur, s, gc, body, note, st.Dim, ask, w)
+	return m.layoutRow(cur, 0, s, gc, body, note, st.Dim, ask, w)
 }
 
 // layoutNote — строка под списком: почему нельзя или где место.
@@ -399,15 +471,16 @@ func (m model) layoutNote(w int) string {
 // layoutHints — подсказки клавиш на шаге layout.
 func (m model) layoutHints() []theme.KeyHint {
 	f := &m.layout
-	if f.row >= int(nParts) {
-		return m.cryptHints()
-	}
 	switch {
 	case f.ask:
 		return []theme.KeyHint{{Key: "enter", Do: "reset"}, {Key: "esc", Do: "cancel"}}
 	case f.edit:
-		return []theme.KeyHint{{Key: "enter", Do: "set size"}, {Key: "esc", Do: "cancel"}}
+		return []theme.KeyHint{{Key: "↑↓", Do: "1G"}, {Key: "shift ↑↓", Do: "10G"}, {Key: "0-9", Do: "type"},
+			{Key: "enter", Do: "done"}, {Key: "esc", Do: "undo"}}
+	case f.fsMenu || f.row == rowFS:
+		return m.fsHints()
+	case f.row >= rowCrypt:
+		return m.cryptHints()
 	}
-	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "←→", Do: "size"}, {Key: "shift ←→", Do: "10G"},
-		{Key: "f", Do: "type size"}, {Key: "r", Do: "reset"}, {Key: "esc", Do: "back"}}
+	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "change size"}, {Key: "r", Do: "reset"}, {Key: "← esc", Do: "space"}}
 }

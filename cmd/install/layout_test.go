@@ -13,20 +13,17 @@ func layoutModel(t *testing.T) model {
 	m := diskModel(t)
 	m = press(press(to(t, m, "nvme0n1p2"), "x"), "enter")
 	m = press(press(to(t, m, "free 49G"), "f"), "enter")
-	m = press(m, "enter")
+	m = press(m, "right")
 	if !m.layout.on {
-		t.Fatal("enter after picking space: layout not open")
+		t.Fatal("→ after picking space: layout not open")
 	}
 	return m
 }
 
-// typeSize — F, число, Enter на строке i.
+// typeSize — Enter, число (первая цифра заменяет старое), Enter на строке i.
 func typeSize(m model, i part, v string) model {
 	m.layout.row = int(i)
-	m = press(m, "f")
-	m = press(m, "backspace")
-	m = press(m, "backspace")
-	m = press(m, "backspace")
+	m = press(m, "enter")
 	for _, r := range v {
 		m = press(m, string(r))
 	}
@@ -59,9 +56,14 @@ func TestLayout(t *testing.T) {
 	m = typeSize(m, partSwap, "4")
 	want(102, home+2, 4, 0)
 
-	// → на /: +1G (до ровных), берёт /home — единственный нетронутый.
+	// ↑ на /: +1G (до ровных) сразу, берёт /home — единственный
+	// нетронутый; Esc — как было, Enter — готово.
 	m.layout.row = int(partRoot)
-	m = press(m, "right")
+	m = press(press(press(m, "enter"), "up"), "up")
+	want(104, home, 4, 0)
+	m = press(m, "esc")
+	want(102, home+2, 4, 0)
+	m = press(press(press(m, "enter"), "up"), "enter")
 	want(103, home+1, 4, 0)
 
 	// Оставить 50G свободными — тоже из /home.
@@ -71,14 +73,14 @@ func TestLayout(t *testing.T) {
 	// Все обязательные тронуты: /home ← (до ровных гигабайт) отдаёт в
 	// свободное.
 	m.layout.row = int(partHome)
-	m = press(m, "left")
+	m = press(press(press(m, "enter"), "down"), "enter")
 	h2 := math.Ceil(home-49) - 1
 	free := 50 + (home - 49 - h2)
 	want(103, h2, 4, free)
 
 	// Уменьшить свободное некому отдать.
 	m.layout.row = int(partFree)
-	m = press(m, "left")
+	m = press(press(press(m, "enter"), "down"), "enter")
 	if m.layout.msg == "" {
 		t.Error("free ← with every size set: no message")
 	}
@@ -91,7 +93,7 @@ func TestLayout(t *testing.T) {
 
 	// Backspace в поле стирает, а не уходит назад.
 	m.layout.row = int(partSwap)
-	m = press(press(m, "f"), "backspace")
+	m = press(press(m, "enter"), "backspace")
 	if !m.layout.on || !m.layout.edit || string(m.layout.text) != "" {
 		t.Fatalf("backspace in field: on %v edit %v text %q", m.layout.on, m.layout.edit, string(m.layout.text))
 	}
@@ -106,13 +108,13 @@ func TestLayout(t *testing.T) {
 	m = press(m, "enter")
 	want(100, home, 8, 0)
 
-	// Esc — назад к space; Enter снова — размеры те же (место то же).
+	// ← — назад к space; → снова — размеры те же (место то же).
 	m = typeSize(m, partSwap, "6")
-	m = press(m, "esc")
+	m = press(m, "left")
 	if m.layout.on || !m.inside {
-		t.Fatal("esc: not back to space")
+		t.Fatal("←: not back to space")
 	}
-	m = press(m, "enter")
+	m = press(m, "right")
 	want(101, home+1, 6, 0)
 }
 
@@ -133,9 +135,9 @@ func TestCrypt(t *testing.T) {
 	for range rowCrypt {
 		m = press(m, "down")
 	}
-	m = press(m, "f")
+	m = press(m, "enter")
 	if !m.layout.crypt || m.done[itemDisk] || !strings.Contains(frame(m), "passphrase") {
-		t.Fatalf("f on encryption: crypt %v, done %v", m.layout.crypt, m.done[itemDisk])
+		t.Fatalf("enter on encryption: crypt %v, done %v", m.layout.crypt, m.done[itemDisk])
 	}
 
 	// Пользователей нет — F на пароле только объясняет.
@@ -183,8 +185,49 @@ func TestCrypt(t *testing.T) {
 
 	// Выключить — пароль забыт.
 	m.layout.row = rowCrypt
-	m = press(m, "right")
+	m = press(m, "enter")
 	if m.layout.crypt || m.layout.pass[0] != nil || !m.done[itemDisk] {
 		t.Fatal("encryption off: password must be wiped, disk done")
+	}
+}
+
+// Файловая система: Enter — список, выбор btrfs — место / у /home,
+// обратно — / снова.
+func TestFilesystem(t *testing.T) {
+	m := layoutModel(t)
+	total := m.layout.size[partRoot] + m.layout.size[partHome]
+	m.layout.row = rowFS
+	m = press(m, "enter")
+	if fr := frame(m); !m.layout.fsMenu || !strings.Contains(fr, "btrfs") || !strings.Contains(fr, "pick it if unsure") {
+		t.Fatalf("enter on filesystem: no list:\n%s", fr)
+	}
+	m = press(m, "down")
+	if !strings.Contains(frame(m), "roll back") || m.layout.fs != fsExt4 {
+		t.Fatal("down: hint must follow the cursor, fs must not change yet")
+	}
+	m = press(m, "enter")
+	if m.layout.fsMenu || m.layout.fs != fsBtrfs || m.layout.size[partRoot] != 0 || m.layout.size[partHome] != total {
+		t.Fatalf("btrfs: sizes %v", m.layout.size)
+	}
+	if !strings.Contains(m.value[itemDisk], "btrfs") {
+		t.Errorf("value %q", m.value[itemDisk])
+	}
+
+	// / не меняется, а swap отдаёт место /home.
+	m.layout.row = int(partRoot)
+	m = press(m, "enter")
+	if m.layout.edit || !strings.Contains(m.layout.msg, "btrfs") {
+		t.Fatalf("enter on / with btrfs: edit %v, msg %q", m.layout.edit, m.layout.msg)
+	}
+	m = typeSize(m, partSwap, "2")
+	if m.layout.size[partHome] != total+6*gib || m.layout.size[partRoot] != 0 {
+		t.Fatalf("swap 2G with btrfs: sizes %v", m.layout.size)
+	}
+
+	// Обратно на ext4 буквой E — / снова 100G из /home.
+	m.layout.row = rowFS
+	m = press(press(m, "enter"), "e")
+	if m.layout.fsMenu || m.layout.size[partRoot] != rootDefault || m.layout.size[partHome] != total+6*gib-rootDefault {
+		t.Fatalf("back to ext4: sizes %v", m.layout.size)
 	}
 }

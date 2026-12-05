@@ -14,15 +14,16 @@ import (
 // Шифрование в шаге layout — строки под размерами:
 //
 //	 ● encryption  on   luks
-//	 ● passphrase  ••••••••   from pzgr
-//	 ● repeat      ••••••••   match
+//	     ● passphrase  ••••••••   from pzgr
+//	     ● repeat      ••••••••   match
 //
-//   - На строке encryption F или ←→ — включить и выключить. Выключить —
+// Поля пароля — вложенные строки, чуть правее.
+//   - На строке encryption Enter — включить и выключить. Выключить —
 //     значит забыть введённый пароль.
 //   - На строке пароля или повтора Enter — печатать (буквы — в поле, а не
 //     команды), Enter — к повтору и готово, Esc — перестать печатать.
-//   - F там же — список пользователей (пункт user): Enter — пароль
-//     выбранного пользователя переписывается в оба поля.
+//   - F там же — список пользователей (пункт user) вместо полей: Enter —
+//     пароль выбранного пользователя переписывается в оба поля.
 //   - Пункт disk настроен, только когда пароль введён и повтор совпал.
 //
 // Пароль живёт только в памяти и затирается при выходе. Шифрует диск
@@ -30,13 +31,13 @@ import (
 
 // Строки шифрования — после строк размеров.
 const (
-	rowCrypt  = int(nParts) + iota // включено ли
-	rowPass                        // пароль
-	rowRepeat                      // повтор
+	rowCrypt  = rowFS + 1 + iota // включено ли
+	rowPass                      // пароль
+	rowRepeat                    // повтор
 )
 
 // cryptMenuRows — сколько пользователей видно в списке сразу.
-const cryptMenuRows = 4
+const cryptMenuRows = 3
 
 // nRows — строк в шаге layout: размеры, шифрование и, если оно включено,
 // поля пароля.
@@ -87,7 +88,7 @@ func (m model) cryptKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch {
-	case f.row == rowCrypt && (k == "f" || k == "left" || k == "right"):
+	case f.row == rowCrypt && k == "enter":
 		f.crypt = !f.crypt
 		if !f.crypt {
 			f.wipePass()
@@ -100,8 +101,6 @@ func (m model) cryptKey(k string) (tea.Model, tea.Cmd) {
 			break
 		}
 		f.menu, f.menuRow = true, 0
-	case k == "enter":
-		m.inside = false // всё задано — к пунктам
 	}
 	m.syncDisk()
 	return m, nil
@@ -134,8 +133,15 @@ func (m model) cryptType(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // cryptLines — строки шифрования шириной w (или список пользователей).
 func (m model) cryptLines(w int) []string {
 	st, f := m.st, &m.layout
+	s, gc, val, note := theme.Inactive, st.Color(theme.Inactive), "off", ""
+	if f.crypt {
+		s, gc, val, note = theme.Active, st.Active, "on", "luks"
+	}
 	if f.menu {
-		out := []string{"  " + st.Header.Render("copy password from")}
+		note = "copy password from"
+	}
+	out := []string{m.layoutRow(f.row == rowCrypt && !f.menu, 0, s, gc, pad("encryption", 12)+pad(val, 6), note, st.Dim, "", w)}
+	if f.menu {
 		accs := m.user.accounts
 		top := min(max(f.menuRow-cryptMenuRows+1, 0), max(len(accs)-cryptMenuRows, 0))
 		for i := top; i < min(top+cryptMenuRows, len(accs)); i++ {
@@ -143,16 +149,10 @@ func (m model) cryptLines(w int) []string {
 			if accs[i].admin {
 				note = "admin"
 			}
-			out = append(out, m.layoutRow(i == f.menuRow, theme.Inactive, st.Gray[2], pad(accs[i].name, 18), note, st.Dim, "", w))
+			out = append(out, m.layoutRow(i == f.menuRow, 4, theme.Inactive, st.Gray[2], pad(accs[i].name, 18), note, st.Dim, "", w))
 		}
 		return out
 	}
-
-	s, gc, val, note := theme.Inactive, st.Color(theme.Inactive), "off", ""
-	if f.crypt {
-		s, gc, val, note = theme.Active, st.Active, "on", "luks"
-	}
-	out := []string{m.layoutRow(f.row == rowCrypt, s, gc, pad("encryption", 12)+val, note, st.Dim, "", w)}
 	if !f.crypt {
 		return out
 	}
@@ -175,7 +175,7 @@ func (m model) cryptLines(w int) []string {
 		case i == 1 && len(text) > 0 && !(row == f.row && f.typing):
 			s, gc, note, ns = theme.Error, st.Color(theme.Error), "no match", st.Error
 		}
-		out = append(out, m.layoutRow(row == f.row, s, gc, pad(label, 12)+pad(shown, 17), note, ns, "", w))
+		out = append(out, m.layoutRow(row == f.row, 4, s, gc, pad(label, 12)+pad(shown, 17), note, ns, "", w))
 	}
 	return out
 }
@@ -191,7 +191,7 @@ func (m model) cryptHints() []theme.KeyHint {
 	case f.typing:
 		return []theme.KeyHint{{Key: "enter", Do: "done"}, {Key: "esc", Do: "stop typing"}}
 	case f.row == rowCrypt:
-		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "on/off"}, {Key: "esc", Do: "back"}}
+		return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "on/off"}, {Key: "← esc", Do: "space"}}
 	}
-	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "type"}, {Key: "f", Do: "from user"}, {Key: "esc", Do: "back"}}
+	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "enter", Do: "type"}, {Key: "f", Do: "from user"}, {Key: "← esc", Do: "space"}}
 }

@@ -160,6 +160,9 @@ func (m *model) syncDisk() {
 	m.done[itemDisk], m.value[itemDisk] = l.ok && m.layout.cryptOK(), ""
 	if l.ok {
 		m.value[itemDisk] = m.space.disks[l.disk].name + " · " + humanSize(l.end-l.start)
+		if m.layout.fs == fsBtrfs {
+			m.value[itemDisk] += " · btrfs"
+		}
 		if m.layout.crypt {
 			m.value[itemDisk] += " · luks"
 		}
@@ -193,7 +196,7 @@ func (m model) diskKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		f.row = min(f.row+1, max(len(rows)-1, 0))
-	case "enter":
+	case "enter", "right":
 		if f.linux.ok { // место выбрано — дальше, к размерам
 			m.layout.open(f.linux)
 		} else {
@@ -476,7 +479,7 @@ func (m model) diskHints() []theme.KeyHint {
 	}
 	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "use for linux"}, {Key: "x", Do: "delete"}}
 	if f.linux.ok {
-		h = append(h, theme.KeyHint{Key: "enter", Do: "sizes"})
+		h = append(h, theme.KeyHint{Key: "→", Do: "layout"})
 	}
 	if m.dry {
 		h = append(h, theme.KeyHint{Key: "k", Do: "disk type"})
