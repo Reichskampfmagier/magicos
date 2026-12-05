@@ -49,6 +49,9 @@ type model struct {
 	value  [nSettings]string // что выбрано: «wlan0 · home», «alex», «nvme0n1»
 	ask    bool              // у install стоит «install?»
 
+	saved   string // --dry-run: куда сохранены файлы archinstall
+	saveErr string
+
 	help     bool // h зажата: подсказки сеткой
 	releases bool // терминал сообщает об отпускании клавиш
 
@@ -264,7 +267,10 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil // повторное F ничего не меняет
 	}
 	if m.ask { // «install?»: Enter — да, всё остальное снимает вопрос
-		m.ask = false // Enter — установка, этап 9; пока просто снимает вопрос
+		m.ask = false
+		if k == "enter" {
+			m.saved, m.saveErr = m.saveConfig()
+		}
 		return m, nil
 	}
 	if m.inside {

@@ -66,16 +66,7 @@ const (
 	swapLow     = 4 * gib
 	swapHigh    = 8 * gib
 	bootSize    = 1 * gib // раздел /boot — всегда свой, первым в месте под Linux
-	biosGrub    = 1       // без UEFI перед ним ещё раздел BIOS boot для GRUB, 1M
 )
-
-// bootMiB — сколько места под Linux уходит на загрузку.
-func bootMiB() int64 {
-	if uefi() {
-		return bootSize
-	}
-	return bootSize + biosGrub
-}
 
 // sizeMin — меньше нельзя; mustHave — обязательный раздел: делит
 // освободившееся место, пока его не трогали.
@@ -135,6 +126,9 @@ var ramMiB = func() int64 {
 func (f *layoutForm) reset(total int64) {
 	f.total, f.touched, f.edit, f.ask, f.msg = total, [nParts]bool{}, false, false, ""
 	swap := min(max(ramMiB(), swapLow), swapHigh, total/8)
+	if !uefi() {
+		swap = 0 // в MBR без UEFI — не больше трёх разделов: swap — zram
+	}
 	rest := total - swap
 	root := int64(rootDefault)
 	if rest-root < 20*gib { // места мало — / и /home пополам
@@ -154,7 +148,7 @@ func (f *layoutForm) open(r region) {
 	if r != f.region {
 		f.region = r
 		f.row = 0
-		f.reset(int64((r.end-r.start)>>20) - bootMiB()) // /boot — до разделов строк
+		f.reset(int64((r.end-r.start)>>20) - bootSize) // /boot — до разделов строк
 	}
 }
 
@@ -286,6 +280,10 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		if i == partRoot && f.fs == fsBtrfs {
 			f.msg = "btrfs: / shares space with /home"
+			break
+		}
+		if i == partSwap && !uefi() {
+			f.msg = "without uefi swap lives in memory: zram"
 			break
 		}
 		f.edit, f.picked, f.text = true, time.Now(), nil
@@ -507,8 +505,12 @@ func (m model) partRow(i part, w int) string {
 		note = "shares /home (btrfs)"
 	case mustHave[i] && !f.touched[i]:
 		note = "auto"
+	case i == partSwap && !uefi():
+		note = "zram · no swap partition without uefi"
 	case i == partSwap && f.size[i] == 0:
-		note = "no swap"
+		note = "zram only"
+	case i == partSwap:
+		note = "+ zram"
 	}
 	ask := ""
 	if cur && f.ask {

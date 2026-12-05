@@ -202,20 +202,34 @@ func TestDiskKindReal(t *testing.T) {
 	}
 }
 
-// Без UEFI — GRUB: диски те же, у /boot подпись «bios · grub», ещё 1M —
-// разделу BIOS boot. Диск со старой таблицей MBR — только целиком.
+// Без UEFI — GRUB и таблица MBR: только весь диск, swap — zram, у /boot
+// подпись «bios · grub». На UEFI диск со старой таблицей MBR — тоже только
+// целиком.
 func TestBIOS(t *testing.T) {
 	uefi, uefiOff = func() bool { return false }, true
 	defer func() { uefiOff = false }()
-	m := layoutModel(t)
-	l := m.layout
-	if l.total != int64((l.region.end-l.region.start)>>20)-bootSize-biosGrub {
-		t.Errorf("total %d for region %d", l.total, (l.region.end-l.region.start)>>20)
+	ramMiB = func() int64 { return 16 * gib }
+	m := diskModel(t)
+	m = press(to(t, m, "free 49G"), "f")
+	if m.space.linux.ok || !strings.Contains(m.space.msg, "without uefi") {
+		t.Fatalf("bios, part of a disk: linux %v, msg %q", m.space.linux.ok, m.space.msg)
 	}
-	if fr := frame(m); !strings.Contains(fr, "bios · grub") {
-		t.Errorf("no grub in boot row:\n%s", fr)
+	m = press(press(to(t, m, "sda"), "f"), "enter")
+	m = press(m, "right")
+	l := m.layout
+	if !l.on || l.size[partSwap] != 0 || l.total != int64((l.region.end-l.region.start)>>20)-bootSize {
+		t.Fatalf("bios layout: on %v, swap %d, total %d", l.on, l.size[partSwap], l.total)
+	}
+	if fr := frame(m); !strings.Contains(fr, "bios · grub") || !strings.Contains(fr, "zram") {
+		t.Errorf("bios frame:\n%s", fr)
+	}
+	m.layout.row = int(partSwap)
+	m = press(m, "enter")
+	if m.layout.edit {
+		t.Error("bios: swap must not be editable")
 	}
 
+	uefiOff = false
 	m = diskModel(t)
 	m.space.disks[0].table = "dos"
 	m = press(to(t, m, "free 49G"), "f")

@@ -236,6 +236,9 @@ func (f *spaceForm) question(r rowRef, k string) (askKind, string) {
 		return askDelete, ""
 	case k == "f" && st == stPart:
 		return askNone, "delete " + s.name + " first: x"
+	case k == "f" && (st == stFree || st == stDeleted) && !uefi():
+		// Без UEFI archinstall размечает диск заново, старой таблицей MBR.
+		return askNone, "without uefi: use the whole disk: f on " + d.name
 	case k == "f" && (st == stFree || st == stDeleted) && d.table == "dos":
 		// В старой таблице MBR — не больше четырёх разделов: рядом с чужими
 		// не поместиться. Весь диск — новая таблица GPT.

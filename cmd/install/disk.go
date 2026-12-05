@@ -42,7 +42,8 @@ type blockDev struct {
 	FSType      *string    `json:"fstype"`
 	Label       *string    `json:"label"`
 	PartType    *string    `json:"parttypename"`
-	PTType      *string    `json:"pttype"` // таблица разделов: gpt, dos
+	PTType      *string    `json:"pttype"`  // таблица разделов: gpt, dos
+	LogSec      uint64     `json:"log-sec"` // логический сектор диска, байт
 	MountPoints []*string  `json:"mountpoints"`
 	RO          bool       `json:"ro"`
 	Children    []blockDev `json:"children"`
@@ -107,6 +108,7 @@ type disk struct {
 	kind              diskKind
 	size              uint64
 	table             string // таблица разделов: gpt, dos (старая MBR), "" — нет
+	logSec            uint64 // логический сектор, байт: 512 или 4096
 	segs              []segment
 }
 
@@ -138,7 +140,7 @@ const liveMedium = "/run/archiso"
 // loadDisks — диски из lsblk.
 func loadDisks() ([]disk, error) {
 	out, err := exec.Command("lsblk", "-J", "-b", "-o",
-		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PTTYPE,MOUNTPOINTS,RO").Output()
+		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PTTYPE,LOG-SEC,MOUNTPOINTS,RO").Output()
 	if err != nil {
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
@@ -172,7 +174,10 @@ func parseDisks(js []byte) ([]disk, error) {
 
 // newDisk — диск из lsblk: разделы по порядку и свободные места между ними.
 func newDisk(b blockDev) disk {
-	d := disk{name: b.Name, path: b.Path, model: str(b.Model), size: b.Size, table: str(b.PTType)}
+	d := disk{name: b.Name, path: b.Path, model: str(b.Model), size: b.Size, table: str(b.PTType), logSec: b.LogSec}
+	if d.logSec == 0 {
+		d.logSec = sector
+	}
 	switch {
 	case str(b.Tran) == "nvme":
 		d.kind = kindNVMe

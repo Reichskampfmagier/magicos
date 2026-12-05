@@ -280,6 +280,10 @@ func (m model) installLines(w int) []string {
 	switch {
 	case !m.ready():
 		out = append(out, " "+st.Dim.Render(trunc(strings.Join(m.missing(), ", ")+" first", w-2)))
+	case m.saveErr != "":
+		out = append(out, " "+st.Error.Render(trunc(theme.GlyphError+" "+m.saveErr, w-2)))
+	case m.saved != "":
+		out = append(out, " "+st.Row.Render(trunc("dry run: saved to "+m.saved, w-2)))
 	default:
 		out = append(out, " "+st.Row.Render("ready to install"))
 	}
