@@ -51,6 +51,7 @@ type model struct {
 
 	saved   string // --dry-run: куда сохранены файлы archinstall
 	saveErr string
+	inst    installRun // установка (install.go)
 
 	help     bool // h зажата: подсказки сеткой
 	releases bool // терминал сообщает об отпускании клавиш
@@ -193,6 +194,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case installLineMsg, installDoneMsg:
+		return m.installMsg(msg)
 	case tzMsg:
 		m.setZone(msg)
 	case pulseMsg:
@@ -238,6 +241,9 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := theme.Key(msg)
+	if m.inst.on {
+		return m.installKey(k) // идёт или прошла установка
+	}
 	if k == "ctrl+c" {
 		return m.quit()
 	}
@@ -268,8 +274,10 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.ask { // «install?»: Enter — да, всё остальное снимает вопрос
 		m.ask = false
-		if k == "enter" {
+		if k == "enter" && m.dry {
 			m.saved, m.saveErr = m.saveConfig()
+		} else if k == "enter" {
+			return m.startInstall()
 		}
 		return m, nil
 	}
@@ -328,7 +336,7 @@ type pulseMsg time.Time
 
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
-	looking := m.cursor == itemInstall && m.tz == tzLooking // мигает «looking up…»
+	looking := m.cursor == itemInstall && (m.tz == tzLooking || m.inst.on && !m.inst.done) // мигает «looking up…» или установка
 	if m.ticking || !looking && !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname || m.cursor == itemKeyboard)) {
 		return nil
 	}
@@ -339,6 +347,8 @@ func (m *model) tick() tea.Cmd {
 // hints — подсказки клавиш того, что сейчас под курсором.
 func (m model) hints() []theme.KeyHint {
 	switch {
+	case m.inst.on:
+		return m.runHints()
 	case m.ask:
 		return []theme.KeyHint{{Key: "enter", Do: "install"}, {Key: "esc", Do: "cancel"}}
 	case m.inside && m.cursor == itemNetwork && m.wifiOK:

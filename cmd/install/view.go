@@ -207,6 +207,9 @@ func (m model) installLine(w int) string {
 func (m model) rightLines(w int) []string {
 	switch m.cursor {
 	case itemInstall:
+		if m.inst.on {
+			return m.runLines(w)
+		}
 		return m.installLines(w)
 	case itemNetwork:
 		return m.networkLines(w)
