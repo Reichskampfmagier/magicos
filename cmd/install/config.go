@@ -145,7 +145,13 @@ func (m model) diskConfig() aiDisk {
 		crypt = []string{"root"}
 	} else {
 		add("root", size[partRoot], "ext4", "/", []string{}, []string{}, nil)
-		add("home", size[partHome], "ext4", "/home", []string{"linux-home"}, []string{}, nil)
+		// Пометка linux-home есть только в GPT; без UEFI archinstall
+		// размечает старой таблицей MBR, и там её нет.
+		home := []string{}
+		if uefi() {
+			home = []string{"linux-home"}
+		}
+		add("home", size[partHome], "ext4", "/home", home, []string{}, nil)
 		crypt = []string{"root", "home"}
 	}
 	if size[partSwap] > 0 {

@@ -131,8 +131,12 @@ func TestLayoutNeedsSpace(t *testing.T) {
 // Шифрование: включить, пароль с повтором, пароль пользователя по F.
 func TestCrypt(t *testing.T) {
 	m := layoutModel(t)
+	if m.done[itemDisk] {
+		t.Fatal("layout not left yet: disk must not be done")
+	}
+	m = press(press(m, "left"), "right") // вышли из layout и вернулись
 	if !m.done[itemDisk] {
-		t.Fatal("space picked, no encryption: disk must be done")
+		t.Fatal("space picked, layout visited, no encryption: disk must be done")
 	}
 	for range rowCrypt {
 		m = press(m, "down")

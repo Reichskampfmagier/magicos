@@ -53,6 +53,9 @@ type model struct {
 	saveErr string
 	inst    installRun // установка (install.go)
 
+	wasReady bool      // всё настроено — на прошлом кадре
+	readyAt  time.Time // когда всё стало настроено: кнопка install мигает
+
 	help     bool // h зажата: подсказки сеткой
 	releases bool // терминал сообщает об отпускании клавиш
 
@@ -103,6 +106,8 @@ func (m model) state(i item) theme.State {
 	switch {
 	case i >= nSettings:
 		return theme.Inactive
+	case m.inside && i == m.cursor:
+		return theme.Paused // в пункте что-то делают — оранжевый
 	case m.green(i):
 		return theme.Active
 	case i < m.cursor:
@@ -165,6 +170,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, cmd := m.update(msg)
 	m = mm.(model)
 	m.syncNetwork()
+	if r := m.ready(); r != m.wasReady {
+		m.wasReady = r
+		if r {
+			m.readyAt = time.Now() // всё настроено — install мигает, зовёт к себе
+		}
+	}
 	cmd = tea.Batch(cmd, m.tick(), m.syncZone())
 	if spec, ok := m.logoSpec(); ok {
 		cmd = tea.Batch(cmd, m.logo.Sync([]theme.PicSpec{spec}))
@@ -337,6 +348,7 @@ type pulseMsg time.Time
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
 	looking := m.cursor == itemInstall && (m.tz == tzLooking || m.inst.on && !m.inst.done) // мигает «looking up…» или установка
+	looking = looking || m.wasReady && time.Since(m.readyAt) < readyFlash                  // мигает кнопка install
 	if m.ticking || !looking && !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname || m.cursor == itemKeyboard)) {
 		return nil
 	}

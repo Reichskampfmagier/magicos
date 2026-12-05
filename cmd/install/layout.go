@@ -89,6 +89,8 @@ type layoutForm struct {
 	ask     bool         // «reset?»
 	msg     string       // почему не вышло; "" — нет
 
+	visited bool // из шага layout вышли: разметку посмотрели — только тогда disk готов
+
 	saved        [nParts]int64 // размеры до правки: Esc возвращает
 	savedTouched [nParts]bool
 
@@ -146,7 +148,7 @@ func (f *layoutForm) reset(total int64) {
 func (f *layoutForm) open(r region) {
 	f.on = true
 	if r != f.region {
-		f.region = r
+		f.region, f.visited = r, false
 		f.row = 0
 		f.reset(int64((r.end-r.start)>>20) - bootSize) // /boot — до разделов строк
 	}
@@ -260,7 +262,8 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "esc", "left":
-		f.on = false // назад, к space
+		f.on, f.visited = false, true // назад, к space: разметку посмотрели
+		m.syncDisk()
 		return m, nil
 	case "up", "k":
 		f.row = max(f.row-1, 0)

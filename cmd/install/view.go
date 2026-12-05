@@ -192,10 +192,13 @@ func (m model) installLine(w int) string {
 	switch {
 	case !m.ready():
 		l = st.Dim.Render(label + "   " + trunc(strings.Join(m.missing(), ", ")+" first", w-len(label)-6))
-	case cur:
-		l = st.Highlight(theme.Inactive).Render(pad(label, len(label)+1))
+	case m.flashing():
+		l = " " + st.Row.Render(label) + " "
+		if m.flashOn() {
+			l = st.Button(theme.Active, label, true)
+		}
 	default:
-		l = st.Row.Render(label)
+		l = st.Button(theme.Active, label, cur) // всё готово — зелёная кнопка
 	}
 	if m.ask {
 		l += " " + st.Chip(theme.Alert, "install?")
@@ -305,3 +308,15 @@ func trunc(s string, n int) string {
 	}
 	return s
 }
+
+// readyFlash — сколько мигает кнопка install, когда всё стало настроено.
+const readyFlash = 6 * theme.AlertHalf
+
+// flashing — кнопка install ещё мигает; flashOn — и сейчас горит (резко,
+// каждую четверть секунды, начиная с горения).
+func (m model) flashing() bool {
+	d := m.now.Sub(m.readyAt)
+	return !m.readyAt.IsZero() && d >= 0 && d < readyFlash
+}
+
+func (m model) flashOn() bool { return m.now.Sub(m.readyAt)/theme.AlertHalf%2 == 0 }

@@ -128,8 +128,12 @@ func TestSpace(t *testing.T) {
 	// F на свободном — место под Linux: свободное и помеченный Windows подряд.
 	m = press(press(to(t, m, "free 49G"), "f"), "enter")
 	l := m.space.linux
-	if !l.ok || humanSize(l.end-l.start) != "249G" || !m.done[itemDisk] {
-		t.Fatalf("linux region %+v (%s), done %v", l, humanSize(l.end-l.start), m.done[itemDisk])
+	if !l.ok || humanSize(l.end-l.start) != "249G" || m.done[itemDisk] {
+		t.Fatalf("linux region %+v (%s), done %v (not yet: layout not visited)", l, humanSize(l.end-l.start), m.done[itemDisk])
+	}
+	m = press(press(m, "right"), "left") // в layout и обратно — теперь готов
+	if !m.done[itemDisk] {
+		t.Fatal("after visiting layout disk must be done")
 	}
 	if m.value[itemDisk] != "nvme0n1 · 249G" {
 		t.Errorf("value %q", m.value[itemDisk])

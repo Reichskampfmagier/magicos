@@ -132,7 +132,7 @@ func TestConfigBIOS(t *testing.T) {
 	if dev["wipe"] != true || len(del) != 0 || len(create) > 3 {
 		t.Fatalf("bios: wipe %v, %d deleted, %d created", dev["wipe"], len(del), len(create))
 	}
-	if create[0]["fs_type"] != "ext4" || !strings.Contains(string(cfg), `"Grub"`) {
+	if create[0]["fs_type"] != "ext4" || !strings.Contains(string(cfg), `"Grub"`) || strings.Contains(string(cfg), "linux-home") || strings.Contains(string(cfg), `"esp"`) {
 		t.Errorf("bios boot:\n%s", cfg)
 	}
 }

@@ -90,12 +90,15 @@ func TestItemStates(t *testing.T) {
 	if !m.inside {
 		t.Fatal("enter did not open the item")
 	}
-	m = fillUser(m, "alex", "secret", "secret")
-	if s := m.state(itemUser); s != theme.Active {
-		t.Errorf("done user: state %d, want active", s)
+	if s := m.state(itemUser); s != theme.Paused {
+		t.Errorf("inside user: state %d, want orange (paused)", s)
 	}
+	m = fillUser(m, "alex", "secret", "secret")
 	if m = press(press(m, "esc"), "down"); m.inside || m.cursor != itemDisk {
 		t.Errorf("after done: inside %v, cursor %s, want left, disk", m.inside, itemNames[m.cursor])
+	}
+	if s := m.state(itemUser); s != theme.Active {
+		t.Errorf("done user, left: state %d, want active", s)
 	}
 }
 

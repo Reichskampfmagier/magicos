@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"magicos/internal/theme"
 )
 
 // fakeInstaller — скрипт вместо magicos-install: печатает строки, проверяет,
@@ -82,5 +84,34 @@ func TestInstall(t *testing.T) {
 	}
 	if m2 := press(m, "down"); m2.cursor != itemInstall {
 		t.Error("keys must not move away from the install screen")
+	}
+}
+
+// Всё настроено (disk — только после выхода из layout): install — зелёная
+// кнопка, сначала мигает четверть-секундами, потом горит ровно.
+func TestReadyFlash(t *testing.T) {
+	m := layoutModel(t)
+	m.cableOK, m.cable = true, link{iface: "eth0"}
+	m.user.accounts = []account{{name: "alex", pass: []rune("pw"), admin: true}}
+	m.done[itemUser] = true
+	m = update(m, pulseMsg(time.Now()))
+	if m.ready() {
+		t.Fatal("ready before leaving layout")
+	}
+	m = press(m, "left") // вышли из layout
+	if !m.ready() || m.readyAt.IsZero() {
+		t.Fatalf("not ready after leaving layout: missing %v", m.missing())
+	}
+	m.now = m.readyAt
+	if !m.flashing() || !m.flashOn() {
+		t.Error("must flash, lit first")
+	}
+	m.now = m.readyAt.Add(theme.AlertHalf)
+	if m.flashOn() {
+		t.Error("second quarter must be dark")
+	}
+	m.now = m.readyAt.Add(readyFlash)
+	if m.flashing() {
+		t.Error("flashing must stop")
 	}
 }
