@@ -6,7 +6,7 @@ import (
 )
 
 // hostname: Enter — поле с нынешним именем, буквы — в поле (f, q, h — не
-// команды), заглавные — строчные, Enter — сохранить, Esc — как было,
+// команды), заглавные остаются, Enter — сохранить, Esc — как было,
 // пустое — magicos.
 func TestHostname(t *testing.T) {
 	m := newModel()
@@ -25,17 +25,17 @@ func TestHostname(t *testing.T) {
 	for _, r := range "Fqh-1" {
 		m = press(m, string(r))
 	}
-	if string(m.host.text) != "fqh-1" || !strings.Contains(frame(m), "fqh-1") {
+	if string(m.host.text) != "Fqh-1" || !strings.Contains(frame(m), "Fqh-1") {
 		t.Fatalf("typed %q", string(m.host.text))
 	}
 	m = press(m, "enter")
-	if m.inside || m.value[itemHostname] != "fqh-1" {
+	if m.inside || m.value[itemHostname] != "Fqh-1" {
 		t.Fatalf("enter: inside %v, value %q", m.inside, m.value[itemHostname])
 	}
 
 	// Esc — как было.
 	m = press(press(press(m, "enter"), "x"), "esc")
-	if m.value[itemHostname] != "fqh-1" {
+	if m.value[itemHostname] != "Fqh-1" {
 		t.Errorf("esc changed the name to %q", m.value[itemHostname])
 	}
 

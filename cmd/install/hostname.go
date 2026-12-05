@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"time"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -19,10 +18,10 @@ import (
 //	 ┌──────────────────────────────────┐
 //	 │ name      laptop▏                │
 //	 └──────────────────────────────────┘
-//	 small latin letters, digits and -
+//	 latin letters, digits and -
 //
 // Enter (или →) на пункте — поле с нынешним именем. Буквы в поле — просто
-// буквы, заглавные становятся строчными. Enter — сохранить, Esc — вернуть
+// буквы, заглавные можно. Enter — сохранить, Esc — вернуть
 // как было. Сохранить пустое поле — имя по умолчанию, magicos.
 
 const (
@@ -45,7 +44,7 @@ func (f *hostForm) open(name string, now time.Time) {
 // checkHost — что не так с именем; "" — подходит.
 func checkHost(s string) string {
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
 			return "only latin letters, digits and -"
 		}
 	}
@@ -73,9 +72,6 @@ func (m model) hostKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 		m.value[itemHostname], m.inside = name, false
 		return m, nil
 	}
-	if msg.Text != "" {
-		msg.Text = strings.Map(unicode.ToLower, msg.Text)
-	}
 	if t, ok := theme.EditText(msg, f.text, hostMax); ok {
 		f.text, f.err = t, ""
 	}
@@ -98,7 +94,7 @@ func (m model) hostLines(w int) []string {
 	}
 	body := " " + st.Selected.Render(pad("name", 10)+shown) +
 		lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Render(theme.GlyphCaret)
-	note := st.Dim.Render(trunc("small latin letters, digits and -", w-2))
+	note := st.Dim.Render(trunc("latin letters, digits and -", w-2))
 	if f.err != "" {
 		note = st.Error.Render(trunc(theme.GlyphError+" "+f.err, w-2))
 	}
