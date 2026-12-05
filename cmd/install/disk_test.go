@@ -207,7 +207,7 @@ func TestNeedsUEFI(t *testing.T) {
 	uefi, uefiOff = func() bool { return false }, true
 	defer func() { uefiOff = false }()
 	m := diskModel(t)
-	if len(m.space.disks) != 0 || !strings.Contains(frame(m), "needs UEFI") {
+	if len(m.space.disks) != 0 || !strings.Contains(frame(m), "needs UEFI") || strings.Contains(frame(m), "pick free space") {
 		t.Fatalf("no UEFI:\n%s", frame(m))
 	}
 }

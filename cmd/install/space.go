@@ -462,6 +462,8 @@ func (m model) diskRow(r rowRef, cur bool, w int) string {
 func (m model) diskNote(w int) string {
 	st, f := m.st, &m.space
 	switch {
+	case f.loadErr != "":
+		return "" // ошибка уже в списке, выбирать нечего
 	case f.msg != "":
 		return st.Error.Render(trunc(theme.GlyphError+" "+f.msg, w))
 	case f.linux.ok:
