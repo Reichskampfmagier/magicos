@@ -267,7 +267,16 @@ func (m model) installLines(w int) []string {
 		}
 		out = append(out, " "+st.Glyph(m.state(i))+" "+st.Header.Render(pad(itemNames[i], 10))+st.Row.Render(value))
 	}
-	out = append(out, "")
+	zone, zs, gs := "—", theme.Inactive, st
+	switch m.tz {
+	case tzLooking:
+		zone, zs, gs = "looking up…", theme.Progress, st.Pulse(m.now) // идёт процесс — мигает
+	case tzFound:
+		zone, zs = m.zone, theme.Active
+	case tzFailed:
+		zone, zs = m.zone+" · not found", theme.Active
+	}
+	out = append(out, " "+gs.Glyph(zs)+" "+st.Header.Render(pad("timezone", 10))+st.Row.Render(zone), "")
 	switch {
 	case !m.ready():
 		out = append(out, " "+st.Dim.Render(trunc(strings.Join(m.missing(), ", ")+" first", w-2)))

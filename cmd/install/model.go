@@ -66,6 +66,9 @@ type model struct {
 	space  spaceForm  // пункт disk, шаг space (space.go)
 	layout layoutForm // пункт disk, шаг layout (layout.go)
 
+	tz   tzState // часовой пояс (timezone.go): без пункта, по IP
+	zone string  // «Europe/Kyiv»; пусто — ещё не узнали
+
 	now     time.Time // время кадра: мигание места ввода
 	ticking bool      // идёт таймер мигания
 
@@ -158,7 +161,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, cmd := m.update(msg)
 	m = mm.(model)
 	m.syncNetwork()
-	cmd = tea.Batch(cmd, m.tick())
+	cmd = tea.Batch(cmd, m.tick(), m.syncZone())
 	if spec, ok := m.logoSpec(); ok {
 		cmd = tea.Batch(cmd, m.logo.Sync([]theme.PicSpec{spec}))
 	}
@@ -187,6 +190,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tzMsg:
+		m.setZone(msg)
 	case pulseMsg:
 		m.ticking, m.now = false, time.Time(msg)
 	case wiredMsg:
@@ -317,7 +322,8 @@ type pulseMsg time.Time
 
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
-	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname || m.cursor == itemKeyboard)) {
+	looking := m.cursor == itemInstall && m.tz == tzLooking // мигает «looking up…»
+	if m.ticking || !looking && !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname || m.cursor == itemKeyboard)) {
 		return nil
 	}
 	m.ticking, m.now = true, time.Now()
