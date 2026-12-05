@@ -71,13 +71,14 @@ type model struct {
 	lock     *theme.Pics // замок в пункте user (lock.go)
 	arrows   *theme.Pics // наконечники стрелок в цепочке шагов
 	diskPics *theme.Pics // картинка диска в пункте disk (diskpic.go)
+	monoPics *theme.Pics // монолит в шаге layout (monolith.go)
 	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
 
 	width, height int
 }
 
 func newModel() model {
-	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID)}
+	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
 	m.space.deleted = map[string]bool{}
 	// Значения по умолчанию — заглушки до этапа 8.
 	m.done[itemKeyboard], m.value[itemKeyboard] = true, "us"
@@ -161,8 +162,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if w, _ := m.size(); m.cursor == itemUser && m.lockFits(m.rightWidth(w)) {
 		cmd = tea.Batch(cmd, m.lock.Sync([]theme.PicSpec{m.lockSpec()}))
 	}
-	if w, _ := m.size(); m.cursor == itemDisk && m.diskPicFits(m.rightWidth(w)) {
+	if w, _ := m.size(); m.cursor == itemDisk && !m.layout.on && m.diskPicFits(m.rightWidth(w)) {
 		cmd = tea.Batch(cmd, m.diskPics.Sync([]theme.PicSpec{m.diskSpec()}))
+	}
+	if w, _ := m.size(); m.cursor == itemDisk && m.layout.on && m.monoFits(m.rightWidth(w)) {
+		cmd = tea.Batch(cmd, m.monoPics.Sync([]theme.PicSpec{m.monoSpec()}))
 	}
 	cmd = tea.Batch(cmd, m.arrows.Sync(m.arrowSpecs()))
 	return m, cmd
@@ -199,7 +203,7 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case wifi.DoneMsg:
 		return m.leaveNetwork(), nil
 	case tea.RawMsg:
-		for _, p := range []*theme.Pics{m.logo, m.lock, m.arrows, m.diskPics} {
+		for _, p := range []*theme.Pics{m.logo, m.lock, m.arrows, m.diskPics, m.monoPics} {
 			p.Delivered(msg)
 		}
 	case tea.BackgroundColorMsg:
@@ -294,7 +298,7 @@ func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
 func (m model) quit() (tea.Model, tea.Cmd) {
 	m.user.wipe() // пароли — из памяти
 	m.layout.wipePass()
-	return m, tea.Sequence(tea.Raw(m.logo.Forget()+m.lock.Forget()+m.arrows.Forget()+m.diskPics.Forget()), tea.Quit)
+	return m, tea.Sequence(tea.Raw(m.logo.Forget()+m.lock.Forget()+m.arrows.Forget()+m.diskPics.Forget()+m.monoPics.Forget()), tea.Quit)
 }
 
 type pulseMsg time.Time

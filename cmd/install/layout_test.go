@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"magicos/internal/theme"
 )
 
 // layoutModel — место под Linux выбрано (249G на nvme0n1), открыт layout.
@@ -229,5 +231,41 @@ func TestFilesystem(t *testing.T) {
 	m = press(press(m, "enter"), "e")
 	if m.layout.fsMenu || m.layout.size[partRoot] != rootDefault || m.layout.size[partHome] != total+6*gib-rootDefault {
 		t.Fatalf("back to ext4: sizes %v", m.layout.size)
+	}
+}
+
+// Монолит: срезы снизу вверх, маленькие видны, справа от списка — подпись.
+func TestMonolith(t *testing.T) {
+	m := layoutModel(t)
+	f := &m.layout
+	f.size = [nParts]int64{100 * gib, 300 * gib, 1, 50 * gib}
+	s := f.monoSlices()
+	if len(s) != 4 || s[0].part != partRoot || s[3].part != partFree || s[0].lb != monoBottom {
+		t.Fatalf("slices %+v", s)
+	}
+	if h := s[2].lb - s[2].lt; h < (monoBottom-monoTop)*0.02 {
+		t.Errorf("tiny swap slice is %.2f high", h)
+	}
+	f.size[partSwap] = 0
+	if len(f.monoSlices()) != 3 {
+		t.Error("swap 0 must have no slice")
+	}
+
+	st := theme.New(true)
+	img := drawMonolith(st, 70, 160, 1, f.monoSlices(), partHome, true).Image()
+	green := 0
+	for i := 0; i < len(img.Pix); i += 4 {
+		if img.Pix[i+3] > 200 && int(img.Pix[i+1]) > int(img.Pix[i])+40 {
+			green++
+		}
+	}
+	if green < 200 {
+		t.Errorf("monolith: %d green pixels", green)
+	}
+
+	m.cw, m.ch = 10, 20
+	m = press(m, "down") // перерисовать
+	if fr := frame(m); !strings.Contains(fr, "ext4 · 249G") || !strings.Contains(fr, "┬") {
+		t.Errorf("no monolith cell:\n%s", fr)
 	}
 }

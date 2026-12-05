@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
@@ -366,13 +367,42 @@ func (f *layoutForm) setTyped(i part) string {
 // layoutLines — правая часть у disk на шаге layout шириной w. Не влезает —
 // без пустых строк.
 func (m model) layoutLines(w int) []string {
+	st := m.st
+	line := lipgloss.NewStyle().Foreground(st.Line)
+	if m.monoFits(w) { // справа — монолит, отгорожен линией
+		cell := m.monoCell()
+		lw := w - cell - 1
+		left := m.layoutList(lw)
+		right := m.monoLines(cell)
+		out := []string{" " + m.diskSteps(), line.Render(strings.Repeat("─", lw) + "┬" + strings.Repeat("─", cell))}
+		for i := range panelIn - 2 {
+			var l, r string
+			if i+2 < len(left) {
+				l = left[i+2]
+			}
+			if i < len(right) {
+				r = right[i]
+			}
+			sep := "│"
+			if strings.HasPrefix(ansi.Strip(l), "─") {
+				sep = "┤" // линия списка упирается в линию ячейки
+			}
+			out = append(out, pad(l, lw)+line.Render(sep)+r)
+		}
+		return out
+	}
+	return m.layoutList(w)
+}
+
+// layoutList — цепочка шагов, линия и список шириной w.
+func (m model) layoutList(w int) []string {
 	st, f := m.st, &m.layout
 	line := lipgloss.NewStyle().Foreground(st.Line)
 	out := []string{" " + m.diskSteps(), line.Render(strings.Repeat("─", w))}
 	for i := range nParts {
 		out = append(out, m.partRow(i, w))
 	}
-	out = append(out, "")
+	out = append(out, line.Render(strings.Repeat("─", w))) // размеры | файловая система и шифрование
 	out = append(out, m.fsLines(w)...)
 	if !f.fsMenu {
 		out = append(out, m.cryptLines(w)...)
