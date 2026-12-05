@@ -232,7 +232,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.inside && m.cursor == itemUser {
 		return m.userKey(msg, k) // буквы — в поле, а не команды
 	}
-	if m.inside && m.cursor == itemDisk && m.layout.on && m.layout.edit {
+	if m.inside && m.cursor == itemDisk && m.layout.on && (m.layout.edit || m.layout.typing) {
 		return m.layoutEdit(msg) // цифры — в поле
 	}
 	if k == "backspace" {
@@ -292,7 +292,8 @@ func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
 
 // quit — выход: картинки — из памяти терминала.
 func (m model) quit() (tea.Model, tea.Cmd) {
-	m.user.wipe() // пароль — из памяти
+	m.user.wipe() // пароли — из памяти
+	m.layout.wipePass()
 	return m, tea.Sequence(tea.Raw(m.logo.Forget()+m.lock.Forget()+m.arrows.Forget()+m.diskPics.Forget()), tea.Quit)
 }
 

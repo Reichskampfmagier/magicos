@@ -157,9 +157,12 @@ func (f *spaceForm) around(di, si int) region {
 // layout — этап 7).
 func (m *model) syncDisk() {
 	l := m.space.linux
-	m.done[itemDisk], m.value[itemDisk] = l.ok, ""
+	m.done[itemDisk], m.value[itemDisk] = l.ok && m.layout.cryptOK(), ""
 	if l.ok {
 		m.value[itemDisk] = m.space.disks[l.disk].name + " · " + humanSize(l.end-l.start)
+		if m.layout.crypt {
+			m.value[itemDisk] += " · luks"
+		}
 	}
 }
 

@@ -2,7 +2,7 @@ package main
 
 import (
 	"bufio"
-	"fmt"
+	"image/color"
 	"os"
 	"strconv"
 	"strings"
@@ -73,12 +73,20 @@ type layoutForm struct {
 	total   int64  // его размер, МиБ
 	size    [nParts]int64
 	touched [nParts]bool // размер задан руками
-	row     part
-	edit    bool      // вводится размер числом
-	text    []rune    // введённое
-	picked  time.Time // когда открыли поле: от этого мигает место ввода
-	ask     bool      // «reset?»
-	msg     string    // почему не вышло; "" — нет
+	row     int          // строка под курсором: размеры, потом шифрование
+	edit    bool         // вводится размер числом
+	text    []rune       // введённое
+	picked  time.Time    // когда открыли поле: от этого мигает место ввода
+	ask     bool         // «reset?»
+	msg     string       // почему не вышло; "" — нет
+
+	// Шифрование (crypt.go).
+	crypt   bool      // включено
+	pass    [2][]rune // пароль и повтор
+	typing  bool      // печатается пароль (строка — row)
+	from    string    // чей пароль переписан из пункта user; "" — свой
+	menu    bool      // открыт список пользователей
+	menuRow int
 }
 
 // ramMiB — объём памяти; тесты подменяют.
@@ -117,7 +125,7 @@ func (f *layoutForm) open(r region) {
 	f.on = true
 	if r != f.region {
 		f.region = r
-		f.row = partRoot
+		f.row = 0
 		f.reset(int64((r.end - r.start) >> 20))
 	}
 }
@@ -222,14 +230,25 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	f.msg = ""
+	if !f.menu {
+		switch k {
+		case "esc":
+			f.on = false // назад, к space
+			return m, nil
+		case "up", "k":
+			f.row = max(f.row-1, 0)
+			return m, nil
+		case "down", "j":
+			f.row = min(f.row+1, f.nRows()-1)
+			return m, nil
+		}
+	}
+	if f.row >= int(nParts) {
+		return m.cryptKey(k)
+	}
+	i := part(f.row)
 	step := int64(0)
 	switch k {
-	case "esc":
-		f.on = false // назад, к space
-	case "up", "k":
-		f.row = max(f.row-1, 0)
-	case "down", "j":
-		f.row = min(f.row+1, nParts-1)
 	case "left":
 		step = -gib
 	case "right":
@@ -240,7 +259,7 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 		step = 10 * gib
 	case "f":
 		f.edit, f.picked = true, time.Now()
-		f.text = []rune(strconv.FormatInt(f.size[f.row]/gib, 10))
+		f.text = []rune(strconv.FormatInt(f.size[i]/gib, 10))
 	case "r":
 		f.ask = true
 	case "enter":
@@ -248,19 +267,23 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 	}
 	if step != 0 {
 		// Шаг — до ровных гигабайт: 99.6G → 100G → 101G.
-		cur := f.size[f.row]
+		cur := f.size[i]
 		want := (cur/gib + step/gib) * gib
 		if step < 0 {
 			want = ((cur+gib-1)/gib + step/gib) * gib
 		}
-		f.msg = f.resize(f.row, max(want, 0))
+		f.msg = f.resize(i, max(want, 0))
 	}
 	return m, nil
 }
 
 // layoutEdit — клавиша, пока вводится размер числом.
+// Пока печатается пароль — cryptType.
 func (m model) layoutEdit(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	f := &m.layout
+	if f.typing {
+		return m.cryptType(msg)
+	}
 	switch theme.Key(msg) {
 	case "esc":
 		f.edit = false
@@ -276,7 +299,7 @@ func (m model) layoutEdit(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			f.msg = "size: a number of gigabytes"
 			return m, nil
 		}
-		f.msg = f.resize(f.row, int64(v*gib))
+		f.msg = f.resize(part(f.row), int64(v*gib))
 		return m, nil
 	}
 	if msg.Text != "" && !strings.ContainsAny(msg.Text, "0123456789.,") {
@@ -298,36 +321,57 @@ func (m model) layoutLines(w int) []string {
 	for i := range nParts {
 		out = append(out, m.partRow(i, w))
 	}
-	out = append(out, "", " "+m.layoutNote(w-2))
+	out = append(append(out, ""), m.cryptLines(w)...)
+	if !m.layout.menu {
+		out = append(out, "", " "+m.layoutNote(w-2))
+	}
 	return out
 }
 
-// partRow — строка i шириной w.
-func (m model) partRow(i part, w int) string {
-	st, f := m.st, &m.layout
-	cur := i == f.row && m.inside
+// layoutRow — строка списка шириной w: курсор, глиф состояния s цвета gc,
+// текст body, подпись note стилем ns, вопрос ask у строки.
+func (m model) layoutRow(cur bool, s theme.State, gc color.Color, body, note string, ns lipgloss.Style, ask string, w int) string {
+	st := m.st
+	cur = cur && m.inside
 	lead := "  "
 	if cur {
 		lead = st.Cursor.Render(theme.GlyphCursor) + " "
 	}
+	gst := lipgloss.NewStyle().Foreground(gc)
+	text := st.Row.Render(" "+body+"  ") + ns.Render(note)
+	if cur {
+		gst = gst.Background(st.Tint[theme.Inactive])
+		rw := w - 4
+		if ask != "" {
+			rw -= len(ask) + 3 // место под вопрос у строки
+		}
+		hl := st.Highlight(theme.Inactive)
+		text = hl.Render(" "+body+"  ") + ns.Background(st.Tint[theme.Inactive]).Render(note) +
+			hl.Render(strings.Repeat(" ", max(rw-lipgloss.Width(" "+body+"  "+note), 0)))
+	}
+	l := lead + gst.Render(theme.Glyph(s)) + text
+	if cur && ask != "" {
+		l += " " + st.Chip(theme.Alert, ask)
+	}
+	return l
+}
+
+// partRow — строка размера i шириной w.
+func (m model) partRow(i part, w int) string {
+	st, f := m.st, &m.layout
+	cur := int(i) == f.row
 	s, gc := theme.Active, st.Active
 	if f.size[i] == 0 {
 		s, gc = theme.Inactive, st.Color(theme.Inactive)
 	} else if i == partFree {
 		s, gc = theme.Paused, st.Color(theme.Paused)
 	}
-	gst := lipgloss.NewStyle().Foreground(gc)
-	style := st.Row
-	if cur {
-		style = st.Highlight(theme.Inactive)
-		gst = gst.Background(st.Tint[theme.Inactive])
-	}
 	size := sizeText(f.size[i])
 	if cur && f.edit {
 		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Background(st.Tint[theme.Inactive]).Render(theme.GlyphCaret)
 		size = string(f.text) + caret + "G"
 	}
-	body := pad(partNames[i], 8) + fmt.Sprintf("%*s", max(7-lipgloss.Width(size), 0), "") + size
+	body := pad(partNames[i], 8) + strings.Repeat(" ", max(7-lipgloss.Width(size), 0)) + size
 	note := ""
 	switch {
 	case mustHave[i] && !f.touched[i]:
@@ -335,19 +379,11 @@ func (m model) partRow(i part, w int) string {
 	case i == partSwap && f.size[i] == 0:
 		note = "no swap"
 	}
-	text := style.Render(" "+body+"  ") + st.Dim.Render(note)
-	if cur {
-		rw := w - 6
-		if f.ask {
-			rw -= len("reset?") + 3 // место под вопрос у строки
-		}
-		text = style.Render(pad(" "+body+"  "+note, rw))
-	}
-	l := lead + gst.Render(theme.Glyph(s)) + text
+	ask := ""
 	if cur && f.ask {
-		l += " " + st.Chip(theme.Alert, "reset?")
+		ask = "reset?"
 	}
-	return l
+	return m.layoutRow(cur, s, gc, body, note, st.Dim, ask, w)
 }
 
 // layoutNote — строка под списком: почему нельзя или где место.
@@ -363,6 +399,9 @@ func (m model) layoutNote(w int) string {
 // layoutHints — подсказки клавиш на шаге layout.
 func (m model) layoutHints() []theme.KeyHint {
 	f := &m.layout
+	if f.row >= int(nParts) {
+		return m.cryptHints()
+	}
 	switch {
 	case f.ask:
 		return []theme.KeyHint{{Key: "enter", Do: "reset"}, {Key: "esc", Do: "cancel"}}

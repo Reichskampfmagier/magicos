@@ -22,7 +22,7 @@ func layoutModel(t *testing.T) model {
 
 // typeSize — F, число, Enter на строке i.
 func typeSize(m model, i part, v string) model {
-	m.layout.row = i
+	m.layout.row = int(i)
 	m = press(m, "f")
 	m = press(m, "backspace")
 	m = press(m, "backspace")
@@ -60,7 +60,7 @@ func TestLayout(t *testing.T) {
 	want(102, home+2, 4, 0)
 
 	// → на /: +1G (до ровных), берёт /home — единственный нетронутый.
-	m.layout.row = partRoot
+	m.layout.row = int(partRoot)
 	m = press(m, "right")
 	want(103, home+1, 4, 0)
 
@@ -70,14 +70,14 @@ func TestLayout(t *testing.T) {
 
 	// Все обязательные тронуты: /home ← (до ровных гигабайт) отдаёт в
 	// свободное.
-	m.layout.row = partHome
+	m.layout.row = int(partHome)
 	m = press(m, "left")
 	h2 := math.Ceil(home-49) - 1
 	free := 50 + (home - 49 - h2)
 	want(103, h2, 4, free)
 
 	// Уменьшить свободное некому отдать.
-	m.layout.row = partFree
+	m.layout.row = int(partFree)
 	m = press(m, "left")
 	if m.layout.msg == "" {
 		t.Error("free ← with every size set: no message")
@@ -90,7 +90,7 @@ func TestLayout(t *testing.T) {
 	want(103+free, h2, 4, 0)
 
 	// Backspace в поле стирает, а не уходит назад.
-	m.layout.row = partSwap
+	m.layout.row = int(partSwap)
 	m = press(press(m, "f"), "backspace")
 	if !m.layout.on || !m.layout.edit || string(m.layout.text) != "" {
 		t.Fatalf("backspace in field: on %v edit %v text %q", m.layout.on, m.layout.edit, string(m.layout.text))
@@ -121,5 +121,70 @@ func TestLayoutNeedsSpace(t *testing.T) {
 	m := press(diskModel(t), "enter")
 	if m.layout.on || m.space.msg == "" {
 		t.Errorf("enter without space: layout %v, msg %q", m.layout.on, m.space.msg)
+	}
+}
+
+// Шифрование: включить, пароль с повтором, пароль пользователя по F.
+func TestCrypt(t *testing.T) {
+	m := layoutModel(t)
+	if !m.done[itemDisk] {
+		t.Fatal("space picked, no encryption: disk must be done")
+	}
+	for range rowCrypt {
+		m = press(m, "down")
+	}
+	m = press(m, "f")
+	if !m.layout.crypt || m.done[itemDisk] || !strings.Contains(frame(m), "passphrase") {
+		t.Fatalf("f on encryption: crypt %v, done %v", m.layout.crypt, m.done[itemDisk])
+	}
+
+	// Пользователей нет — F на пароле только объясняет.
+	m = press(press(m, "down"), "f")
+	if m.layout.menu || !strings.Contains(m.layout.msg, "no users") {
+		t.Fatalf("f without users: menu %v, msg %q", m.layout.menu, m.layout.msg)
+	}
+
+	// Печать: буквы — в поле (f, r, j — не команды), Enter — к повтору.
+	m = press(m, "enter")
+	for _, r := range "frj1" {
+		m = press(m, string(r))
+	}
+	m = press(m, "enter")
+	if string(m.layout.pass[0]) != "frj1" || m.layout.row != rowRepeat || !m.layout.typing {
+		t.Fatalf("typing: pass %q, row %d, typing %v", string(m.layout.pass[0]), m.layout.row, m.layout.typing)
+	}
+	for _, r := range "frj2" {
+		m = press(m, string(r))
+	}
+	m = press(m, "enter")
+	if m.done[itemDisk] || !strings.Contains(frame(m), "no match") {
+		t.Fatal("different repeat: must not be done, must say no match")
+	}
+	m = press(press(m, "enter"), "backspace")
+	m = press(press(m, "1"), "enter")
+	if !m.done[itemDisk] || !strings.Contains(m.value[itemDisk], "luks") {
+		t.Fatalf("matching repeat: done %v, value %q", m.done[itemDisk], m.value[itemDisk])
+	}
+
+	// F — список пользователей, Enter — пароль пользователя в оба поля.
+	m.user.accounts = []account{{name: "anna", pass: []rune("x")}, {name: "bob", pass: []rune("secret-42")}}
+	m = press(m, "f")
+	m = press(press(m, "down"), "enter")
+	if string(m.layout.pass[0]) != "secret-42" || !m.layout.passMatch() || m.layout.from != "bob" {
+		t.Fatalf("copy from bob: pass %q, from %q", string(m.layout.pass[0]), m.layout.from)
+	}
+	if !strings.Contains(frame(m), "from bob") || !m.done[itemDisk] {
+		t.Error("no «from bob» or disk not done")
+	}
+	m.layout.pass[0][0] = 'S' // копия, а не тот же пароль
+	if string(m.user.accounts[1].pass) != "secret-42" {
+		t.Error("user password changed with the copy")
+	}
+
+	// Выключить — пароль забыт.
+	m.layout.row = rowCrypt
+	m = press(m, "right")
+	if m.layout.crypt || m.layout.pass[0] != nil || !m.done[itemDisk] {
+		t.Fatal("encryption off: password must be wiped, disk done")
 	}
 }
