@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/layouts"
 	"magicos/internal/theme"
 )
 
@@ -28,29 +29,18 @@ type (
 	pulseMsg time.Time
 )
 
-// PickRows — сколько строк видно в списке «add layout».
-const PickRows = 8
-
-// picker — выбор раскладки для добавления: поле поиска и список.
-type picker struct {
-	query  []rune
-	sel    int // выбранная строка среди найденных
-	off    int // первая видимая строка
-	picked time.Time
-}
-
 type model struct {
 	cat []layout // все раскладки xkeyboard-config
 	ls  []layout // свои раскладки, по порядку
 	// active — какая из ls включена; -1 — неизвестно.
 	active int
 
-	cursor  int  // -1 — строка radial menu, иначе номер раскладки
-	radial  bool // смена раскладки круговым меню
-	infield bool // подпись раскладки прямо в поле ввода
-	ask     int  // строка с вопросом «remove?»; -1 — вопроса нет
-	add     *picker
-	busy    bool // sway выполняет команду
+	cursor  int             // -1 — строка radial menu, иначе номер раскладки
+	radial  bool            // смена раскладки круговым меню
+	infield bool            // подпись раскладки прямо в поле ввода
+	ask     int             // строка с вопросом «remove?»; -1 — вопроса нет
+	add     *layouts.Picker // поиск «add layout»; nil — закрыт
+	busy    bool            // sway выполняет команду
 
 	status string // строка под списком
 	isErr  bool   // status — ошибка
@@ -242,7 +232,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !m.busy {
-			m.add = &picker{picked: time.Now()}
+			m.add = layouts.NewPicker(time.Now())
 			return m, m.tick()
 		}
 	case "alt+up":
@@ -307,69 +297,27 @@ func (m model) setInfield(on bool) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// pickKey — клавиши при открытом поиске раскладки. Буквы — в поле,
-// а не команды.
+// pickKey — клавиши при открытом поиске раскладки (layouts.Picker).
 func (m model) pickKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
-	p := m.add
-	found := m.candidates()
-	switch k {
-	case "esc":
+	l, picked, done := m.add.Key(msg, k, m.candidates())
+	if done {
 		m.add = nil
-		return m, nil
-	case "up":
-		p.sel = max(p.sel-1, 0)
-	case "down":
-		p.sel = min(p.sel+1, max(len(found)-1, 0))
-	case "enter":
-		if len(found) == 0 {
-			return m, nil
-		}
-		l := found[min(p.sel, len(found)-1)]
-		m.add = nil
-		next := append(slices.Clone(m.ls), l)
-		m.cursor = len(next) - 1
-		return m.apply(next)
-	default:
-		q, ok := theme.EditText(msg, p.query, 40)
-		if !ok {
-			return m, nil
-		}
-		p.query, p.sel, p.off = q, 0, 0
+	}
+	if !picked {
 		return m, nil
 	}
-	// Видимое окно списка — вслед за выбором.
-	if p.sel < p.off {
-		p.off = p.sel
-	}
-	if p.sel >= p.off+PickRows {
-		p.off = p.sel - PickRows + 1
-	}
-	return m, nil
+	next := append(slices.Clone(m.ls), l)
+	m.cursor = len(next) - 1
+	return m.apply(next)
 }
 
 // candidates — раскладки для добавления: каких ещё нет в списке и
 // которые подходят под поиск.
 func (m model) candidates() []layout {
-	q := ""
-	if m.add != nil {
-		q = string(m.add.query)
+	if m.add == nil {
+		return layouts.NewPicker(time.Time{}).Candidates(m.cat, m.ls)
 	}
-	var out []layout
-	for _, l := range m.cat {
-		if !m.has(l) && l.matches(q) {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-func (m model) has(l layout) bool {
-	for _, x := range m.ls {
-		if x.id() == l.id() {
-			return true
-		}
-	}
-	return false
+	return m.add.Candidates(m.cat, m.ls)
 }
 
 // switchTo включает раскладку i — сразу, без вопроса.
@@ -418,7 +366,7 @@ func (m model) apply(next []layout) (tea.Model, tea.Cmd) {
 	active := 0
 	if m.active >= 0 {
 		for i, l := range next {
-			if l.id() == m.ls[m.active].id() {
+			if l.ID() == m.ls[m.active].ID() {
 				active = i
 			}
 		}

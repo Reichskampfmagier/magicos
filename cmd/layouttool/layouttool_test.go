@@ -8,6 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/layouts"
 )
 
 const sampleXML = `<xkbConfigRegistry><layoutList>
@@ -20,7 +22,7 @@ const sampleXML = `<xkbConfigRegistry><layoutList>
 
 func catalog(t *testing.T) []layout {
 	t.Helper()
-	cat, err := parseCatalog([]byte(sampleXML))
+	cat, err := layouts.ParseCatalog([]byte(sampleXML))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,13 +35,13 @@ func TestCatalog(t *testing.T) {
 		t.Fatalf("got %d layouts", len(cat))
 	}
 	dv := cat[1]
-	if dv.id() != "us(dvorak)" || dv.label() != "En" || dv.Desc != "English (Dvorak)" {
+	if dv.ID() != "us(dvorak)" || dv.Label() != "En" || dv.Desc != "English (Dvorak)" {
 		t.Errorf("variant: %+v", dv)
 	}
-	if l, ok := byDesc(cat, "EurKEY (US)"); !ok || l.Layout != "eu" {
+	if l, ok := layouts.ByDesc(cat, "EurKEY (US)"); !ok || l.Layout != "eu" {
 		t.Errorf("byDesc: %+v %v", l, ok)
 	}
-	if !dv.matches("dvo en") || dv.matches("russian") {
+	if !dv.Matches("dvo en") || dv.Matches("russian") {
 		t.Error("matches")
 	}
 }
@@ -228,18 +230,18 @@ func TestWinSpace(t *testing.T) {
 func TestPicker(t *testing.T) {
 	m := testModel(t)
 	m, _ = press(m, "a", "d", "v")
-	if m.add == nil || string(m.add.query) != "dv" {
+	if m.add == nil || string(m.add.Query) != "dv" {
 		t.Fatal("letters must go into the field")
 	}
-	if c := m.candidates(); len(c) != 1 || c[0].id() != "us(dvorak)" {
+	if c := m.candidates(); len(c) != 1 || c[0].ID() != "us(dvorak)" {
 		t.Fatalf("candidates %+v", c)
 	}
 	m, _ = press(m, "backspace") // в поле Backspace стирает знак
-	if m.add == nil || string(m.add.query) != "d" {
+	if m.add == nil || string(m.add.Query) != "d" {
 		t.Fatal("backspace must erase in the field")
 	}
 	m, cmd := press(m, "v", "enter")
-	if m.add != nil || len(m.ls) != 3 || m.ls[2].id() != "us(dvorak)" || cmd == nil {
+	if m.add != nil || len(m.ls) != 3 || m.ls[2].ID() != "us(dvorak)" || cmd == nil {
 		t.Fatalf("enter must add: %+v", m.ls)
 	}
 }

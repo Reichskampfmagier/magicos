@@ -30,7 +30,7 @@ type menuLayout struct {
 func newMenuData(ls []layout, k swayKeyboard) menuData {
 	d := menuData{Layouts: []menuLayout{}, Active: -1}
 	for _, l := range ls[:min(len(ls), MaxRadial)] {
-		d.Layouts = append(d.Layouts, menuLayout{l.label(), l.Desc})
+		d.Layouts = append(d.Layouts, menuLayout{l.Label(), l.Desc})
 	}
 	if len(k.Names) == len(ls) && k.Active >= 0 && k.Active < len(d.Layouts) {
 		d.Active = k.Active

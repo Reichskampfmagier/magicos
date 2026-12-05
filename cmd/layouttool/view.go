@@ -2,13 +2,13 @@ package main
 
 import (
 	"image/color"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"magicos/internal/layouts"
 	"magicos/internal/theme"
 )
 
@@ -25,15 +25,6 @@ const (
 	labelIn = 2  // отступ подписей
 	valCol  = 18 // начало значений
 )
-
-// labelW — ширина короткой подписи («En») в списках.
-func labelW(ls []layout) int {
-	w := 2
-	for _, l := range ls {
-		w = max(w, lipgloss.Width(l.label()))
-	}
-	return w
-}
 
 func (m model) View() tea.View {
 	if m.quit {
@@ -60,13 +51,13 @@ func (m model) render() string {
 	var out []string
 	add := func(s string) { out = append(out, ansi.Truncate(s, w, "…")) }
 	indent := strings.Repeat(" ", labelIn)
-	lw := labelW(m.ls)
+	lw := layouts.LabelW(m.ls)
 
 	// Включённая раскладка.
 	val := fg(st.Gray[1]).Render("—")
 	if m.active >= 0 {
 		l := m.ls[m.active]
-		val = st.Glyph(theme.Active) + " " + fg(st.Gray[3]).Render(l.label()) + "  " + fg(st.Gray[1]).Render(l.Desc)
+		val = st.Glyph(theme.Active) + " " + fg(st.Gray[3]).Render(l.Label()) + "  " + fg(st.Gray[1]).Render(l.Desc)
 	}
 	if m.busy {
 		val = fg(st.Progress).Render(theme.GlyphProgress + " switching…")
@@ -103,7 +94,7 @@ func (m model) render() string {
 			add(indent + r)
 		}
 	case m.add != nil:
-		for _, r := range m.pickLines(st, w) {
+		for _, r := range m.add.Lines(st, m.now, w, m.candidates()) {
 			add(r)
 		}
 	default:
@@ -127,20 +118,6 @@ func (m model) render() string {
 	return strings.Join(out, "\n") + theme.Gap() // окно чуть выше низа терминала
 }
 
-// row — строка раскладки: глиф состояния, короткая подпись и имя.
-// Под курсором — фон до конца окна.
-func row(st theme.Styles, l layout, state theme.State, lw, w int, cursor bool) string {
-	label := l.label() + strings.Repeat(" ", max(lw-lipgloss.Width(l.label()), 0))
-	if !cursor {
-		return "  " + st.Glyph(state) + " " + st.Row.Render(label) + "  " + st.Header.Render(l.Desc)
-	}
-	hl := st.Highlight(state)
-	r := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" ") + st.GlyphOn(state) +
-		hl.Render(" "+label+"  ") + hl.Foreground(st.Gray[1]).Render(l.Desc)
-	r = ansi.Truncate(r, w, "…")
-	return r + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(r), 0)))
-}
-
 // listLines — свои раскладки; у строки с вопросом — «remove?».
 func (m model) listLines(st theme.Styles, w, lw int) []string {
 	if len(m.ls) == 0 {
@@ -155,36 +132,11 @@ func (m model) listLines(st theme.Styles, w, lw int) []string {
 		if m.ask == i {
 			// Вопрос — у строки, справа; строка короче, чтобы он влез.
 			q := " " + m.st.Chip(theme.Error, "remove?")
-			r := row(st, l, state, lw, w-lipgloss.Width(q), i == m.cursor)
+			r := layouts.Row(st, l, state, lw, w-lipgloss.Width(q), i == m.cursor)
 			out[i] = r + q
 			continue
 		}
-		out[i] = row(st, l, state, lw, w, i == m.cursor)
-	}
-	return out
-}
-
-// pickLines — поиск раскладки для добавления: поле и найденное.
-func (m model) pickLines(st theme.Styles, w int) []string {
-	p := m.add
-	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, p.picked)).Render(theme.GlyphCaret)
-	out := []string{"  " + st.Header.Render("find: ") + st.Selected.Render(string(p.query)) + caret}
-	found := m.candidates()
-	if len(found) == 0 {
-		return append(out, "  "+st.Dim.Render("nothing found"))
-	}
-	lw := labelW(found)
-	end := min(p.off+PickRows, len(found))
-	for i := p.off; i < end; i++ {
-		if i == p.sel {
-			out = append(out, row(st, found[i], theme.Inactive, lw, w, true))
-			continue
-		}
-		label := found[i].label() + strings.Repeat(" ", max(lw-lipgloss.Width(found[i].label()), 0))
-		out = append(out, "    "+st.Row.Render(label)+"  "+st.Header.Render(found[i].Desc))
-	}
-	if more := len(found) - end; more > 0 {
-		out = append(out, "    "+st.Dim.Render("+"+strconv.Itoa(more)+" more"))
+		out[i] = layouts.Row(st, l, state, lw, w, i == m.cursor)
 	}
 	return out
 }

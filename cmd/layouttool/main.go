@@ -9,11 +9,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/layouts"
 	"magicos/internal/theme"
 )
 
 func main() {
-	cat, err := loadCatalog()
+	cat, err := layouts.LoadCatalog()
 	if err != nil {
 		fail(err)
 	}
@@ -37,6 +38,9 @@ func main() {
 		fail(err)
 	}
 }
+
+// layout — раскладка (общая с установщиком, internal/layouts).
+type layout = layouts.Layout
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("layouttool: "+err.Error()))

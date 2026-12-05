@@ -1,4 +1,6 @@
-package main
+// Package layouts — раскладки клавиатуры MagicOS: каталог xkeyboard-config,
+// поиск раскладки и строки списка. Общее у layouttool и установщика.
+package layouts
 
 import (
 	"encoding/xml"
@@ -10,28 +12,28 @@ import (
 
 // Каталог раскладок — из xkeyboard-config: тот же список, по которому
 // sway собирает раскладку. Своего списка нет.
-var catalogFiles = []string{
+var CatalogFiles = []string{
 	"/usr/share/X11/xkb/rules/evdev.xml",
 	"/usr/share/X11/xkb/rules/evdev.extras.xml", // редкие раскладки, например EurKEY
 }
 
-// layout — раскладка: код xkb (us, ru), вариант (dvorak, phonetic; пусто —
+// Layout — раскладка: код xkb (us, ru), вариант (dvorak, phonetic; пусто —
 // основной), короткая подпись (en, ru) и полное имя (English (Dvorak)).
-type layout struct {
+type Layout struct {
 	Layout, Variant string
 	Short, Desc     string
 }
 
-// id — раскладка однозначно: «us» или «us(dvorak)».
-func (l layout) id() string {
+// ID — раскладка однозначно: «us» или «us(dvorak)».
+func (l Layout) ID() string {
 	if l.Variant == "" {
 		return l.Layout
 	}
 	return l.Layout + "(" + l.Variant + ")"
 }
 
-// label — короткая подпись с заглавной, как в макете: «En».
-func (l layout) label() string {
+// Label — короткая подпись с заглавной, как в макете: «En».
+func (l Layout) Label() string {
 	s := l.Short
 	if s == "" {
 		s = l.Layout
@@ -56,10 +58,10 @@ type xkbItem struct {
 	Desc  string `xml:"description"`
 }
 
-// loadCatalog читает каталог раскладок. Файла extras может не быть.
-func loadCatalog() ([]layout, error) {
-	var all []layout
-	for i, f := range catalogFiles {
+// LoadCatalog читает каталог раскладок. Файла extras может не быть.
+func LoadCatalog() ([]Layout, error) {
+	var all []Layout
+	for i, f := range CatalogFiles {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			if i > 0 {
@@ -67,7 +69,7 @@ func loadCatalog() ([]layout, error) {
 			}
 			return nil, err
 		}
-		ls, err := parseCatalog(b)
+		ls, err := ParseCatalog(b)
 		if err != nil {
 			return nil, err
 		}
@@ -76,16 +78,16 @@ func loadCatalog() ([]layout, error) {
 	return all, nil
 }
 
-// parseCatalog — раскладки и их варианты из XML xkeyboard-config.
+// ParseCatalog — раскладки и их варианты из XML xkeyboard-config.
 // У варианта без своей короткой подписи — подпись раскладки.
-func parseCatalog(b []byte) ([]layout, error) {
+func ParseCatalog(b []byte) ([]Layout, error) {
 	var c xkbConfig
 	if err := xml.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}
-	var out []layout
+	var out []Layout
 	for _, l := range c.Layouts {
-		base := layout{Layout: l.Item.Name, Short: l.Item.Short, Desc: strings.TrimSpace(l.Item.Desc)}
+		base := Layout{Layout: l.Item.Name, Short: l.Item.Short, Desc: strings.TrimSpace(l.Item.Desc)}
 		out = append(out, base)
 		for _, v := range l.Variants {
 			x := base
@@ -99,10 +101,10 @@ func parseCatalog(b []byte) ([]layout, error) {
 	return out, nil
 }
 
-// byDesc ищет раскладку по полному имени: так sway называет раскладки
+// ByDesc ищет раскладку по полному имени: так sway называет раскладки
 // в get_inputs. Основная раскладка важнее варианта с тем же именем.
-func byDesc(cat []layout, desc string) (layout, bool) {
-	var found layout
+func ByDesc(cat []Layout, desc string) (Layout, bool) {
+	var found Layout
 	ok := false
 	for _, l := range cat {
 		if l.Desc != desc {
@@ -118,20 +120,20 @@ func byDesc(cat []layout, desc string) (layout, bool) {
 	return found, ok
 }
 
-// byID ищет раскладку по коду и варианту.
-func byID(cat []layout, name, variant string) (layout, bool) {
+// ByID ищет раскладку по коду и варианту.
+func ByID(cat []Layout, name, variant string) (Layout, bool) {
 	for _, l := range cat {
 		if l.Layout == name && l.Variant == variant {
 			return l, true
 		}
 	}
-	return layout{}, false
+	return Layout{}, false
 }
 
-// matches — подходит ли раскладка под поиск: по имени, подписи или коду,
+// Matches — подходит ли раскладка под поиск: по имени, подписи или коду,
 // без учёта регистра; слова поиска — в любом порядке.
-func (l layout) matches(q string) bool {
-	hay := strings.ToLower(l.Desc + " " + l.Short + " " + l.id())
+func (l Layout) Matches(q string) bool {
+	hay := strings.ToLower(l.Desc + " " + l.Short + " " + l.ID())
 	for _, w := range strings.Fields(strings.ToLower(q)) {
 		if !strings.Contains(hay, w) {
 			return false

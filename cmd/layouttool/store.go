@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"magicos/internal/layouts"
 )
 
 // Список раскладок переживает сеанс в файле настроек sway: его подключает
@@ -110,10 +112,10 @@ func loadLayouts(cat []layout) (ls []layout, ok bool, err error) {
 		if i < len(vars) {
 			v = vars[i]
 		}
-		l, found := byID(cat, n, v)
+		l, found := layouts.ByID(cat, n, v)
 		if !found {
 			l = layout{Layout: n, Variant: v, Short: n} // нет в каталоге — хотя бы код
-			l.Desc = l.id()
+			l.Desc = l.ID()
 		}
 		ls = append(ls, l)
 	}
@@ -124,7 +126,7 @@ func loadLayouts(cat []layout) (ls []layout, ok bool, err error) {
 func fromSway(cat []layout, names []string) []layout {
 	var ls []layout
 	for _, n := range names {
-		if l, ok := byDesc(cat, n); ok {
+		if l, ok := layouts.ByDesc(cat, n); ok {
 			ls = append(ls, l)
 		} else {
 			ls = append(ls, layout{Layout: "?", Desc: n})
