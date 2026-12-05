@@ -1,0 +1,252 @@
+package main
+
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"magicos/internal/theme"
+)
+
+// Экран — весь терминал, всё по центру: маленькое «welcome to», логотип,
+// линия под ним и меню в рамке. Наверху рамки — «installer», как у
+// остальных утилит. Внутри — две части: слева пункты, справа содержимое
+// пункта под курсором; под ними отдельным блоком — install. Линия над
+// install тускнеет, когда всё обязательное задано: путь к установке открыт.
+// Подсказки клавиш — по центру нижней линии рамки.
+//
+//	                    welcome to
+//	                 MAGICOS (картинка)
+//	  ──────────────────────────────────────────
+//
+//	┌─ installer ───────────┬──────────────────────────────────┐
+//	│  ● network            │ user  ○ —                        │
+//	│  ● keyboard           │                                  │
+//	│  ● hostname           │ your account: name and password  │
+//	│› ○ user               │                                  │
+//	│  ○ disk               │                                  │
+//	│                       │                                  │
+//	├───────────────────────┴──────────────────────────────────┤
+//	│  install magicos   user, disk first                      │
+//	└──────────── ↑↓ move · enter open · q quit ───────────────┘
+const (
+	leftMin  = 14 // левая часть — не уже (и не уже заголовка в верхней линии)
+	rightMax = 54 // правая часть — не шире
+	rightMin = 30
+	panelIn  = 7 // строк в двух частях
+	panelH   = panelIn + 4
+	aboveLog = 2 // «welcome to» и пустая строка под ним
+	belowLog = 3 // линия и пустые строки до рамки
+)
+
+// about — что настраивается в пункте: строка под заголовком справа.
+var about = [...]string{
+	itemNetwork:  "connect to the internet: cable or wi-fi",
+	itemKeyboard: "keyboard layouts",
+	itemHostname: "name of this computer in the network",
+	itemUser:     "your account: name and password",
+	itemDisk:     "where magicos goes",
+}
+
+func (m model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true                      // полноэкранная: в установщике задерживаешься
+	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
+	return v
+}
+
+// size — размер экрана; до первого сообщения о нём — обычный терминал.
+func (m model) size() (int, int) {
+	if m.width <= 0 || m.height <= 0 {
+		return 80, 24
+	}
+	return m.width, m.height
+}
+
+// title — нутро верхней линии рамки до стыка частей: «─ installer ».
+func (m model) title() string {
+	st := m.st
+	return st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "installer"}}, 0)
+}
+
+// widths — ширина левой и правой частей на экране шириной w.
+func (m model) widths(w int) (left, right int) {
+	left = max(leftMin, lipgloss.Width(m.title())+1)
+	return left, max(min(rightMax, w-2-left-1-2), rightMin)
+}
+
+// logoRoom — место под логотип: всё, что осталось от рамки и подписей.
+func (m model) logoRoom() (int, int) {
+	w, h := m.size()
+	return w - 4, h - panelH - aboveLog - belowLog - 1
+}
+
+func (m model) render() string {
+	w, h := m.size()
+	st := m.st
+	lw, rw := m.widths(w)
+	inner := lw + 1 + rw
+
+	// Две части: слева пункты, справа содержимое или, пока h зажата,
+	// подсказки сеткой.
+	bar, fits := theme.HintBar(m.hints(), inner-4)
+	left := m.leftLines(lw)
+	right := m.rightLines(rw)
+	if m.help && !fits {
+		right = st.HintGrid(m.hints(), rw-2)
+		for i := range right {
+			right[i] = " " + right[i]
+		}
+	}
+	if !fits {
+		bar = theme.HintsKey
+	}
+	line := lipgloss.NewStyle().Foreground(st.Line)
+	rows := make([]string, 0, panelIn+2)
+	for i := range panelIn {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		rows = append(rows, pad(l, lw)+line.Render("│")+pad(r, rw))
+	}
+	// Линия над install: еле видна, когда всё обязательное задано; стык
+	// с разделителем частей — всегда цвета рамки.
+	sep := line
+	if m.ready() {
+		sep = lipgloss.NewStyle().Foreground(st.Faint(st.Line))
+	}
+	rows = append(rows, sep.Render(strings.Repeat("─", lw))+line.Render("┴")+sep.Render(strings.Repeat("─", rw)), m.installLine(inner))
+
+	title := m.title()
+	top := title + st.FrameLine(lw-lipgloss.Width(title)) + line.Render("┬") + st.FrameLine(rw)
+	panel := st.Panel(inner+2, top, rows, st.FrameLabel(inner, " "+st.Hint.Render(bar)+" "))
+
+	// Над рамкой — логотип, если есть место.
+	var lines []string
+	if gw, gh := m.logoRoom(); gh >= 1 {
+		logo := m.logoLines(gw, gh)
+		width := 0
+		for _, l := range logo {
+			width = max(width, lipgloss.Width(l))
+		}
+		line := lipgloss.NewStyle().Foreground(st.Faint(st.Accent2)).
+			Render(strings.Repeat("─", min(w-4, max(width+8, lipgloss.Width(panel)))))
+		lines = append([]string{st.Header.Render("welcome to"), ""}, logo...)
+		lines = append(lines, "", line, "", "")
+	}
+	lines = append(lines, panel)
+	for i := range lines {
+		lines[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, lines[i])
+	}
+	return lipgloss.PlaceVertical(h, lipgloss.Center, strings.Join(lines, "\n"))
+}
+
+// leftLines — левая часть шириной w: пункты.
+func (m model) leftLines(w int) []string {
+	st := m.st
+	var out []string
+	for i := range nSettings {
+		s := m.state(i)
+		name := pad(itemNames[i], w-4)
+		switch {
+		case m.cursor == i:
+			hl := st.Highlight(s)
+			out = append(out, st.Cursor.Render(theme.GlyphCursor)+hl.Render(" ")+st.GlyphOn(s)+hl.Render(" "+name))
+		case m.untouched(i):
+			out = append(out, "  "+st.Dim.Render(theme.Glyph(s)+" "+name))
+		default:
+			out = append(out, "  "+st.Glyph(s)+" "+st.Row.Render(name))
+		}
+	}
+	return out
+}
+
+// installLine — блок install шириной w: доступен, когда всё обязательное
+// задано; иначе — чего не хватает. С вопросом — «install?».
+func (m model) installLine(w int) string {
+	st := m.st
+	label := "install magicos"
+	cur := m.cursor == itemInstall
+	lead := "  "
+	if cur {
+		lead = st.Cursor.Render(theme.GlyphCursor) + " "
+	}
+	var l string
+	switch {
+	case !m.ready():
+		l = st.Dim.Render(label + "   " + trunc(strings.Join(m.missing(), ", ")+" first", w-len(label)-6))
+	case cur:
+		l = st.Highlight(theme.Inactive).Render(pad(label, len(label)+1))
+	default:
+		l = st.Row.Render(label)
+	}
+	if m.ask {
+		l += " " + st.Chip(theme.Alert, "install?")
+	}
+	return lead + l
+}
+
+// rightLines — правая часть шириной w: содержимое пункта под курсором.
+func (m model) rightLines(w int) []string {
+	st := m.st
+	if m.cursor == itemInstall {
+		return m.installLines(w)
+	}
+	i := m.cursor
+	title := st.Header
+	if m.inside {
+		title = st.Selected // курсор здесь — заголовок ярче
+	}
+	value := "—"
+	if m.done[i] {
+		value = m.value[i]
+	}
+	out := []string{
+		" " + title.Render(itemNames[i]) + "  " + st.Glyph(m.state(i)) + " " + st.Row.Render(value),
+		"",
+		" " + st.Header.Render(trunc(about[i], w-2)),
+	}
+	if m.inside {
+		out = append(out, "", " "+st.Dim.Render("not ready yet"))
+	}
+	return out
+}
+
+// installLines — правая часть у install: что выбрано и чего не хватает.
+func (m model) installLines(w int) []string {
+	st := m.st
+	var out []string
+	for i := range nSettings {
+		value := "—"
+		if m.done[i] {
+			value = m.value[i]
+		}
+		out = append(out, " "+st.Glyph(m.state(i))+" "+st.Header.Render(pad(itemNames[i], 10))+st.Row.Render(value))
+	}
+	out = append(out, "")
+	switch {
+	case !m.ready():
+		out = append(out, " "+st.Dim.Render(trunc(strings.Join(m.missing(), ", ")+" first", w-2)))
+	default:
+		out = append(out, " "+st.Row.Render("ready to install"))
+	}
+	return out
+}
+
+// pad дополняет строку пробелами до ширины n знаков.
+func pad(s string, n int) string {
+	return s + strings.Repeat(" ", max(n-lipgloss.Width(s), 0))
+}
+
+// trunc обрезает простую строку (без цветов) до n знаков.
+func trunc(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:max(n-1, 0)]) + "…"
+	}
+	return s
+}
