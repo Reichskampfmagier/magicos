@@ -184,20 +184,17 @@ func TestDiskPicture(t *testing.T) {
 	}
 }
 
-// K в --dry-run — все диски следующим видом; без --dry-run — ничего.
-func TestDiskKindSwitch(t *testing.T) {
+// Картинка — по настоящему типу диска под курсором; K ничего не меняет.
+func TestDiskKindReal(t *testing.T) {
 	m := diskModel(t)
-	m = press(m, "k")
-	if m.space.kindOf(0) != kindNVMe {
-		t.Fatal("k without --dry-run changed the disk type")
-	}
 	m.dry = true
+	m.cw, m.ch = 10, 20
 	m = press(m, "k")
-	if m.space.kindOf(0) != kindHDD || m.space.kindOf(1) != kindSSD || !strings.Contains(frame(m), "nvme0n1  hdd") {
-		t.Errorf("k: kinds %d %d", m.space.kindOf(0), m.space.kindOf(1))
+	if m.space.kindOf(0) != kindNVMe || m.space.kindOf(1) != kindHDD {
+		t.Fatalf("kinds %d %d", m.space.kindOf(0), m.space.kindOf(1))
 	}
-	m = press(press(m, "k"), "k")
-	if m.space.kindOf(0) != kindNVMe {
-		t.Error("three presses: not back to nvme")
+	m = to(t, m, "sda")
+	if f := frame(m); !strings.Contains(f, "hdd · 932G") {
+		t.Errorf("cursor on sda: no hdd caption:\n%s", f)
 	}
 }

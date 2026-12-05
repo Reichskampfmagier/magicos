@@ -212,6 +212,8 @@ func (m model) rightLines(w int) []string {
 		return m.networkLines(w)
 	case itemUser:
 		return m.userLines(w)
+	case itemHostname:
+		return m.hostLines(w)
 	case itemDisk:
 		if m.layout.on {
 			return m.layoutLines(w)

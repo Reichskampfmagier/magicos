@@ -61,6 +61,7 @@ type model struct {
 	cableOK bool
 
 	user   userForm   // пункт user (user.go)
+	host   hostForm   // пункт hostname (hostname.go)
 	space  spaceForm  // пункт disk, шаг space (space.go)
 	layout layoutForm // пункт disk, шаг layout (layout.go)
 
@@ -82,7 +83,7 @@ func newModel() model {
 	m.space.deleted = map[string]bool{}
 	// Значения по умолчанию — заглушки до этапа 8.
 	m.done[itemKeyboard], m.value[itemKeyboard] = true, "us"
-	m.done[itemHostname], m.value[itemHostname] = true, "magicos"
+	m.done[itemHostname], m.value[itemHostname] = true, hostDefault
 	return m
 }
 
@@ -236,6 +237,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.inside && m.cursor == itemUser {
 		return m.userKey(msg, k) // буквы — в поле, а не команды
 	}
+	if m.inside && m.cursor == itemHostname {
+		return m.hostKey(msg, k)
+	}
 	if m.inside && m.cursor == itemDisk && m.layout.on && (m.layout.edit || m.layout.typing) {
 		return m.layoutEdit(msg) // цифры — в поле
 	}
@@ -268,6 +272,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.inside = true
 			if m.cursor == itemUser {
 				m.user.pick(m.user.sel, time.Now())
+			}
+			if m.cursor == itemHostname {
+				m.host.open(m.value[itemHostname], time.Now())
 			}
 		}
 	case "f":
@@ -305,7 +312,7 @@ type pulseMsg time.Time
 
 // tick запускает таймер мигания, если что-то вводится и таймер ещё не идёт.
 func (m *model) tick() tea.Cmd {
-	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk)) {
+	if m.ticking || !(m.inside && (m.cursor == itemUser || m.cursor == itemDisk || m.cursor == itemHostname)) {
 		return nil
 	}
 	m.ticking, m.now = true, time.Now()
@@ -321,6 +328,8 @@ func (m model) hints() []theme.KeyHint {
 		return m.wifi.Hints()
 	case m.inside && m.cursor == itemUser:
 		return m.userHints()
+	case m.inside && m.cursor == itemHostname:
+		return m.hostHints()
 	case m.inside && m.cursor == itemDisk && m.layout.on:
 		return m.layoutHints()
 	case m.inside && m.cursor == itemDisk:

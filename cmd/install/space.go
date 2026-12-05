@@ -32,8 +32,8 @@ import (
 //   - X и F на строке диска — то же для всего диска: «wipe disk?» и
 //     «use whole disk?».
 //   - Смонтированное (◉, фиолетовый) трогать нельзя.
-//   - В --dry-run K показывает все диски следующим видом (ssd → nvme →
-//     hdd): проверить картинки на машине, где диск один.
+//   - Картинка справа — диска, на котором курсор, по его настоящему типу
+//     (ssd, nvme, hdd).
 //
 // Подтверждение — общее правило: вопрос у строки, Enter — да, повторная
 // клавиша ничего не меняет, Esc и любая другая клавиша снимают вопрос.
@@ -77,14 +77,10 @@ type spaceForm struct {
 	msg     string          // почему не вышло (коралловым); "" — нет
 	deleted map[string]bool // разделы к удалению (по пути)
 	linux   region
-
-	kindShift int // --dry-run, K: диски показываются следующим видом
 }
 
-// kindOf — вид диска di для показа (со сдвигом K в --dry-run).
-func (f *spaceForm) kindOf(di int) diskKind {
-	return diskKind((int(f.disks[di].kind) + f.kindShift) % len(kindNames))
-}
+// kindOf — тип диска di: от него зависит картинка.
+func (f *spaceForm) kindOf(di int) diskKind { return f.disks[di].kind }
 
 // rowRef — строка списка: диск и кусок; seg -1 — строка самого диска.
 type rowRef struct{ disk, seg int }
@@ -188,12 +184,8 @@ func (m model) diskKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "left", "q":
 		m.inside = false
-	case "up":
+	case "up", "k":
 		f.row = max(f.row-1, 0)
-	case "k":
-		if m.dry { // проверка картинок: все диски — следующим видом
-			f.kindShift = (f.kindShift + 1) % len(kindNames)
-		}
 	case "down", "j":
 		f.row = min(f.row+1, max(len(rows)-1, 0))
 	case "enter", "right":
@@ -480,9 +472,6 @@ func (m model) diskHints() []theme.KeyHint {
 	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "use for linux"}, {Key: "x", Do: "delete"}}
 	if f.linux.ok {
 		h = append(h, theme.KeyHint{Key: "→", Do: "layout"})
-	}
-	if m.dry {
-		h = append(h, theme.KeyHint{Key: "k", Do: "disk type"})
 	}
 	return append(h, theme.KeyHint{Key: "esc", Do: "back"})
 }
