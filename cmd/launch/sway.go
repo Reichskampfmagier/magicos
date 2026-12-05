@@ -35,6 +35,7 @@ type window struct {
 	AppID   string // app_id (Wayland)
 	Class   string // класс окна X11 (XWayland)
 	Focused bool
+	Output  string // имя выхода (монитора), на котором окно
 }
 
 // windowsMsg — окна sway сейчас (err — sway недоступен).
@@ -113,6 +114,7 @@ func parseTree(data []byte) ([]window, error) {
 	type node struct {
 		ID       int64  `json:"id"`
 		Type     string `json:"type"`
+		Name     string `json:"name"`
 		AppID    string `json:"app_id"`
 		PID      int    `json:"pid"`
 		Focused  bool   `json:"focused"`
@@ -127,19 +129,22 @@ func parseTree(data []byte) ([]window, error) {
 		return nil, err
 	}
 	var out []window
-	var walk func(n node)
-	walk = func(n node) {
+	var walk func(n node, output string)
+	walk = func(n node, output string) {
+		if n.Type == "output" {
+			output = n.Name
+		}
 		if (n.Type == "con" || n.Type == "floating_con") && (n.AppID != "" || n.WinProps.Class != "") {
-			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Focused: n.Focused})
+			out = append(out, window{ID: n.ID, AppID: n.AppID, Class: n.WinProps.Class, Focused: n.Focused, Output: output})
 		}
 		for _, c := range n.Nodes {
-			walk(c)
+			walk(c, output)
 		}
 		for _, c := range n.Floating {
-			walk(c)
+			walk(c, output)
 		}
 	}
-	walk(root)
+	walk(root, "")
 	return out, nil
 }
 

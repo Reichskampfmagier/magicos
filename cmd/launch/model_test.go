@@ -56,7 +56,7 @@ func TestBackspaceOnEmpty(t *testing.T) {
 
 // Esc прячет окно и сбрасывает запрос.
 func TestEscHides(t *testing.T) {
-	t.Setenv("KITTY_LISTEN_ON", "")
+	t.Setenv("KITTY_WINDOW_ID", "")
 	m := press(newModel(testApps(), state{}, nil), text("ga")...)
 	mm, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if cmd == nil || len(mm.(model).query) != 0 {
@@ -134,16 +134,6 @@ func TestCleanEnv(t *testing.T) {
 func TestTerminalCommand(t *testing.T) {
 	if got := command(app{ID: "htop.desktop", Exec: []string{"htop"}, Terminal: true}); !slices.Equal(got, []string{"kitty", "--class", "htop", "htop"}) {
 		t.Errorf("terminal app = %q", got)
-	}
-}
-
-func TestKittenArgs(t *testing.T) {
-	got := kittenArgs([]string{"/etc/xdg/kitty/magicos-launch.conf"}, "/run/user/1000", "/usr/bin/launch", true)
-	want := []string{"kitten", "quick-access-terminal", "--instance-group", "magicos-launch",
-		"-c", "/etc/xdg/kitty/magicos-launch.conf", "-o", "start_as_hidden=yes",
-		"--listen-on", "unix:/run/user/1000/magicos-launch.sock", "/usr/bin/launch"}
-	if !slices.Equal(got, want) {
-		t.Errorf("args =\n%q\nwant\n%q", got, want)
 	}
 }
 

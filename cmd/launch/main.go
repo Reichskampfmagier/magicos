@@ -1,16 +1,17 @@
 // launch — меню запуска приложений MagicOS (win+d).
 //
-//	launch                — сам лаунчер (в окне, которое открывает --toggle)
-//	launch --toggle       — показать или спрятать окно лаунчера (win+d)
-//	launch --start-hidden — запустить окно скрытым (служба magicos-launch)
-//	launch --list         — какие приложения видит лаунчер
+//	launch          — само меню (в окне, которое держит служба magicos-launch)
+//	launch --toggle — win+d: показать, спрятать или перенести окно меню
+//	launch --list   — какие приложения видит лаунчер
+//
+// Окно — обычное плавающее kitty-окно (правило sway), его держит скрытым
+// в scratchpad служба magicos-launch; win+d показывает и прячет его через
+// sway (toggle.go) — та же схема, что у часов.
 package main
 
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -24,27 +25,17 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "--toggle" || os.Args[1] == "--start-hidden") {
-		runWindow(os.Args[1] == "--start-hidden")
+	if len(os.Args) > 1 && os.Args[1] == "--toggle" {
+		if err := toggle(true); err != nil {
+			fmt.Fprintln(os.Stderr, "launch: "+err.Error())
+			os.Exit(1)
+		}
 		return
 	}
 	st, err := loadState()
 	if _, err := tea.NewProgram(newModel(loadApps(systemEnv()), st, err)).Run(); err != nil {
 		fail(err)
 	}
-}
-
-// runWindow запускает kitten с окном лаунчера на месте этой программы.
-func runWindow(hidden bool) {
-	self, err := os.Executable()
-	if err != nil {
-		fail(err)
-	}
-	kitten, err := exec.LookPath("kitten")
-	if err != nil {
-		fail(err)
-	}
-	fail(syscall.Exec(kitten, kittenArgs(confFiles(), os.Getenv("XDG_RUNTIME_DIR"), self, hidden), os.Environ()))
 }
 
 func fail(err error) {

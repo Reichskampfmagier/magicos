@@ -69,10 +69,8 @@ package() {
 	# Компактный терминал: настройки kitten quick-access-terminal по умолчанию (клавиши win+shift+enter и win+enter — в правилах sway ниже).
 	install -Dm644 dist/kitty/quick-access-terminal.conf "$pkgdir/etc/xdg/kitty/quick-access-terminal.conf"
 
-	# Лаунчер (win+d): программа и настройки его окна — своего экземпляра quick-access-terminal. Служба
-	# magicos-launch (держит окно скрытым) — ниже, со всеми службами пользователя.
+	# Лаунчер (win+d). Служба magicos-launch (держит окно скрытым) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
-	install -Dm644 dist/kitty/magicos-launch.conf "$pkgdir/etc/xdg/kitty/magicos-launch.conf"
 	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop
 

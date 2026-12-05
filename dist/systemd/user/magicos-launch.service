@@ -1,11 +1,13 @@
-# Лаунчер MagicOS (launch): окно kitten quick-access-terminal, скрытое с начала сеанса, — поэтому win+d открывает
-# его сразу (launch --toggle). Запускает службу правило sway при входе (/etc/sway/config.d/60-magicos-shell.conf).
-# Приложения из лаунчера живут в своих юнитах (systemd-run --scope) и от этой службы не зависят.
+# Лаунчер MagicOS (launch): окно kitty 64×24, скрытое с начала сеанса, — поэтому win+d открывает его сразу
+# (launch --toggle). Плавающим окно делает правило sway, оно же сразу прячет его в scratchpad
+# (/etc/sway/config.d/50-magicos-terminal.conf); win+d достаёт его на монитор, где фокус. Запускает службу правило
+# sway при входе (/etc/sway/config.d/60-magicos-shell.conf). Приложения из лаунчера живут в своих юнитах
+# (systemd-run --scope) и от этой службы не зависят.
 [Unit]
 Description=MagicOS launcher (hidden until win+d)
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/launch --start-hidden
+ExecStart=/usr/bin/kitty --class magicos-launch -o remember_window_size=no -o initial_window_width=64c -o initial_window_height=24c -o background_opacity=1 /usr/bin/launch
 Restart=on-failure
 RestartSec=2

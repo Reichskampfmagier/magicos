@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -115,21 +114,39 @@ func cleanEnv(env []string) []string {
 // hideMsg — окно лаунчера спрятано (или не спряталось: err).
 type hideMsg struct{ err error }
 
-// hide прячет окно лаунчера: удалённое управление kitty через сокет окна
-// (KITTY_LISTEN_ON задаёт quick-access-terminal, --listen-on). Не через
-// терминал, который читает сам лаунчер: ответ kitty попал бы в его ввод.
-// Лаунчер запущен не в своём окне (сокета нет) — он просто выходит.
+// hide прячет окно лаунчера: sway уносит его в scratchpad (та же схема,
+// что у часов: окно живёт дальше, его просто не видно). Лаунчер запущен
+// не в своём окне (в обычном терминале) — он просто выходит.
 func hide() tea.Cmd {
-	if os.Getenv("KITTY_LISTEN_ON") == "" {
+	if os.Getenv("KITTY_WINDOW_ID") == "" {
 		return tea.Quit
 	}
 	return func() tea.Msg {
-		out, err := exec.Command("kitten", "@", "resize-os-window", "--self", "--action=hide").CombinedOutput()
-		if err != nil {
-			if msg := strings.TrimSpace(string(out)); msg != "" {
-				err = errors.New(msg)
-			}
+		own, err := hideOwnWindow()
+		if err == nil && !own {
+			return tea.Quit()
 		}
 		return hideMsg{err}
 	}
+}
+
+// hideOwnWindow уносит в scratchpad окно меню, если лаунчер работает в
+// нём: окно с app_id меню, чей PID (kitty) — родительский для лаунчера.
+// own — окно своё; нет — значит, лаунчер запущен в обычном терминале,
+// и его окно прятать нельзя.
+func hideOwnWindow() (own bool, err error) {
+	sock := swaySocket()
+	if sock == "" {
+		return false, nil
+	}
+	tree, err := swayTree(sock)
+	if err != nil {
+		return false, err
+	}
+	pid := os.Getppid()
+	w, _, ok := find(tree, func(n swayNode) bool { return n.AppID == AppID && n.PID == pid })
+	if !ok {
+		return false, nil
+	}
+	return true, swaymsg(sock, fmt.Sprintf("[con_id=%d] move scratchpad", w.ID))
 }
