@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,13 +17,13 @@ import (
 // sway при чтении конфига может и не знать.
 
 // ConfDir — каталог настроек MagicOS в домашнем каталоге.
-const ConfDir = ".config/magicos"
+const ConfDir = layouts.ConfDir
 
 // Файлы утилиты в ConfDir.
 const (
-	LayoutFile  = "layout.conf"    // раскладки — в синтаксисе sway
-	RadialFile  = "layout-radial"  // «on» или «off»: смена раскладки круговым меню
-	InfieldFile = "layout-infield" // «on» или «off»: подпись раскладки прямо в поле (--indicator)
+	LayoutFile  = layouts.LayoutFile // раскладки — в синтаксисе sway
+	RadialFile  = "layout-radial"    // «on» или «off»: смена раскладки круговым меню
+	InfieldFile = "layout-infield"   // «on» или «off»: подпись раскладки прямо в поле (--indicator)
 )
 
 func confPath(name string) (string, error) {
@@ -35,38 +34,11 @@ func confPath(name string) (string, error) {
 	return filepath.Join(home, ConfDir, name), nil
 }
 
-// layoutConf — содержимое файла раскладок.
-func layoutConf(ls []layout, radial bool) string {
-	names := make([]string, len(ls))
-	vars := make([]string, len(ls))
-	for i, l := range ls {
-		names[i], vars[i] = l.Layout, l.Variant
-	}
-	return "# Раскладки клавиатуры. Пишет layouttool — правьте лучше в нём.\n" +
-		"input type:keyboard {\n" +
-		fmt.Sprintf("\txkb_layout \"%s\"\n", strings.Join(names, ",")) +
-		fmt.Sprintf("\txkb_variant \"%s\"\n", strings.Join(vars, ",")) +
-		"}\n" + strings.Join(winSpace(radial), "\n") + "\n"
-}
+// layoutConf — содержимое файла раскладок (общее с установщиком).
+func layoutConf(ls []layout, radial bool) string { return layouts.SwayConf(ls, radial) }
 
-// winSpace — что делает win+space. При включённом круговом меню — два
-// сигнала для него (nop: sway ничего не делает, сигнал слышит quickshell,
-// dist/quickshell/magicos/LayoutMenu.qml): нажатие — показать меню,
-// отпускание — выбор (а если меню не успело появиться — следующая
-// раскладка, как без меню). --no-repeat:
-// без него sway, пока клавиши зажаты, повторяет сигнал с частотой
-// автоповтора. --no-warn: эта строка заменяет win+space из
-// 50-magicos-layout.conf, и без флага sway при каждой перезагрузке
-// показывает об этом предупреждение. Выключено — следующая раскладка.
-func winSpace(radial bool) []string {
-	if radial {
-		return []string{
-			"bindsym --no-repeat --no-warn --to-code Mod4+space nop magicos-layoutmenu open",
-			"bindsym --release Mod4+space nop magicos-layoutmenu release",
-		}
-	}
-	return []string{"bindsym --to-code Mod4+space input type:keyboard xkb_switch_layout next"}
-}
+// winSpace — что делает win+space (layouts.WinSpace).
+func winSpace(radial bool) []string { return layouts.WinSpace(radial) }
 
 // unbindRelease — убрать сигнал отпускания (когда меню выключают).
 const unbindRelease = "unbindsym --release Mod4+space"

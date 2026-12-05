@@ -101,6 +101,14 @@ func TestConfig(t *testing.T) {
 		t.Errorf("creds file: %v %v", err, st)
 	}
 
+	extra, _ := m.installExtra()
+	if !strings.Contains(string(extra), `xkb_layout \"us\"`) || !strings.Contains(string(extra), `"swap_crypt": true`) || !strings.Contains(string(extra), ".config/magicos/layout.conf") {
+		t.Errorf("extra:\n%s", extra)
+	}
+	if _, err := os.Stat(filepath.Join(dryDir, extraName)); err != nil {
+		t.Error(err)
+	}
+
 	// btrfs: один раздел с подтомами, снимки snapper.
 	m.layout.setFS(fsBtrfs)
 	cfg, _ = m.installConfig()

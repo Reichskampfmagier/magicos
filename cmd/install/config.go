@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"magicos/internal/layouts"
 )
 
 // Файлы для archinstall 4.5: настройки (user_configuration.json) и пароли
@@ -217,6 +219,20 @@ func (m model) installCreds(mask bool) ([]byte, error) {
 	return json.MarshalIndent(creds, "", "  ")
 }
 
+// extraName — файл для плагина MagicOS (archinstall-plugin.py): то, чего
+// archinstall не умеет. Плагин находит его по переменной MAGICOS_EXTRA.
+const extraName = "magicos.json"
+
+// installExtra — данные для плагина: файл раскладок sway (в /etc/skel —
+// у каждого нового пользователя) и шифровать ли swap случайным ключом.
+func (m model) installExtra() ([]byte, error) {
+	return json.MarshalIndent(map[string]any{
+		"layout_conf": layouts.SwayConf(m.kbd.ls, false),
+		"layout_path": layouts.ConfDir + "/" + layouts.LayoutFile,
+		"swap_crypt":  m.layout.crypt && m.layout.size[partSwap] > 0,
+	}, "", "  ")
+}
+
 // dryDir — куда --dry-run кладёт файлы; тесты подменяют.
 var dryDir = filepath.Join(os.TempDir(), "magicos-install")
 
@@ -235,10 +251,14 @@ func (m model) saveConfig() (string, string) {
 	if err != nil {
 		return "", err.Error()
 	}
+	extra, err := m.installExtra()
+	if err != nil {
+		return "", err.Error()
+	}
 	if err := os.MkdirAll(dryDir, 0o700); err != nil {
 		return "", err.Error()
 	}
-	for name, b := range map[string][]byte{"user_configuration.json": cfg, "user_credentials.json": creds} {
+	for name, b := range map[string][]byte{"user_configuration.json": cfg, "user_credentials.json": creds, extraName: extra} {
 		if err := os.WriteFile(filepath.Join(dryDir, name), append(b, '\n'), 0o600); err != nil {
 			return "", err.Error()
 		}
