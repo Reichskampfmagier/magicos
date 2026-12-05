@@ -1,0 +1,125 @@
+package main
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+// layoutModel — место под Linux выбрано (249G на nvme0n1), открыт layout.
+func layoutModel(t *testing.T) model {
+	t.Helper()
+	ramMiB = func() int64 { return 16 * gib }
+	m := diskModel(t)
+	m = press(press(to(t, m, "nvme0n1p2"), "x"), "enter")
+	m = press(press(to(t, m, "free 49G"), "f"), "enter")
+	m = press(m, "enter")
+	if !m.layout.on {
+		t.Fatal("enter after picking space: layout not open")
+	}
+	return m
+}
+
+// typeSize — F, число, Enter на строке i.
+func typeSize(m model, i part, v string) model {
+	m.layout.row = i
+	m = press(m, "f")
+	m = press(m, "backspace")
+	m = press(m, "backspace")
+	m = press(m, "backspace")
+	for _, r := range v {
+		m = press(m, string(r))
+	}
+	return press(m, "enter")
+}
+
+func TestLayout(t *testing.T) {
+	m := layoutModel(t)
+	f := &m.layout
+	want := func(root, home, swap, free float64) {
+		t.Helper()
+		got := [nParts]float64{}
+		for i := range nParts {
+			got[i] = float64(m.layout.size[i]) / gib
+		}
+		exp := [nParts]float64{root, home, swap, free}
+		for i := range nParts {
+			if d := got[i] - exp[i]; d > 0.01 || d < -0.01 {
+				t.Fatalf("sizes %.2f, want %.2f (msg %q)", got, exp, m.layout.msg)
+			}
+		}
+	}
+	home := float64(f.total)/gib - 108
+	want(100, home, 8, 0)
+	if fr := frame(m); !strings.Contains(fr, "/home") || !strings.Contains(fr, "auto") || !strings.Contains(fr, "layout") {
+		t.Fatalf("layout screen:\n%s", fr)
+	}
+
+	// swap 4G: 4G поровну делят / и /home, которые не трогали.
+	m = typeSize(m, partSwap, "4")
+	want(102, home+2, 4, 0)
+
+	// → на /: +1G (до ровных), берёт /home — единственный нетронутый.
+	m.layout.row = partRoot
+	m = press(m, "right")
+	want(103, home+1, 4, 0)
+
+	// Оставить 50G свободными — тоже из /home.
+	m = typeSize(m, partFree, "50")
+	want(103, home-49, 4, 50)
+
+	// Все обязательные тронуты: /home ← (до ровных гигабайт) отдаёт в
+	// свободное.
+	m.layout.row = partHome
+	m = press(m, "left")
+	h2 := math.Ceil(home-49) - 1
+	free := 50 + (home - 49 - h2)
+	want(103, h2, 4, free)
+
+	// Уменьшить свободное некому отдать.
+	m.layout.row = partFree
+	m = press(m, "left")
+	if m.layout.msg == "" {
+		t.Error("free ← with every size set: no message")
+	}
+	want(103, h2, 4, free)
+
+	// Больше, чем есть, — / не растёт за счёт удалённого: берётся
+	// свободное, потом нельзя.
+	m = typeSize(m, partRoot, "1000")
+	want(103+free, h2, 4, 0)
+
+	// Backspace в поле стирает, а не уходит назад.
+	m.layout.row = partSwap
+	m = press(press(m, "f"), "backspace")
+	if !m.layout.on || !m.layout.edit || string(m.layout.text) != "" {
+		t.Fatalf("backspace in field: on %v edit %v text %q", m.layout.on, m.layout.edit, string(m.layout.text))
+	}
+	m = press(m, "esc")
+	want(103+free, h2, 4, 0)
+
+	// R — «reset?», повторное R ничего, Enter — по умолчанию.
+	m = press(press(m, "r"), "r")
+	if !m.layout.ask || !strings.Contains(frame(m), "reset?") {
+		t.Fatal("r: no reset? question")
+	}
+	m = press(m, "enter")
+	want(100, home, 8, 0)
+
+	// Esc — назад к space; Enter снова — размеры те же (место то же).
+	m = typeSize(m, partSwap, "6")
+	m = press(m, "esc")
+	if m.layout.on || !m.inside {
+		t.Fatal("esc: not back to space")
+	}
+	m = press(m, "enter")
+	want(101, home+1, 6, 0)
+}
+
+// Enter на space без места под Linux — подсказка, layout не открывается.
+func TestLayoutNeedsSpace(t *testing.T) {
+	m := press(diskModel(t), "enter")
+	if m.layout.on || m.space.msg == "" {
+		t.Errorf("enter without space: layout %v, msg %q", m.layout.on, m.space.msg)
+	}
+}

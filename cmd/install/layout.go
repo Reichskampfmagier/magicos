@@ -1,0 +1,374 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"magicos/internal/theme"
+)
+
+// Пункт disk, второй шаг — layout: как поделить место под Linux. Справа:
+//
+//	 space ──▶ layout
+//	──────────────────────────────────────────
+//	 ▸ ● /          100G
+//	   ● /home      392G  auto
+//	   ● swap         8G
+//	   ○ free         0B
+//
+//	 512G on nvme0n1
+//
+// Строки — разделы будущей системы и место, которое останется свободным
+// (на шаге space его не оставить: место под Linux берётся целиком).
+//   - ←→ — размер строки на 1G, с Shift — на 10G; F — ввести размер
+//     числом (в гигабайтах), Enter — задать, Esc — отменить.
+//   - Сумма всегда равна месту под Linux. Что строка взяла или отдала,
+//     поровну делят обязательные разделы (/ и /home), которые ещё не
+//     трогали (подпись auto). Если таких нет — берётся из свободного и
+//     отдаётся в свободное.
+//   - R — «reset?», Enter — всё как по умолчанию: / 100G, swap 4–8G (по
+//     объёму памяти), /home — остальное, свободного нет.
+//   - Esc и Backspace — назад, к шагу space.
+//
+// Размеры — в мебибайтах: так их удобно делить и выравнивать.
+
+// part — строка шага layout.
+type part int
+
+const (
+	partRoot part = iota
+	partHome
+	partSwap
+	partFree
+	nParts
+)
+
+var partNames = [nParts]string{"/", "/home", "swap", "free"}
+
+const (
+	gib         = 1024 // мебибайт в гибибайте
+	rootDefault = 100 * gib
+	swapLow     = 4 * gib
+	swapHigh    = 8 * gib
+)
+
+// sizeMin — меньше нельзя; mustHave — обязательный раздел: делит
+// освободившееся место, пока его не трогали.
+var (
+	sizeMin  = [nParts]int64{12 * gib, 1 * gib, 0, 0}
+	mustHave = [nParts]bool{true, true, false, false}
+)
+
+// layoutForm — шаг layout пункта disk.
+type layoutForm struct {
+	on      bool   // открыт шаг layout (иначе — space)
+	region  region // место под Linux, для которого посчитаны размеры
+	total   int64  // его размер, МиБ
+	size    [nParts]int64
+	touched [nParts]bool // размер задан руками
+	row     part
+	edit    bool      // вводится размер числом
+	text    []rune    // введённое
+	picked  time.Time // когда открыли поле: от этого мигает место ввода
+	ask     bool      // «reset?»
+	msg     string    // почему не вышло; "" — нет
+}
+
+// ramMiB — объём памяти; тесты подменяют.
+var ramMiB = func() int64 {
+	f, err := os.Open("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		if v, ok := strings.CutPrefix(s.Text(), "MemTotal:"); ok {
+			kb, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
+			return kb / 1024
+		}
+	}
+	return 0
+}
+
+// reset — размеры по умолчанию для места total МиБ.
+func (f *layoutForm) reset(total int64) {
+	f.total, f.touched, f.edit, f.ask, f.msg = total, [nParts]bool{}, false, false, ""
+	swap := min(max(ramMiB(), swapLow), swapHigh, total/8)
+	rest := total - swap
+	root := int64(rootDefault)
+	if rest-root < 20*gib { // места мало — / и /home пополам
+		root = max(rest/2, sizeMin[partRoot])
+	}
+	root = min(root, rest-sizeMin[partHome])
+	f.size = [nParts]int64{root, rest - root, swap, 0}
+}
+
+// open — открыть шаг для места под Linux r: размеры — по умолчанию, если
+// место другое, чем в прошлый раз.
+func (f *layoutForm) open(r region) {
+	f.on = true
+	if r != f.region {
+		f.region = r
+		f.row = partRoot
+		f.reset(int64((r.end - r.start) >> 20))
+	}
+}
+
+// pool — кто делит место за строку i: обязательные, которые не трогали.
+func (f *layoutForm) pool(i part) []part {
+	var out []part
+	for j := range nParts {
+		if j != i && mustHave[j] && !f.touched[j] {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// take — забрать need МиБ у строк from поровну (сколько у кого есть сверх
+// наименьшего); сколько забрано.
+func (f *layoutForm) take(from []part, need int64) int64 {
+	got := int64(0)
+	for need > got {
+		var spare []part
+		for _, j := range from {
+			if f.size[j] > sizeMin[j] {
+				spare = append(spare, j)
+			}
+		}
+		if len(spare) == 0 {
+			break
+		}
+		share := max((need-got)/int64(len(spare)), 1)
+		for _, j := range spare {
+			d := min(share, f.size[j]-sizeMin[j], need-got)
+			f.size[j] -= d
+			got += d
+		}
+	}
+	return got
+}
+
+// give — отдать n МиБ строкам to поровну (остаток — первой).
+func (f *layoutForm) give(to []part, n int64) {
+	share := n / int64(len(to))
+	for _, j := range to {
+		f.size[j] += share
+	}
+	f.size[to[0]] += n - share*int64(len(to))
+}
+
+// resize — строке i размер want МиБ; разница — у остальных (см. выше).
+// Если не вышло — почему.
+func (f *layoutForm) resize(i part, want int64) string {
+	want = max(want, sizeMin[i])
+	old := f.size[i]
+	pool := f.pool(i)
+	switch {
+	case want > old:
+		need := want - old
+		got := f.take(pool, need)
+		if got < need && i != partFree {
+			got += f.take([]part{partFree}, need-got)
+		}
+		if got == 0 {
+			return "no space left: shrink something first"
+		}
+		f.size[i] += got
+	case want < old:
+		switch {
+		case len(pool) > 0:
+			f.give(pool, old-want)
+		case i != partFree:
+			f.size[partFree] += old - want
+		default:
+			return "every size is set: grow a partition instead"
+		}
+		f.size[i] = want
+	}
+	f.touched[i] = true
+	return ""
+}
+
+// sizeText — размер МиБ коротко: 100G, 512M.
+func sizeText(mib int64) string {
+	if mib%gib == 0 && mib < 1024*gib {
+		return strconv.FormatInt(mib/gib, 10) + "G" // ровные гигабайты — без «.0»
+	}
+	return humanSize(uint64(mib) << 20)
+}
+
+// --- Клавиши. ---
+
+// layoutKey — клавиша в шаге layout (вне поля ввода).
+func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
+	f := &m.layout
+	if f.ask {
+		switch k {
+		case "r":
+			return m, nil // повторная клавиша ничего не меняет
+		case "enter":
+			f.reset(f.total)
+		}
+		f.ask = false
+		return m, nil
+	}
+	f.msg = ""
+	step := int64(0)
+	switch k {
+	case "esc":
+		f.on = false // назад, к space
+	case "up", "k":
+		f.row = max(f.row-1, 0)
+	case "down", "j":
+		f.row = min(f.row+1, nParts-1)
+	case "left":
+		step = -gib
+	case "right":
+		step = gib
+	case "shift+left":
+		step = -10 * gib
+	case "shift+right":
+		step = 10 * gib
+	case "f":
+		f.edit, f.picked = true, time.Now()
+		f.text = []rune(strconv.FormatInt(f.size[f.row]/gib, 10))
+	case "r":
+		f.ask = true
+	case "enter":
+		m.inside = false // размеры заданы — к пунктам
+	}
+	if step != 0 {
+		// Шаг — до ровных гигабайт: 99.6G → 100G → 101G.
+		cur := f.size[f.row]
+		want := (cur/gib + step/gib) * gib
+		if step < 0 {
+			want = ((cur+gib-1)/gib + step/gib) * gib
+		}
+		f.msg = f.resize(f.row, max(want, 0))
+	}
+	return m, nil
+}
+
+// layoutEdit — клавиша, пока вводится размер числом.
+func (m model) layoutEdit(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	f := &m.layout
+	switch theme.Key(msg) {
+	case "esc":
+		f.edit = false
+		return m, nil
+	case "enter":
+		f.edit = false
+		s := strings.ReplaceAll(strings.TrimSpace(string(f.text)), ",", ".")
+		if s == "" {
+			s = "0" // пустое поле — ноль: убрать строку (swap, free)
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 {
+			f.msg = "size: a number of gigabytes"
+			return m, nil
+		}
+		f.msg = f.resize(f.row, int64(v*gib))
+		return m, nil
+	}
+	if msg.Text != "" && !strings.ContainsAny(msg.Text, "0123456789.,") {
+		return m, nil // в поле — только число
+	}
+	if t, ok := theme.EditText(msg, f.text, 7); ok {
+		f.text = t
+	}
+	return m, nil
+}
+
+// --- Вид. ---
+
+// layoutLines — правая часть у disk на шаге layout шириной w.
+func (m model) layoutLines(w int) []string {
+	st := m.st
+	line := lipgloss.NewStyle().Foreground(st.Line)
+	out := []string{" " + m.diskSteps(), line.Render(strings.Repeat("─", w))}
+	for i := range nParts {
+		out = append(out, m.partRow(i, w))
+	}
+	out = append(out, "", " "+m.layoutNote(w-2))
+	return out
+}
+
+// partRow — строка i шириной w.
+func (m model) partRow(i part, w int) string {
+	st, f := m.st, &m.layout
+	cur := i == f.row && m.inside
+	lead := "  "
+	if cur {
+		lead = st.Cursor.Render(theme.GlyphCursor) + " "
+	}
+	s, gc := theme.Active, st.Active
+	if f.size[i] == 0 {
+		s, gc = theme.Inactive, st.Color(theme.Inactive)
+	} else if i == partFree {
+		s, gc = theme.Paused, st.Color(theme.Paused)
+	}
+	gst := lipgloss.NewStyle().Foreground(gc)
+	style := st.Row
+	if cur {
+		style = st.Highlight(theme.Inactive)
+		gst = gst.Background(st.Tint[theme.Inactive])
+	}
+	size := sizeText(f.size[i])
+	if cur && f.edit {
+		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Background(st.Tint[theme.Inactive]).Render(theme.GlyphCaret)
+		size = string(f.text) + caret + "G"
+	}
+	body := pad(partNames[i], 8) + fmt.Sprintf("%*s", max(7-lipgloss.Width(size), 0), "") + size
+	note := ""
+	switch {
+	case mustHave[i] && !f.touched[i]:
+		note = "auto"
+	case i == partSwap && f.size[i] == 0:
+		note = "no swap"
+	}
+	text := style.Render(" "+body+"  ") + st.Dim.Render(note)
+	if cur {
+		rw := w - 6
+		if f.ask {
+			rw -= len("reset?") + 3 // место под вопрос у строки
+		}
+		text = style.Render(pad(" "+body+"  "+note, rw))
+	}
+	l := lead + gst.Render(theme.Glyph(s)) + text
+	if cur && f.ask {
+		l += " " + st.Chip(theme.Alert, "reset?")
+	}
+	return l
+}
+
+// layoutNote — строка под списком: почему нельзя или где место.
+func (m model) layoutNote(w int) string {
+	st, f := m.st, &m.layout
+	if f.msg != "" {
+		return st.Error.Render(trunc(theme.GlyphError+" "+f.msg, w))
+	}
+	d := m.space.disks[f.region.disk]
+	return st.Dim.Render(trunc(sizeText(f.total)+" on "+d.name, w))
+}
+
+// layoutHints — подсказки клавиш на шаге layout.
+func (m model) layoutHints() []theme.KeyHint {
+	f := &m.layout
+	switch {
+	case f.ask:
+		return []theme.KeyHint{{Key: "enter", Do: "reset"}, {Key: "esc", Do: "cancel"}}
+	case f.edit:
+		return []theme.KeyHint{{Key: "enter", Do: "set size"}, {Key: "esc", Do: "cancel"}}
+	}
+	return []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "←→", Do: "size"}, {Key: "shift ←→", Do: "10G"},
+		{Key: "f", Do: "type size"}, {Key: "r", Do: "reset"}, {Key: "esc", Do: "back"}}
+}

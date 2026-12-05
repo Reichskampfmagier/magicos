@@ -60,8 +60,9 @@ type model struct {
 	cable   link   // подключение по проводу
 	cableOK bool
 
-	user  userForm  // пункт user (user.go)
-	space spaceForm // пункт disk, шаг space (space.go)
+	user   userForm   // пункт user (user.go)
+	space  spaceForm  // пункт disk, шаг space (space.go)
+	layout layoutForm // пункт disk, шаг layout (layout.go)
 
 	now     time.Time // время кадра: мигание места ввода
 	ticking bool      // идёт таймер мигания
@@ -231,6 +232,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.inside && m.cursor == itemUser {
 		return m.userKey(msg, k) // буквы — в поле, а не команды
 	}
+	if m.inside && m.cursor == itemDisk && m.layout.on && m.layout.edit {
+		return m.layoutEdit(msg) // цифры — в поле
+	}
 	if k == "backspace" {
 		k = "esc" // вне полей ввода Backspace — то же, что Esc
 	}
@@ -273,6 +277,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // insideKey — курсор в содержимом пункта: у disk — список дисков, у
 // остальных (keyboard, hostname — этап 8) пока только выход.
 func (m model) insideKey(k string) (tea.Model, tea.Cmd) {
+	if m.cursor == itemDisk && m.layout.on {
+		return m.layoutKey(k)
+	}
 	if m.cursor == itemDisk {
 		return m.diskKey(k)
 	}
@@ -309,6 +316,8 @@ func (m model) hints() []theme.KeyHint {
 		return m.wifi.Hints()
 	case m.inside && m.cursor == itemUser:
 		return m.userHints()
+	case m.inside && m.cursor == itemDisk && m.layout.on:
+		return m.layoutHints()
 	case m.inside && m.cursor == itemDisk:
 		return m.diskHints()
 	case m.inside:

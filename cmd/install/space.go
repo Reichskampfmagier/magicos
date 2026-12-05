@@ -190,6 +190,12 @@ func (m model) diskKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		f.row = min(f.row+1, max(len(rows)-1, 0))
+	case "enter":
+		if f.linux.ok { // место выбрано — дальше, к размерам
+			m.layout.open(f.linux)
+		} else {
+			f.msg = "pick free space for linux first: f"
+		}
 	case "x", "f":
 		if len(rows) > 0 {
 			f.ask, f.msg = f.question(rows[f.row], k)
@@ -306,14 +312,19 @@ func (m model) diskLines(w int) []string {
 // diskSteps — цепочка шагов пункта disk: space ──▶ layout.
 func (m model) diskSteps() string {
 	st := m.st
-	cur := st.Gray[3]
-	link := st.Gray[0]
-	if m.inside {
-		cur = st.SlowBlink(m.now, st.Progress) // идёт выбор
-		link = cur
+	space, link, layout := st.Gray[3], st.Gray[0], st.Gray[2]
+	switch {
+	case m.layout.on && m.inside: // space пройден, идёт layout
+		space, link = st.Shade(st.Active), st.Shade(st.Active)
+		layout = st.SlowBlink(m.now, st.Progress)
+	case m.layout.on:
+		space, link, layout = st.Shade(st.Active), st.Shade(st.Active), st.Gray[3]
+	case m.inside: // идёт выбор места
+		space = st.SlowBlink(m.now, st.Progress)
+		link = space
 	}
-	return lipgloss.NewStyle().Foreground(cur).Render("space") + m.arrowLink(link) +
-		lipgloss.NewStyle().Foreground(st.Gray[2]).Render("layout")
+	return lipgloss.NewStyle().Foreground(space).Render("space") + m.arrowLink(link) +
+		lipgloss.NewStyle().Foreground(layout).Render("layout")
 }
 
 // diskList — строки списка шириной w (diskListRows, с прокруткой).
@@ -461,6 +472,9 @@ func (m model) diskHints() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "enter", Do: strings.TrimSuffix(askText[f.ask], "?")}, {Key: "esc", Do: "cancel"}}
 	}
 	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "use for linux"}, {Key: "x", Do: "delete"}}
+	if f.linux.ok {
+		h = append(h, theme.KeyHint{Key: "enter", Do: "sizes"})
+	}
 	if m.dry {
 		h = append(h, theme.KeyHint{Key: "k", Do: "disk type"})
 	}

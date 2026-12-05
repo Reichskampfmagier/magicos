@@ -213,6 +213,9 @@ func (m model) rightLines(w int) []string {
 	case itemUser:
 		return m.userLines(w)
 	case itemDisk:
+		if m.layout.on {
+			return m.layoutLines(w)
+		}
 		return m.diskLines(w)
 	}
 	out := m.itemHead(m.cursor, w)

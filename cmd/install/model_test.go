@@ -26,6 +26,12 @@ func press(m model, k string) model {
 		msg = tea.KeyPressMsg{Code: tea.KeyDown}
 	case "backspace":
 		msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "left":
+		msg = tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		msg = tea.KeyPressMsg{Code: tea.KeyRight}
+	case "shift+right":
+		msg = tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift}
 	default:
 		r := []rune(k)[0]
 		msg = tea.KeyPressMsg{Code: r, Text: k}
