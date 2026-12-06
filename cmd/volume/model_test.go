@@ -285,14 +285,62 @@ func TestWindowKeys(t *testing.T) {
 		t.Errorf("inputs with monitors: %d", n)
 	}
 
-	// Профили: Tab, Enter — меню, 2 — сразу.
-	m = keys(m, "1", "tab", "enter")
+	// На output Tab ничего не переключает: список один.
+	m = keys(m, "1", "tab")
+	if m.sub[tabOut] != subDevices {
+		t.Errorf("tab on output: sub %d", m.sub[tabOut])
+	}
+}
+
+func TestCardTab(t *testing.T) {
+	f := &fake{snap: testSnap()}
+	f.snap.cards = append(f.snap.cards, card{name: "card-usb", desc: "USB DAC", active: "off",
+		profiles: []profile{{name: "output:analog-stereo", desc: "Analog Stereo Output", avail: true, sinks: 1},
+			{name: "off", desc: "Off", avail: true}}})
+	m := loadedModel(f, true, WindowCols, WindowRows)
+	m = keys(m, "4")
+	if m.tab != tabCard {
+		t.Fatalf("tab %d", m.tab)
+	}
+	// Громкость и звук на вкладке card ничего не делают.
+	n := len(f.sent)
+	m = keys(m, "+", "m", "f", "b")
+	if len(f.sent) != n || m.menu != nil || m.balance {
+		t.Errorf("card tab reacted: %q, menu %v", f.last(), m.menu)
+	}
+
+	// Cards: Enter — меню профилей, 2 — сразу.
+	m = keys(m, "enter")
 	if m.menu == nil || m.menu.kind != menuProfile {
-		t.Fatalf("profiles enter: %+v", m.menu)
+		t.Fatalf("cards enter: %+v", m.menu)
 	}
 	m = keys(m, "2")
 	if f.last() != "pactl set-card-profile card-pci output:hdmi" {
 		t.Errorf("profile: %q", f.last())
+	}
+
+	// Profiles: курсор — на включённом, Enter включает выбранный.
+	m = keys(m, "tab")
+	if c, p, ok := m.shownProfile(); !ok || p.name != c.active {
+		t.Errorf("profiles cursor: %q", p.name)
+	}
+	n = len(f.sent)
+	m = keys(m, "enter")
+	if len(f.sent) != n {
+		t.Errorf("enter on active profile sent %q", f.last())
+	}
+	m = keys(m, "up", "enter")
+	if f.last() != "pactl set-card-profile card-pci output:analog-stereo" {
+		t.Errorf("profile list: %q", f.last())
+	}
+
+	// Другая карта — её профили, курсор на её включённом.
+	m = keys(m, "tab", "down", "tab")
+	if c, p, ok := m.shownProfile(); !ok || c.name != "card-usb" || p.name != "off" {
+		t.Errorf("second card: %q %q", c.name, p.name)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "Analog Stereo Output") {
+		t.Error("second card profiles not shown")
 	}
 }
 
@@ -342,7 +390,7 @@ func TestAppsReset(t *testing.T) {
 // не шире InlineW.
 func TestWindowFits(t *testing.T) {
 	f := &fake{snap: testSnap()}
-	for _, ks := range [][]string{{}, {"2"}, {"3"}, {"3", "tab"}, {"tab"}, {"tab", "enter"}, {"f"}, {"3", "enter"}} {
+	for _, ks := range [][]string{{}, {"2"}, {"3"}, {"3", "tab"}, {"4"}, {"4", "enter"}, {"4", "tab"}, {"f"}, {"3", "enter"}} {
 		m := keys(loadedModel(f, true, WindowCols, WindowRows), ks...)
 		lines := strings.Split(m.View().Content, "\n")
 		if len(lines) != WindowRows {

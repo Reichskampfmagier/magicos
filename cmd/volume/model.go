@@ -18,16 +18,19 @@ const (
 	tabOut tab = iota
 	tabIn
 	tabApps
+	tabCard
 	nTabs
 )
 
-// Списки под линией вкладок: у output и input — devices и profiles, у apps —
-// playback и recording. Переключает Tab.
+// Списки под линией вкладок: у output и input — только devices, у apps —
+// playback и recording, у card — cards и profiles (профили карты, выбранной
+// в cards). Переключает Tab.
 const (
 	subDevices   = 0
-	subProfiles  = 1
 	subPlayback  = 0
 	subRecording = 1
+	subCards     = 0
+	subProfiles  = 1
 )
 
 // menuKind — что выбирают в меню.
@@ -36,7 +39,7 @@ type menuKind int
 const (
 	menuDevice  menuKind = iota // устройство: по умолчанию (строчная) или куда перевести поток (apps)
 	menuPort                    // порт устройства (F)
-	menuProfile                 // профиль карты (Enter на profiles)
+	menuProfile                 // профиль карты (Enter в списке cards)
 	menuRestore                 // что помнить о приложениях (F на apps): не закрывается после выбора
 )
 
@@ -199,11 +202,17 @@ func (m model) keysOf(t tab, sub int) []string {
 		for _, s := range list {
 			keys = append(keys, strconv.Itoa(s.index))
 		}
-	case sub == subProfiles:
+	case t == tabCard && sub == subCards:
 		for _, c := range m.snap.cards {
 			keys = append(keys, c.name)
 		}
-	default:
+	case t == tabCard:
+		if c, ok := m.snap.card(m.sel[tabCard][subCards]); ok {
+			for _, p := range c.profiles {
+				keys = append(keys, p.name)
+			}
+		}
+	case sub == subDevices:
 		for _, d := range m.devices(t == tabOut) {
 			keys = append(keys, d.name)
 		}
@@ -241,7 +250,21 @@ func (m *model) moveCursor(d int) {
 	c := min(max(m.cur[t][sub]+d, 0), len(keys)-1)
 	m.cur[t][sub], m.sel[t][sub] = c, keys[c]
 	m.ask = ""
+	if t == tabCard && sub == subCards {
+		m.profileToActive()
+	}
 }
+
+// profileToActive — курсор списка profiles — на активный профиль карты.
+func (m *model) profileToActive() {
+	if c, ok := m.snap.card(m.sel[tabCard][subCards]); ok {
+		m.sel[tabCard][subProfiles] = c.active
+		m.follow()
+	}
+}
+
+// deviceTab — вкладка про устройство: output или input.
+func (m model) deviceTab() bool { return m.tab == tabOut || m.tab == tabIn }
 
 // shownDevice — устройство, о котором вкладка output или input говорит
 // сверху и которое меняют клавиши: под курсором в списке devices, иначе —
@@ -251,7 +274,7 @@ func (m model) shownDevice() (device, bool) {
 		return m.snap.defaultDevice(m.row == 0)
 	}
 	out := m.tab == tabOut
-	if m.tab == tabApps {
+	if !m.deviceTab() {
 		return device{}, false
 	}
 	if m.sub[m.tab] == subDevices {
@@ -275,11 +298,26 @@ func (m model) shownStream() (stream, bool) {
 	return stream{}, false
 }
 
+// shownCard — карта под курсором в списке cards (вкладка card).
 func (m model) shownCard() (card, bool) {
-	if !m.window || m.tab == tabApps || m.sub[m.tab] != subProfiles {
+	if !m.window || m.tab != tabCard {
 		return card{}, false
 	}
-	return m.snap.card(m.sel[m.tab][subProfiles])
+	return m.snap.card(m.sel[tabCard][subCards])
+}
+
+// shownProfile — профиль под курсором в списке profiles.
+func (m model) shownProfile() (card, profile, bool) {
+	c, ok := m.shownCard()
+	if !ok || m.sub[tabCard] != subProfiles {
+		return card{}, profile{}, false
+	}
+	for _, p := range c.profiles {
+		if p.name == m.sel[tabCard][subProfiles] {
+			return c, p, true
+		}
+	}
+	return card{}, profile{}, false
 }
 
 // ── правка снимка после команды ───────────────────────────────────────
@@ -349,6 +387,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.sel[tabIn][subDevices] = m.snap.defSrc
 			}
 			m.follow()
+			if first {
+				m.profileToActive()
+			}
 			m.dropStale()
 		}
 		if m.dirty {
@@ -438,7 +479,7 @@ func (m *model) tick() tea.Cmd {
 
 // meterSource — откуда сейчас нужен индикатор уровня; «» — ниоткуда.
 func (m model) meterSource() string {
-	if !m.meters || !m.window || !m.loaded || m.tab == tabApps {
+	if !m.meters || !m.window || !m.loaded || !m.deviceTab() {
 		return ""
 	}
 	d, ok := m.shownDevice()
@@ -544,7 +585,7 @@ func (m model) inlineKey(k string) (tea.Model, tea.Cmd) {
 
 func (m model) windowKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
-	case "1", "2", "3":
+	case "1", "2", "3", "4":
 		m.tab = tab(k[0] - '1')
 		m.ask = ""
 	case "left":
@@ -554,8 +595,13 @@ func (m model) windowKey(k string) (tea.Model, tea.Cmd) {
 		m.tab = (m.tab + 1) % nTabs
 		m.ask = ""
 	case "tab":
-		m.sub[m.tab] = 1 - m.sub[m.tab]
-		m.ask = ""
+		if m.tab == tabApps || m.tab == tabCard {
+			m.sub[m.tab] = 1 - m.sub[m.tab]
+			m.ask = ""
+		}
+		if m.tab == tabCard && m.sub[tabCard] == subProfiles {
+			m.profileToActive()
+		}
 	case "up", "k":
 		m.moveCursor(-1)
 	case "down", "j":
@@ -582,7 +628,7 @@ func (m model) windowKey(k string) (tea.Model, tea.Cmd) {
 }
 
 // enterKey — Enter в окне: устройство — по умолчанию, карта — меню
-// профилей, поток — меню «куда».
+// профилей, профиль — сразу включить, поток — меню «куда».
 func (m model) enterKey() (tea.Model, tea.Cmd) {
 	switch {
 	case m.tab == tabApps:
@@ -590,10 +636,14 @@ func (m model) enterKey() (tea.Model, tea.Cmd) {
 			m.menu = &menu{kind: menuDevice, out: s.out, stream: s.index}
 			m.menu.sel = m.menuCurrent()
 		}
-	case m.sub[m.tab] == subProfiles:
+	case m.tab == tabCard && m.sub[tabCard] == subCards:
 		if c, ok := m.shownCard(); ok {
 			m.menu = &menu{kind: menuProfile, card: c.name}
 			m.menu.sel = m.menuCurrent()
+		}
+	case m.tab == tabCard:
+		if c, p, ok := m.shownProfile(); ok {
+			m.switchProfile(c, p.name)
 		}
 	default:
 		if d, ok := m.shownDevice(); ok && !m.snap.isDefault(d) {
@@ -615,6 +665,9 @@ func (m model) settingsKey() (tea.Model, tea.Cmd) {
 		m.menu = &menu{kind: menuRestore}
 		return m, m.loadRestore()
 	}
+	if !m.deviceTab() {
+		return m, nil
+	}
 	if d, ok := m.shownDevice(); ok && len(d.ports) > 1 {
 		m.menu = &menu{kind: menuPort, dev: d.name}
 		m.menu.sel = m.menuCurrent()
@@ -630,7 +683,7 @@ func (m model) volumeKey(d int) (tea.Model, tea.Cmd) {
 		m.patchStream(s)
 		return m, nil
 	}
-	if m.window && m.tab == tabApps {
+	if m.window && !m.deviceTab() {
 		return m, nil
 	}
 	if dev, ok := m.shownDevice(); ok {
@@ -648,7 +701,7 @@ func (m model) muteKey() (tea.Model, tea.Cmd) {
 		m.patchStream(s)
 		return m, nil
 	}
-	if m.window && m.tab == tabApps {
+	if m.window && !m.deviceTab() {
 		return m, nil
 	}
 	if d, ok := m.shownDevice(); ok {
@@ -664,7 +717,7 @@ func (m model) balanceTarget() ([]uint32, bool) {
 	if s, ok := m.shownStream(); ok {
 		return s.vol, hasBalance(s.channels)
 	}
-	if !m.window || m.tab == tabApps {
+	if !m.window || !m.deviceTab() {
 		return nil, false
 	}
 	d, ok := m.shownDevice()
@@ -936,13 +989,8 @@ func (m model) pick(i int) (tea.Model, tea.Cmd) {
 			m.patchDevice(d)
 		}
 	case menuProfile:
-		if c, ok := m.snap.card(mn.card); ok && i < len(c.profiles) && c.profiles[i].name != c.active {
-			m.do(setProfile(c, c.profiles[i].name))
-			for j := range m.snap.cards {
-				if m.snap.cards[j].name == c.name {
-					m.snap.cards[j].active = c.profiles[i].name
-				}
-			}
+		if c, ok := m.snap.card(mn.card); ok && i < len(c.profiles) {
+			m.switchProfile(c, c.profiles[i].name)
 		}
 	case menuRestore:
 		m.menu.sel = i
@@ -958,4 +1006,21 @@ func (m model) pick(i int) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// switchProfile — включить профиль p карты c (если он не включён), курсор
+// списка profiles — на него.
+func (m *model) switchProfile(c card, p string) {
+	if p == c.active {
+		return
+	}
+	m.do(setProfile(c, p))
+	for j := range m.snap.cards {
+		if m.snap.cards[j].name == c.name {
+			m.snap.cards[j].active = p
+		}
+	}
+	if m.sel[tabCard][subCards] == c.name {
+		m.profileToActive()
+	}
 }

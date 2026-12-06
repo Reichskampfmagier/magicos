@@ -33,10 +33,10 @@ func TestPreview(t *testing.T) {
 	show(true, WindowCols, WindowRows)
 	show(true, WindowCols, WindowRows, "2")
 	show(true, WindowCols, WindowRows, "2", "v")
-	show(true, WindowCols, WindowRows, "tab")
-	show(true, WindowCols, WindowRows, "tab", "enter")
-	show(true, WindowCols, WindowRows, "tab", "down", "enter", "up")
 	show(true, WindowCols, WindowRows, "3")
 	show(true, WindowCols, WindowRows, "3", "enter")
 	show(true, WindowCols, WindowRows, "f")
+	show(true, WindowCols, WindowRows, "4")
+	show(true, WindowCols, WindowRows, "4", "enter")
+	show(true, WindowCols, WindowRows, "4", "down", "tab")
 }

@@ -91,14 +91,16 @@ func (s stream) node() int {
 }
 
 type profile struct {
-	name, desc string
-	avail      bool
-	prio       int
+	name, desc     string
+	avail          bool
+	prio           int
+	sinks, sources int // сколько выходов и входов даёт профиль
 }
 
 // card — звуковая карта: её профиль решает, какие выходы и входы есть.
 type card struct {
 	name, desc string
+	props      map[string]string
 	active     string
 	profiles   []profile // по убыванию приоритета
 }
@@ -177,6 +179,8 @@ type jsonCard struct {
 		Description string `json:"description"`
 		Priority    num    `json:"priority"`
 		Available   bool   `json:"available"`
+		Sinks       num    `json:"sinks"`
+		Sources     num    `json:"sources"`
 	} `json:"profiles"`
 }
 
@@ -276,12 +280,13 @@ func parseCards(b []byte) ([]card, error) {
 	}
 	cards := make([]card, 0, len(raw))
 	for _, r := range raw {
-		c := card{name: r.Name, desc: r.Properties["device.description"], active: r.Active}
+		c := card{name: r.Name, desc: r.Properties["device.description"], props: r.Properties, active: r.Active}
 		if c.desc == "" {
 			c.desc = r.Name
 		}
 		for name, p := range r.Profiles {
-			c.profiles = append(c.profiles, profile{name: name, desc: p.Description, avail: p.Available, prio: int(p.Priority)})
+			c.profiles = append(c.profiles, profile{name: name, desc: p.Description, avail: p.Available, prio: int(p.Priority),
+				sinks: int(p.Sinks), sources: int(p.Sources)})
 		}
 		sort.Slice(c.profiles, func(i, j int) bool {
 			a, b := c.profiles[i], c.profiles[j]

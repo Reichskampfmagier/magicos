@@ -15,19 +15,19 @@ import (
 
 // Окно (--window) — по макету:
 //
-//	┌─ ¹output ─ ²input ─ ³apps ─────────────────────────────────┬──────────────────────┐
+//	┌─ ¹output ─ ²input ─ ³apps ─ ⁴card ─────────────────────────┬──────────────────────┐
 //	│                                                            │                      │
 //	│  sound          muted │ on                                 │ 150─▁▁    62 %       │
 //	│  state:         ◉ playing · 3 streams                      │    ─██  −12.4 dB     │
 //	│  …                                                         │ 100─██               │
-//	├─ devices ─ profiles ───────────────────────────────────────┤  …    ▆▆ ▆▆ 0        │
+//	├─ devices ──────────────────────────────────────────────────┤  …    ▆▆ ▆▆ 0        │
 //	│   name                 port       format     volume  state │       ▆▆ ▆▆ -6       │
 //	│ ◉ Realtek ALC897       speakers   48 kHz…      62 %  default│       …              │
 //	└───── enter set default · m mute · +− volume · … ───────────┴──────────────────────┘
 //
 // Сверху — то, что под курсором в списке (или по умолчанию), снизу —
-// список; справа — шкала громкости и индикатор уровня L/R (dBFS). У apps
-// правой колонки нет: список во всю ширину.
+// список; справа — шкала громкости и индикатор уровня L/R (dBFS). У apps и
+// card правой колонки нет: список во всю ширину.
 
 // Размер окна в знаках: его задаёт служба magicos-volume (TestWindowFits).
 const (
@@ -56,7 +56,7 @@ func (m model) windowView() string {
 		w, h = WindowCols, WindowRows
 	}
 	iw, ih := w-2, max(h-2, 0)
-	right := m.tab != tabApps
+	right := m.deviceTab()
 	lw := iw
 	if right {
 		lw = iw - 1 - rightW
@@ -99,6 +99,7 @@ func (m model) windowView() string {
 		{Key: theme.Superscript(1), Name: "output"},
 		{Key: theme.Superscript(2), Name: "input"},
 		{Key: theme.Superscript(3), Name: "apps"},
+		{Key: theme.Superscript(4), Name: "card"},
 	}
 	top := st.Tabs(tabs, int(m.tab), lw)
 	if right {
@@ -115,9 +116,12 @@ func (m model) windowView() string {
 func (m model) leftColumn(lw, ih int) []string {
 	st := m.st
 	out := []string{""}
-	if m.tab == tabApps {
+	switch m.tab {
+	case tabApps:
 		out = append(out, m.streamTop(lw)...)
-	} else {
+	case tabCard:
+		out = append(out, m.cardTop(lw)...)
+	default:
 		out = append(out, m.deviceTop(lw)...)
 	}
 	for len(out) < listTop {
@@ -125,13 +129,20 @@ func (m model) leftColumn(lw, ih int) []string {
 	}
 
 	// Линия вкладок списка: стыкуется с рамкой слева (и с колонкой справа).
-	names := [2]string{"devices", "profiles"}
-	if m.tab == tabApps {
-		names = [2]string{"playback " + strconv.Itoa(len(m.snap.playback)), "recording " + strconv.Itoa(len(m.snap.record))}
-	}
-	subs := []theme.Tab{{Name: names[0]}, {Name: names[1]}}
-	if m.tab == tabApps && len(summary(m.snap.record)) > 0 {
-		subs[1].State = theme.Busy // кто-то пишет — видно и с вкладки playback
+	var subs []theme.Tab
+	switch m.tab {
+	case tabApps:
+		subs = []theme.Tab{{Name: "playback " + strconv.Itoa(len(m.snap.playback))},
+			{Name: "recording " + strconv.Itoa(len(m.snap.record))}}
+		if len(summary(m.snap.record)) > 0 {
+			subs[1].State = theme.Busy // кто-то пишет — видно и с вкладки playback
+		}
+	case tabCard:
+		c, _ := m.shownCard()
+		subs = []theme.Tab{{Name: "cards " + strconv.Itoa(len(m.snap.cards))},
+			{Name: "profiles " + strconv.Itoa(len(c.profiles))}}
+	default:
+		subs = []theme.Tab{{Name: "devices"}}
 	}
 	out = append(out, st.Tabs(subs, m.sub[m.tab], lw))
 
@@ -140,8 +151,10 @@ func (m model) leftColumn(lw, ih int) []string {
 	switch {
 	case m.tab == tabApps:
 		list = m.streamList(lw, avail)
-	case m.sub[m.tab] == subProfiles:
+	case m.tab == tabCard && m.sub[tabCard] == subCards:
 		list = m.cardList(lw, avail)
+	case m.tab == tabCard:
+		list = m.profileList(lw, avail)
 	default:
 		list = m.deviceList(lw, avail)
 	}
@@ -185,8 +198,12 @@ func kv(st theme.Styles, key, val string, lw int) string {
 // band — первая строка сверху: имя на подложке и переключатель звука.
 func band(st theme.Styles, name string, muted, has bool, lw int) string {
 	bg := st.Tint[theme.Inactive]
+	w := keyW
+	if !has {
+		w = min(max(w, lipgloss.Width(name)), max(lw-2, 0)) // без переключателя имя — во всю длину
+	}
 	r := lipgloss.NewStyle().Background(bg).Render("  ") +
-		lipgloss.NewStyle().Foreground(st.Gray[3]).Background(bg).Bold(true).Render(padTo(name, keyW))
+		lipgloss.NewStyle().Foreground(st.Gray[3]).Background(bg).Bold(true).Render(padTo(name, w))
 	if has {
 		r += muteSwitch(st, muted, bg)
 	}
@@ -404,6 +421,86 @@ func (m model) streamTop(lw int) []string {
 	}
 }
 
+// cardTop — о карте под курсором (вкладка card): включена ли, что за
+// устройство, драйвер, профиль и какие выходы и входы он даёт.
+func (m model) cardTop(lw int) []string {
+	st := m.st
+	c, ok := m.shownCard()
+	if !ok {
+		return []string{band(st, "card", false, false, lw), kv(st, "state:", fg(st.Gray[1]).Render("— no cards"), lw)}
+	}
+	p := c.activeProfile()
+	state := stateText(st, theme.Inactive, "off")
+	if c.active != "off" {
+		state = stateText(st, theme.Active, "on") + fg(st.Gray[1]).Render(" · "+countWord(p.sinks, "output")+
+			" · "+countWord(p.sources, "input"))
+	}
+
+	dash := fg(st.Gray[1]).Render("—")
+	dev := dash
+	if n := c.props["device.product.name"]; n != "" {
+		dev = fg(st.Gray[3]).Render(n)
+		var more []string
+		if v := c.props["device.vendor.name"]; v != "" {
+			more = append(more, v)
+		}
+		if b := c.props["device.bus"]; b != "" {
+			more = append(more, b)
+		}
+		if len(more) > 0 {
+			dev += fg(st.Gray[1]).Render("  " + strings.Join(more, " · "))
+		}
+	}
+	driver := dash
+	if d := c.props["alsa.driver_name"]; d != "" {
+		driver = fg(st.Gray[3]).Render(d)
+		if x := c.props["alsa.mixer_name"]; x != "" {
+			driver += fg(st.Gray[1]).Render("  " + x)
+		}
+	}
+
+	unavail := 0
+	for _, q := range c.profiles {
+		if !q.avail {
+			unavail++
+		}
+	}
+	prof := fg(st.Gray[3]).Render(p.desc) + fg(st.Gray[1]).Render(" · "+countWord(len(c.profiles), "profile"))
+	if unavail > 0 {
+		prof += fg(st.Gray[1]).Render(fmt.Sprintf(" · %d unavailable", unavail))
+	}
+
+	names := func(list []device) string {
+		var n []string
+		for _, d := range list {
+			if d.card == c.name {
+				n = append(n, fullName(d))
+			}
+		}
+		if len(n) == 0 {
+			return dash
+		}
+		return fg(st.Gray[3]).Render(strings.Join(n, fg(st.Gray[1]).Render(" · ")))
+	}
+	return []string{
+		band(st, c.desc, false, false, lw),
+		kv(st, "state:", state, lw),
+		kv(st, "device:", dev, lw),
+		kv(st, "driver:", driver, lw),
+		kv(st, "profile:", prof, lw),
+		kv(st, "outputs:", names(m.snap.sinks), lw),
+		kv(st, "inputs:", names(m.snap.inputs(false)), lw),
+	}
+}
+
+// countWord — «1 output», «2 outputs».
+func countWord(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
 // restoreText — помнит ли WirePlumber громкость и выход приложений.
 func (m model) restoreText() string {
 	st := m.st
@@ -504,7 +601,7 @@ func (m model) cardList(lw, avail int) []string {
 	if len(m.snap.cards) == 0 {
 		return append([]string{head}, dimRow(st, "no cards", lw)...)
 	}
-	cur := m.cur[m.tab][subProfiles]
+	cur := m.cur[tabCard][subCards]
 	var rows []string
 	for i, c := range m.snap.cards {
 		s := theme.Active
@@ -517,6 +614,42 @@ func (m model) cardList(lw, avail int) []string {
 			{t: " " + col(c.desc, nameW), c: st.Gray[3]},
 			{t: c.activeProfile().desc, c: st.Gray[2]},
 			{t: fmt.Sprintf("  · %d profiles", len(c.profiles)), c: st.Gray[0]},
+		}
+		rows = append(rows, line(st, segs, lw, i == cur, nil))
+	}
+	return append([]string{head}, m.withMenu(rows, cur, avail-1, lw)...)
+}
+
+// profileList — профили карты, выбранной в cards: что включён — зелёный,
+// недоступные — тусклые.
+func (m model) profileList(lw, avail int) []string {
+	st := m.st
+	numW, stateW := 9, 13
+	nameW := min(max(lw-4-2*numW-stateW, 12), 56)
+	head := line(st, []seg{{t: "    " + padTo("profile", nameW) + padLeft("outputs", numW) + padLeft("inputs", numW) +
+		"   state", c: st.Gray[0]}}, lw, false, nil)
+	c, ok := m.shownCard()
+	if !ok {
+		return append([]string{head}, dimRow(st, "no cards", lw)...)
+	}
+	cur := m.cur[tabCard][subProfiles]
+	var rows []string
+	for i, p := range c.profiles {
+		s, word := theme.Inactive, ""
+		text, sub := st.Gray[3], st.Gray[2]
+		switch {
+		case p.name == c.active:
+			s, word = theme.Active, "active"
+		case !p.avail:
+			text, sub, word = st.Gray[1], st.Gray[0], "unavailable"
+		}
+		segs := []seg{
+			{t: "  "},
+			{t: theme.Glyph(s), c: st.Color(s), glyph: true},
+			{t: " " + col(p.desc, nameW), c: text},
+			{t: padLeft(strconv.Itoa(p.sinks), numW), c: sub},
+			{t: padLeft(strconv.Itoa(p.sources), numW), c: sub},
+			{t: "   " + word, c: sub},
 		}
 		rows = append(rows, line(st, segs, lw, i == cur, nil))
 	}

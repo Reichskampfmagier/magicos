@@ -247,30 +247,32 @@ func (m model) hints() []theme.KeyHint {
 			other = "playback"
 		}
 		h = append(h, theme.KeyHint{Key: "tab", Do: other})
+	case m.tab == tabCard:
+		if m.sub[tabCard] == subCards {
+			if _, ok := m.shownCard(); ok {
+				h = append(h, theme.KeyHint{Key: "enter", Do: "profile"})
+			}
+			h = append(h, theme.KeyHint{Key: "tab", Do: "profiles"})
+		} else {
+			if c, p, ok := m.shownProfile(); ok && p.name != c.active {
+				h = append(h, theme.KeyHint{Key: "enter", Do: "set profile"})
+			}
+			h = append(h, theme.KeyHint{Key: "tab", Do: "cards"})
+		}
 	default:
 		if m.tab == tabIn {
 			volume.Do = "gain"
 		}
-		if m.sub[m.tab] == subProfiles {
-			h = append(h, theme.KeyHint{Key: "enter", Do: "profile"})
-		} else {
-			h = append(h, theme.KeyHint{Key: "enter", Do: "set default"})
-		}
-		h = append(h, theme.KeyHint{Key: "m", Do: "mute"}, volume)
+		h = append(h, theme.KeyHint{Key: "enter", Do: "set default"}, theme.KeyHint{Key: "m", Do: "mute"}, volume)
 		if _, ok := m.balanceTarget(); ok {
 			h = append(h, theme.KeyHint{Key: "b", Do: "balance"})
 		}
 		if d, ok := m.shownDevice(); ok && len(d.ports) > 1 {
 			h = append(h, theme.KeyHint{Key: "f", Do: "port"})
 		}
-		if m.tab == tabIn && m.sub[tabIn] == subDevices {
+		if m.tab == tabIn {
 			h = append(h, theme.KeyHint{Key: "v", Do: "view"})
 		}
-		other := "profiles"
-		if m.sub[m.tab] == subProfiles {
-			other = "devices"
-		}
-		h = append(h, theme.KeyHint{Key: "tab", Do: other})
 	}
 	return append(h, theme.KeyHint{Key: "←→", Do: "tabs"}, quit)
 }
