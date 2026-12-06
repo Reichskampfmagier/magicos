@@ -4,10 +4,13 @@
 //
 //	screenspy replay on|off <монитор>  — включить или выключить повтор монитора
 //	screenspy save                     — сохранить повтор всех мониторов (win+Print)
-//	screenspy run replay <монитор>     — сам повтор: запускает служба magicos-replay@
+//	screenspy record toggle            — начать или остановить запись (ctrl+shift+Print)
+//	screenspy record start|stop <монитор>
+//	screenspy run replay|record <монитор> — сам повтор или запись: запускают службы
+//	                                     magicos-replay@ и magicos-record@
 //	screenspy saved <файл> <тип>       — после сохранения: вызывает gpu-screen-recorder (-sc)
 //
-// Что включено, живёт в systemd (службы magicos-replay@<монитор>), параметры —
+// Что включено, живёт в systemd (службы magicos-replay@ и magicos-record@), параметры —
 // в ~/.config/magicos/screenspy.json (internal/screenspy).
 package main
 
@@ -22,7 +25,9 @@ import (
 const usage = `usage:
   screenspy replay on|off <monitor>
   screenspy save
-  screenspy run replay <monitor>
+  screenspy record toggle
+  screenspy record start|stop <monitor>
+  screenspy run replay|record <monitor>
   screenspy saved <file> <type>`
 
 func main() {
@@ -40,8 +45,16 @@ func run(args []string) error {
 		return replaySwitch(args[2], args[1] == "on")
 	case len(args) == 1 && args[0] == "save":
 		return save()
+	case len(args) == 2 && args[0] == "record" && args[1] == "toggle":
+		return recordToggle()
+	case len(args) == 3 && args[0] == "record" && args[1] == "start":
+		return recordStart(args[2])
+	case len(args) == 3 && args[0] == "record" && args[1] == "stop":
+		return recordStop(args[2])
 	case len(args) == 3 && args[0] == "run" && args[1] == "replay":
 		return runReplay(args[2])
+	case len(args) == 3 && args[0] == "run" && args[1] == "record":
+		return runRecord(args[2])
 	case len(args) == 3 && args[0] == "saved":
 		return saved(args[1], args[2])
 	}

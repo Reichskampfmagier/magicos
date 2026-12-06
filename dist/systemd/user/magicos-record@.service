@@ -1,0 +1,14 @@
+# Запись экрана MagicOS на одном мониторе (%i — имя монитора в sway). Запись идёт — значит служба работает; с какого
+# момента — её время запуска. Запускает и останавливает её screenspy record toggle (ctrl+shift+Print) или окно
+# screenspy, поэтому запись переживает закрытие окна. Параметры — в ~/.config/magicos/screenspy.json.
+# Остановка — SIGINT главному процессу (screenspy run), он передаёт его gpu-screen-recorder, а тот дописывает файл
+# и выходит; на большой записи это может занять несколько секунд. Не включается: при входе запись не начинается.
+[Unit]
+Description=MagicOS screen recording on %i
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/screenspy run record %i
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=60
