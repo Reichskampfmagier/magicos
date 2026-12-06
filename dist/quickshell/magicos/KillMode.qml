@@ -1,6 +1,6 @@
 // Закрыть окно щелчком: пока зажаты ctrl+win+q, вокруг указателя мигает
 // красный прицел — квадрат, от которого остались только углы; щелчок по
-// окну закрывает его (как win+shift+q, командой sway kill).
+// окну закрывает его.
 //
 // ctrl+win+q в sway — не команда, а сигнал (nop magicos-killmode open):
 // окно прицела слышит его по событиям sway и накрывает все экраны.
@@ -11,6 +11,11 @@
 // Окно под указателем ищется в дереве sway: видимые окна, у которых
 // прямоугольник содержит точку щелчка; сверху — полноэкранное, потом
 // плавающие (последнее — верхнее), потом обычные.
+//
+// Окно kitty, если оно у своего процесса одно, закрывается сигналом
+// SIGTERM процессу: так kitty не спрашивает, закрывать ли окно с
+// запущенной программой. Только при этом способе закрытия — win+shift+q и
+// крестик по-прежнему спрашивают. Остальные окна — командой sway kill.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -55,12 +60,16 @@ Scope {
 		tree.running = true
 	}
 
-	// target — окно под точкой: [полноэкранное, плавающие, обычные].
+	// target — окно под точкой: [полноэкранное, плавающие, обычные];
+	// alone — других окон у его процесса нет.
 	function target(root, x, y) {
 		const full = [], floating = [], tiled = []
+		const pids = {}
 		const walk = (node, isFloating) => {
 			const kids = (node.nodes || []).length + (node.floating_nodes || []).length
 			if (kids === 0 && (node.type === "con" || node.type === "floating_con")) {
+				if (node.pid > 0)
+					pids[node.pid] = (pids[node.pid] || 0) + 1
 				const r = node.rect
 				if (node.visible && r && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
 					if (node.fullscreen_mode > 0)
@@ -78,7 +87,29 @@ Scope {
 				walk(c, true)
 		}
 		walk(root, false)
-		return full[0] || floating[floating.length - 1] || tiled[0] || null
+		const t = full[0] || floating[floating.length - 1] || tiled[0] || null
+		return t ? { id: t.id, pid: t.pid || 0, alone: t.pid > 0 && pids[t.pid] === 1 } : null
+	}
+
+	// close — окно kitty, одно у процесса, — сигналом, иначе командой sway.
+	function close(t) {
+		if (t.alone) {
+			signal.conId = t.id
+			signal.command = ["sh", "-c", "[ \"$(cat /proc/$1/comm)\" = kitty ] && kill -TERM \"$1\"", "sh", String(t.pid)]
+			signal.running = true
+		} else {
+			I3.dispatch("[con_id=" + t.id + "] kill")
+		}
+	}
+
+	// Не kitty или сигнал не дошёл — закрыть командой sway.
+	Process {
+		id: signal
+		property int conId: 0
+		onExited: code => {
+			if (code !== 0)
+				I3.dispatch("[con_id=" + conId + "] kill")
+		}
 	}
 
 	Process {
@@ -89,7 +120,7 @@ Scope {
 				try {
 					const t = kill.target(JSON.parse(text), kill.clickX, kill.clickY)
 					if (t)
-						I3.dispatch("[con_id=" + t.id + "] kill")
+						kill.close(t)
 				} catch (e) {
 					console.warn("get_tree:", e)
 				}
