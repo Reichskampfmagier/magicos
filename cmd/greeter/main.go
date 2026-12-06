@@ -6,12 +6,14 @@
 // greetd запускает сессию человека: /usr/lib/magicos/sway-session.
 //
 //	greeter         — под greetd;
-//	greeter --demo  — понарошку, в обычном kitty: любой логин, пароль magic.
+//	greeter --demo  — понарошку, в обычном kitty: любой логин, пароль magic,
+//	                  автосон — по кругу каждые 30 секунд.
 package main
 
 import (
 	"fmt"
 	"os"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -39,6 +41,9 @@ func main() {
 	}
 	m := newModel(g, sessionCmd)
 	m.demo = g == greeter(d)
+	if m.demo {
+		m.readSleep = demoSleep(time.Now())
+	}
 	out, err := tea.NewProgram(m).Run()
 	if err != nil {
 		fail(err)

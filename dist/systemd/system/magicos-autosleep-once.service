@@ -6,4 +6,6 @@
 Description=MagicOS powermenu: sleep after logout, only this time
 
 [Service]
+# Отсчёт до сна для экрана входа (/run/magicos-autosleep/status.json); служба остановлена — каталога нет.
+RuntimeDirectory=magicos-autosleep
 ExecStart=/usr/lib/magicos/power-conf autosleep-watch once

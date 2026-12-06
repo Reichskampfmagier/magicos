@@ -2,6 +2,7 @@ package power
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -293,5 +294,33 @@ func TestParseProgress(t *testing.T) {
 	p = ParseProgress(append(lines, "error: failed to commit transaction (conflicting files)"))
 	if p.Err != "failed to commit transaction (conflicting files)" {
 		t.Fatalf("%+v", p)
+	}
+}
+
+func TestAutosleepStatus(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	w := IdleWatch{After: 30 * time.Second}
+	w.Check(t0, 1, false)
+	if s := NewAutosleepStatus(t0, &w, false); s.SleepAt != 0 {
+		t.Fatalf("someone is in: sleep_at %d", s.SleepAt)
+	}
+	w.Check(t0, 0, false)
+	now := t0.Add(10 * time.Second)
+	s := NewAutosleepStatus(now, &w, true)
+	if want := t0.Add(30 * time.Second).UnixMilli(); s.SleepAt != want || !s.Held || s.After != 30000 {
+		t.Fatalf("status %+v, want sleep_at %d", s, want)
+	}
+	path := filepath.Join(t.TempDir(), "status.json")
+	if err := WriteAutosleepStatus(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := ReadAutosleepStatus(path, now.Add(time.Second)); !ok || got != s {
+		t.Fatalf("read %+v %v", got, ok)
+	}
+	if _, ok := ReadAutosleepStatus(path, now.Add(10*time.Second)); ok {
+		t.Fatal("stale status must not count")
+	}
+	if _, ok := ReadAutosleepStatus(filepath.Join(t.TempDir(), "none"), now); ok {
+		t.Fatal("missing file must not count")
 	}
 }

@@ -5,10 +5,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/power"
 )
 
 // run — выполнить команду модели и отдать её ответ обратно в модель, пока
@@ -166,6 +169,18 @@ func TestBoxWidth(t *testing.T) {
 			}
 		}
 	}
+	// С отсчётом автосна (в фазе горения) — та же ширина.
+	m.now = time.UnixMilli(0)
+	m.sleep = power.AutosleepStatus{SleepAt: 12_000, After: 30_000}
+	m.sleepOK = true
+	for _, w := range []int{20, 30, 40, 50, 60, boxW} {
+		if got := lipgloss.Width(m.box(w)[0]); got != w {
+			t.Errorf("sleep w=%d width %d: %q", w, got, ansi.Strip(m.box(w)[0]))
+		}
+	}
+	if top := ansi.Strip(m.box(boxW)[0]); !strings.Contains(top, "sleep 12 s") || !strings.HasPrefix(top, "┌━") {
+		t.Errorf("top: %q", top)
+	}
 	if os.Getenv("SHOW") != "" {
 		m.note = "login incorrect"
 		for _, w := range []int{boxW, 40} {
@@ -173,6 +188,7 @@ func TestBoxWidth(t *testing.T) {
 		}
 		m = m.reset()
 		m.note = "login incorrect"
+		m.now = time.UnixMilli(0)
 		t.Log("\n" + ansi.Strip(strings.Join(m.box(boxW), "\n")))
 	}
 }

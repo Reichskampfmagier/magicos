@@ -1,5 +1,21 @@
 package main
 
+import (
+	"time"
+
+	"magicos/internal/power"
+)
+
+// demoSleep — отсчёт автосна понарошку: 30 секунд от start, по кругу (как
+// будто компьютер уснул и проснулся).
+func demoSleep(start time.Time) func(time.Time) (power.AutosleepStatus, bool) {
+	const after = 30 * time.Second
+	return func(now time.Time) (power.AutosleepStatus, bool) {
+		left := after - now.Sub(start)%after
+		return power.AutosleepStatus{At: now.UnixMilli(), SleepAt: now.Add(left).UnixMilli(), After: after.Milliseconds()}, true
+	}
+}
+
 // demo — greetd понарошку, для greeter --demo в обычном kitty: любой
 // логин, пароль — demoPassword, сессия не запускается. Ведёт себя, как
 // greetd: после логина просит пароль, неверный — auth_error.

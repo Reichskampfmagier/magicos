@@ -40,6 +40,7 @@ func watch(once bool) error {
 	conn.Signal(sig)
 
 	w := power.IdleWatch{Once: once, After: power.AutosleepAfter}
+	warned := false // ошибку записи отсчёта — один раз
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for {
@@ -57,7 +58,13 @@ func watch(once bool) error {
 				fmt.Fprintln(os.Stderr, "power-conf: sessions:", err)
 				continue // logind перезапускается — проверим в следующий раз
 			}
-			v = w.Check(time.Now(), n, inhibited(conn))
+			now, held := time.Now(), inhibited(conn)
+			v = w.Check(now, n, held)
+			// Отсчёт для экрана входа; не вышло — автосон всё равно работает.
+			if err := power.WriteAutosleepStatus(power.AutosleepStatusPath, power.NewAutosleepStatus(now, &w, held)); err != nil && !warned {
+				fmt.Fprintln(os.Stderr, "power-conf: status:", err)
+				warned = true
+			}
 		}
 		switch v {
 		case power.SleepNow:

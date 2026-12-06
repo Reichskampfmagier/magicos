@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
+	"math"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -14,12 +17,17 @@ import (
 // Поле входа — как меню авторизации neugier-guard (GuardMenu.qml), только
 // в терминале: три строки в рамке по центру экрана.
 //
-//	┌─ magicbox ──────────────────────────────────────┬──────┬──────────┐
-//	│  login  anna▏                                   │  US  │  ○ caps  │
-//	└─ enter next · esc clear ────────────────────────┴──────┴──────────┘
+//	┌─ magicbox ━━━━━━━━━━━━━━━━━━━━━━━━──── ◌ sleep 24 s ─┬──────┬──────────┐
+//	│  login  anna▏                                        │  US  │  ○ caps  │
+//	└─ enter next · esc clear ─────────────────────────────┴──────┴──────────┘
 //
 //   - Слева в верхней линии — имя компьютера, как «magicbox login:» в
-//     консоли. Справа на ней следующий этап покажет время до автосна.
+//     консоли.
+//   - Верхняя линия — отсчёт автосна, если он включён и в системе никого
+//     нет: выгорает справа налево и мигает (идёт процесс), в последние 10
+//     секунд — чаще; справа над полем — «◌ sleep 24 s». Сон сейчас
+//     запрещён (идёт обновление) — то же оранжевым ровно (остановлено).
+//     Автосна нет — линия просто серая.
 //   - Поле: подпись (login, password) и набранное; пароль — звёздочка на
 //     знак. Место ввода коротко гаснет раз в секунду и сразу, когда поле
 //     стало просить другое.
@@ -151,11 +159,8 @@ func (m model) box(w int) []string {
 		s = ansi.Truncate(s, n, "…")
 		return s + line(strings.Repeat(pad, max(n-lipgloss.Width(s), 0)))
 	}
-	title := ""
-	if m.host != "" {
-		title = line("─") + fg(st.Gray[2]).Render(" "+m.host+" ")
-	}
-	top, mid, bot := line("┌")+fit(title, fw, "─"), line("│")+fit("  "+label+m.field(), fw, " "), line("└")
+	top := m.top(w, fw, cw)
+	mid, bot := line("│")+fit("  "+label+m.field(), fw, " "), line("└")
 	if h := m.hintText(); h != "" {
 		bot += fit(line("─")+h, fw, "─")
 	} else {
@@ -163,11 +168,76 @@ func (m model) box(w int) []string {
 	}
 	for i, c := range cells {
 		pad := strings.Repeat(" ", cellPad)
-		top += line("┬" + strings.Repeat("─", cw[i]))
 		mid += line("│") + pad + c + pad
 		bot += line("┴" + strings.Repeat("─", cw[i]))
 	}
-	return []string{top + line("┐"), mid + line("│"), bot + line("┘")}
+	return []string{top, mid + line("│"), bot + line("┘")}
+}
+
+// piece — кусок линии и его цвет; line — это линия рамки (её красит отсчёт).
+type piece struct {
+	text string
+	c    color.Color
+	line bool
+}
+
+// top — верхняя линия шириной w: имя компьютера и отсчёт автосна над
+// полем (ширина fw), стыки ячеек (ширины cw).
+func (m model) top(w, fw int, cw []int) string {
+	st := m.st
+	var label piece
+	frac, burn, on := 0.0, st.Line, false
+	if m.sleepOK {
+		left := max(time.UnixMilli(m.sleep.SleepAt).Sub(m.now), 0)
+		secs := int((left + time.Second - 1) / time.Second)
+		frac = min(float64(left)/float64(time.Duration(m.sleep.After)*time.Millisecond), 1)
+		half := theme.ProgressHalf
+		if secs <= 10 {
+			half = theme.AlertHalf
+		}
+		burn, on = st.Progress, m.now.UnixMilli()/half.Milliseconds()%2 == 0
+		if m.sleep.Held { // сон запрещён: стоит на месте, ровно
+			burn, on = st.Paused, true
+		}
+		label = piece{fmt.Sprintf(" %s sleep %d s ", theme.GlyphProgress, secs), burn, false}
+	}
+	title := piece{" " + m.host + " ", st.Gray[2], false}
+	if m.host == "" {
+		title.text = ""
+	}
+	// Не помещается — сначала без отсчёта, потом и без имени.
+	room := func() int { return fw - 2 - len([]rune(title.text)) - len([]rune(label.text)) }
+	if room() < 1 {
+		label.text = ""
+	}
+	if room() < 1 {
+		title.text = ""
+	}
+	l := func(s string) piece { return piece{s, st.Line, true} }
+	runs := []piece{l("┌"), l("─"), title, l(strings.Repeat("─", max(room(), 0))), label, l("─")}
+	for _, c := range cw {
+		runs = append(runs, l("┬"+strings.Repeat("─", c)))
+	}
+	runs = append(runs, l("┐"))
+
+	// Отсчёт: первые n знаков линии после угла — цветом отсчёта.
+	n := int(math.Round(float64(w-2) * frac))
+	var b strings.Builder
+	pos := 0
+	for _, r := range runs {
+		for _, ch := range r.text {
+			c := r.c
+			if r.line && on && pos >= 1 && pos <= n {
+				c = burn
+				if ch == '─' {
+					ch = '━' // отсчёт — толще линии
+				}
+			}
+			b.WriteString(fg(c).Render(string(ch)))
+			pos++
+		}
+	}
+	return b.String()
 }
 
 func (m model) render() string {

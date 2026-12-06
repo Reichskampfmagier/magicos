@@ -169,3 +169,12 @@ func (w *IdleWatch) Resumed(now time.Time) Verdict {
 	}
 	return Wait
 }
+
+// Left — сколько осталось до сна в момент now. counting — отсчёт идёт:
+// никого нет и разовый сторож ещё не усыплял.
+func (w *IdleWatch) Left(now time.Time) (left time.Duration, counting bool) {
+	if w.away.IsZero() || (w.Once && w.slept) {
+		return 0, false
+	}
+	return max(w.After-now.Sub(w.away), 0), true
+}

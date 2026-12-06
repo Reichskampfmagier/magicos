@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/power"
 	"magicos/internal/theme"
 )
 
@@ -52,6 +53,13 @@ type model struct {
 	caps   bool      // Caps Lock: kitty присылает его с каждой клавишей
 	host   string    // имя компьютера — в верхней линии, как «host login:» в консоли
 	layout string    // раскладка экрана входа, коротко: US
+
+	// Автосон: сколько осталось до сна (сторож power-conf пишет раз в
+	// секунду). sleepOK — отсчёт идёт; иначе (автосон выключен, кто-то
+	// вошёл на другом терминале) верхняя линия — просто серая.
+	sleep     power.AutosleepStatus
+	sleepOK   bool
+	readSleep func(now time.Time) (power.AutosleepStatus, bool)
 }
 
 // greetMsg — ответ greetd на запрос kind.
@@ -65,7 +73,25 @@ func newModel(g greeter, session []string) model {
 	host, _ := os.Hostname()
 	now := time.Now()
 	return model{st: theme.New(true), g: g, session: session, now: now, picked: now,
-		host: host, layout: layoutShort(os.Getenv("XKB_DEFAULT_LAYOUT"))}
+		host: host, layout: layoutShort(os.Getenv("XKB_DEFAULT_LAYOUT")),
+		readSleep: func(now time.Time) (power.AutosleepStatus, bool) {
+			return power.ReadAutosleepStatus(power.AutosleepStatusPath, now)
+		}}
+}
+
+// sleepMsg — отсчёт автосна прочитан.
+type sleepMsg struct {
+	s  power.AutosleepStatus
+	ok bool
+}
+
+// watchSleep — прочитать отсчёт автосна сейчас (delay 0) или через delay.
+func (m model) watchSleep(delay time.Duration) tea.Cmd {
+	read := m.readSleep
+	if delay == 0 {
+		return func() tea.Msg { s, ok := read(time.Now()); return sleepMsg{s, ok} }
+	}
+	return tea.Tick(delay, func(t time.Time) tea.Msg { s, ok := read(t); return sleepMsg{s, ok} })
 }
 
 // layoutShort — первая раскладка XKB коротко: «us,ru» — US. Экран входа
@@ -95,7 +121,9 @@ func (m model) send(r request) tea.Cmd {
 	}
 }
 
-func (m model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, pulse()) }
+func (m model) Init() tea.Cmd {
+	return tea.Batch(tea.RequestBackgroundColor, pulse(), m.watchSleep(0))
+}
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -106,6 +134,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pulseMsg:
 		m.now = time.Time(msg)
 		return m, pulse()
+	case sleepMsg:
+		m.sleep, m.sleepOK = msg.s, msg.ok
+		return m, m.watchSleep(time.Second)
 	case greetMsg:
 		return m.greet(msg)
 	case tea.KeyPressMsg:
