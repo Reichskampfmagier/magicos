@@ -24,7 +24,7 @@ Scope {
 	required property FocusedWindow target
 
 	// Linger — сколько подпись висит после закрытия меню.
-	readonly property int linger: 250
+	readonly property int linger: 100
 
 	// show и hide зовёт меню; hide оставляет подпись ещё на linger.
 	function show() {
