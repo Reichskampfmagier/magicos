@@ -10,23 +10,26 @@ import (
 type Action string
 
 const (
-	AreaClip   Action = "area"   // зона → файл и буфер обмена
-	AreaEdit   Action = "edit"   // зона → редактор (swappy)
-	Full       Action = "full"   // весь экран → файл
-	RecordKey  Action = "record" // запись: старт и стоп
-	ReplaySave Action = "save"   // сохранить повтор
+	AreaClip   Action = "area"       // зона → файл и буфер обмена
+	AreaEdit   Action = "edit"       // зона → редактор (swappy)
+	Full       Action = "full"       // весь экран → файл
+	RecordOne  Action = "record"     // запись монитора с фокусом: старт и стоп
+	RecordAll  Action = "record-all" // запись всех мониторов: старт и стоп
+	ReplaySave Action = "save"       // сохранить повтор
 )
 
 // Actions — все действия по порядку.
-var Actions = []Action{AreaClip, AreaEdit, Full, RecordKey, ReplaySave}
+var Actions = []Action{AreaClip, AreaEdit, Full, RecordOne, RecordAll, ReplaySave}
 
 // DefaultKeys — клавиши по умолчанию: как было в конфиге sway автора, плюс
-// запись. Те же стоят в dist/sway/config.d/50-magicos-screenspy.conf.
+// запись (win+ctrl — монитор с фокусом, win+shift — все). Те же стоят в
+// dist/sway/config.d/50-magicos-screenspy.conf.
 var DefaultKeys = map[Action]string{
 	AreaClip:   "Print",
 	AreaEdit:   "Ctrl+Print",
 	Full:       "Shift+Print",
-	RecordKey:  "Ctrl+Shift+Print",
+	RecordOne:  "Mod4+Ctrl+Print",
+	RecordAll:  "Mod4+Shift+Print",
 	ReplaySave: "Mod4+Print",
 }
 
@@ -42,8 +45,10 @@ const Bin = "/usr/bin/screenspy"
 // Command — что выполняет sway по клавише действия.
 func (a Action) Command() string {
 	switch a {
-	case RecordKey:
+	case RecordOne:
 		return Bin + " record toggle"
+	case RecordAll:
+		return Bin + " record toggle-all"
 	case ReplaySave:
 		return Bin + " save"
 	default:

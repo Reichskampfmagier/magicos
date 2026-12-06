@@ -25,32 +25,42 @@ func keysList() error {
 }
 
 // keySet — назначить действию сочетание (combo == "" — вернуть клавишу по
-// умолчанию). Сначала клавиша меняется в работающем sway: не принял — ничего
-// не сохраняется и старая клавиша возвращается. Потом — настройки и файл,
-// который sway подключает при входе.
+// умолчанию).
 func keySet(action, combo string) error {
-	a := screenspy.Action(action)
 	s, err := screenspy.Load()
 	if err != nil {
 		return err
 	}
+	return changeKey(&s, screenspy.Action(action), combo)
+}
+
+// changeKey — сменить клавишу действия a в настройках s. Сначала клавиша
+// меняется в работающем sway: не принял — ничего не сохраняется и старая
+// клавиша возвращается. Потом — настройки и файл, который sway подключает
+// при входе. combo == "" — клавиша по умолчанию.
+func changeKey(s *screenspy.Settings, a screenspy.Action, combo string) error {
 	if combo == "" {
 		combo = screenspy.DefaultKeys[a]
 	}
-	old := s.Key(a)
-	if err := s.SetKey(a, combo); err != nil {
+	next := *s
+	next.Keys = map[screenspy.Action]string{}
+	for k, v := range s.Keys {
+		next.Keys[k] = v
+	}
+	old := next.Key(a)
+	if err := next.SetKey(a, combo); err != nil {
 		return err
 	}
-	now := s.Key(a)
-	if now != old {
+	if now := next.Key(a); now != old {
 		if err := applyKey(a, old, now); err != nil {
 			return err
 		}
 	}
-	if err := screenspy.Save(s); err != nil {
+	if err := screenspy.Save(next); err != nil {
 		return err
 	}
-	return writeKeysConf(s)
+	*s = next
+	return writeKeysConf(next)
 }
 
 // applyKey — сменить клавишу в работающем sway. Старой привязки может и не
@@ -60,7 +70,7 @@ func applyKey(a screenspy.Action, old, now string) error {
 	_ = screenspy.Swaymsg(screenspy.UnbindCmd(old))
 	if err := screenspy.Swaymsg(screenspy.BindCmd(a, now)); err != nil {
 		_ = screenspy.Swaymsg(screenspy.BindCmd(a, old))
-		return fmt.Errorf("sway did not accept %s: %w", now, err)
+		return fmt.Errorf("sway did not accept %s", now)
 	}
 	return nil
 }

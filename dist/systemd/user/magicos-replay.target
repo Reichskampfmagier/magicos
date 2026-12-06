@@ -1,0 +1,5 @@
+# Мгновенный повтор MagicOS: запускает все включённые службы magicos-replay@<монитор> (они WantedBy этой цели).
+# Саму цель запускает правило sway при входе (/etc/sway/config.d/50-magicos-screenspy.conf) — тогда у служб уже
+# есть WAYLAND_DISPLAY. Остановить цель — остановить весь повтор до следующего входа, не выключая его.
+[Unit]
+Description=MagicOS instant replay

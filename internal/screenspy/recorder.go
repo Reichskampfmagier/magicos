@@ -2,6 +2,7 @@ package screenspy
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -41,9 +42,10 @@ func common(output string, fps, bitrate int, audio bool, hook string) []string {
 
 // ReplayArgs — аргументы gpu-screen-recorder для повтора монитора: буфер в
 // памяти, по SIGUSR1 сохраняется в папку повторов этого монитора. hook —
-// скрипт после сохранения (SavedHook); пусто — без него.
-func ReplayArgs(s Settings, output, hook string) []string {
-	a := common(output, s.Replay.FPS, s.Replay.Bitrate, s.Replay.Audio[output], hook)
+// скрипт после сохранения (SavedHook); пусто — без него. audio — у этого
+// монитора звук (он первый из включённых, AudioOutput).
+func ReplayArgs(s Settings, output, hook string, audio bool) []string {
+	a := common(output, s.Replay.FPS, s.Replay.Bitrate, audio, hook)
 	return append(a,
 		"-r", strconv.Itoa(s.Replay.Seconds),
 		"-replay-storage", "ram",
@@ -57,13 +59,51 @@ func ReplayOutDir(s Settings, output string) string {
 }
 
 // RecordArgs — аргументы для обычной записи монитора в файл; по SIGINT
-// gpu-screen-recorder дописывает файл и выходит.
-func RecordArgs(s Settings, output, hook string, now time.Time) []string {
-	a := common(output, s.Record.FPS, s.Record.Bitrate, s.Record.Audio, hook)
+// gpu-screen-recorder дописывает файл и выходит. audio — у этого монитора
+// звук (он первый из записываемых).
+func RecordArgs(s Settings, output, hook string, audio bool, now time.Time) []string {
+	a := common(output, s.Record.FPS, s.Record.Bitrate, audio, hook)
 	return append(a, "-o", RecordFile(s, output, now))
 }
 
 // RecordFile — файл записи: дата, время и монитор.
 func RecordFile(s Settings, output string, now time.Time) string {
 	return filepath.Join(s.RecordDir(), now.Format("2006-01-02_15-04-05")+"_"+output+".mp4")
+}
+
+// AudioOutput — у какого монитора звук: первый по порядку sway из outs
+// (включённых или записываемых); из отключённых — первый по имени.
+func AudioOutput(outs []string, sway []Output) string {
+	for _, o := range sway {
+		if slices.Contains(outs, o.Name) {
+			return o.Name
+		}
+	}
+	if len(outs) == 0 {
+		return ""
+	}
+	return slices.Min(outs)
+}
+
+// AudioKbps — битрейт звука gpu-screen-recorder по умолчанию (AAC), для
+// оценки размера.
+const AudioKbps = 128
+
+// HourBytes — примерно сколько займёт час записи одного монитора.
+func HourBytes(bitrate int, audio bool) int64 {
+	return kbps(bitrate, audio) * 1000 / 8 * 3600
+}
+
+// ReplayBytes — примерно сколько памяти держит буфер повтора одного
+// монитора (постоянный битрейт, -bm cbr).
+func ReplayBytes(seconds, bitrate int, audio bool) int64 {
+	return kbps(bitrate, audio) * 1000 / 8 * int64(seconds)
+}
+
+func kbps(bitrate int, audio bool) int64 {
+	k := int64(bitrate)
+	if audio {
+		k += AudioKbps
+	}
+	return k
 }

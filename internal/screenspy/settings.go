@@ -36,33 +36,60 @@ type Settings struct {
 // Shots — скриншоты.
 type Shots struct {
 	Folder string `json:"folder,omitempty"`
+	Clean  Clean  `json:"clean"`
 }
 
-// Record — обычная запись экрана.
+// Clean — автоочистка папки: файлы screenspy старше Days дней уходят в
+// корзину (screenspy clean, раз в день по таймеру).
+type Clean struct {
+	Off  bool `json:"off,omitempty"`
+	Days int  `json:"days"`
+}
+
+// Пределы и значение по умолчанию автоочистки.
+const (
+	DefaultCleanDays = 30
+	MaxCleanDays     = 999
+)
+
+// Record — обычная запись экрана. Звук — у первого из записываемых
+// мониторов.
 type Record struct {
-	Output  string `json:"output,omitempty"` // пусто — монитор с фокусом
+	Output  string `json:"output,omitempty"` // для записи из окна: пусто — с фокусом, AllOutputs — все
 	Audio   bool   `json:"audio"`
 	FPS     int    `json:"fps"`
 	Bitrate int    `json:"bitrate"` // кбит/с
 	Folder  string `json:"folder,omitempty"`
+	Clean   Clean  `json:"clean"`
 }
 
 // Replay — мгновенный повтор. Какие мониторы пишутся — решает systemd
 // (включённые службы), здесь только параметры.
 type Replay struct {
-	Seconds int             `json:"seconds"`
-	FPS     int             `json:"fps"`
-	Bitrate int             `json:"bitrate"`         // кбит/с
-	Audio   map[string]bool `json:"audio,omitempty"` // монитор → со звуком
-	Folder  string          `json:"folder,omitempty"`
+	Seconds int    `json:"seconds"`
+	FPS     int    `json:"fps"`
+	Bitrate int    `json:"bitrate"` // кбит/с
+	Sound   bool   `json:"sound"`   // звук — у первого из включённых мониторов (AudioOutput)
+	Folder  string `json:"folder,omitempty"`
+	Clean   Clean  `json:"clean"`
+	// Remember — какие мониторы писались, когда повтор выключили целиком
+	// (enabled off): enabled on включает их снова. Это память окна, а не
+	// состояние: что пишется сейчас, знает только systemd.
+	Remember []string `json:"remember,omitempty"`
 }
+
+// AllOutputs — выбор «все мониторы» у записи из окна (имени монитора
+// «all» в sway не бывает: там HDMI-A-1, DP-2 и т. п.).
+const AllOutputs = "all"
 
 // Defaults — настройки по умолчанию: как было в скрипте повтора автора
 // (60 с, 60 к/с, 10000 кбит/с).
 func Defaults() Settings {
+	c := Clean{Days: DefaultCleanDays}
 	return Settings{
-		Record: Record{FPS: 60, Bitrate: 20000},
-		Replay: Replay{Seconds: 60, FPS: 60, Bitrate: 10000},
+		Shots:  Shots{Clean: c},
+		Record: Record{FPS: 60, Bitrate: 20000, Clean: c},
+		Replay: Replay{Seconds: 60, FPS: 60, Bitrate: 10000, Clean: c},
 	}
 }
 
@@ -70,7 +97,7 @@ func Defaults() Settings {
 const (
 	MinSeconds, MaxSeconds = 5, 30 * 60
 	MinFPS, MaxFPS         = 10, 240
-	MinBitrate, MaxBitrate = 1000, 200000
+	MinBitrate, MaxBitrate = 1000, 99000 // кбит/с: пять разрядов в окне, ~100 Мбит/с — с запасом
 )
 
 // fix — значения в пределах; ноль (поле не записано) — по умолчанию.
@@ -81,6 +108,9 @@ func (s *Settings) fix() {
 	fixInt(&s.Replay.Seconds, d.Replay.Seconds, MinSeconds, MaxSeconds)
 	fixInt(&s.Replay.FPS, d.Replay.FPS, MinFPS, MaxFPS)
 	fixInt(&s.Replay.Bitrate, d.Replay.Bitrate, MinBitrate, MaxBitrate)
+	for _, c := range []*Clean{&s.Shots.Clean, &s.Record.Clean, &s.Replay.Clean} {
+		fixInt(&c.Days, DefaultCleanDays, 1, MaxCleanDays)
+	}
 	for a, k := range s.Keys {
 		if !a.Valid() || strings.TrimSpace(k) == "" {
 			delete(s.Keys, a)

@@ -15,7 +15,8 @@ func TestRunUsage(t *testing.T) {
 		{"run", "record"},
 		{"run", "shot", "HDMI-A-1"},
 		{"record"},
-		{"record", "pause", "HDMI-A-1"},
+		{"record", "pause"},
+		{"clean", "now"},
 		{"shot"},
 		{"shot", "area", "x"},
 		{"saved", "/f"},
@@ -31,7 +32,6 @@ func TestBadMonitorName(t *testing.T) {
 		{"replay", "on", "a b"},
 		{"run", "replay", "../x"},
 		{"run", "record", "a/b"},
-		{"record", "start", "a b"},
 	} {
 		if err := run(args); err == nil || errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want name error", args, err)

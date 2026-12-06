@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"time"
 
 	"magicos/internal/screenspy"
@@ -28,46 +29,80 @@ func runRecord(output string) error {
 	if err != nil {
 		return err
 	}
-	return runRecorder(bin, screenspy.RecordArgs(s, output, hook(), time.Now()))
+	audio := s.Record.Audio && recordAudio(output)
+	return runRecorder(bin, screenspy.RecordArgs(s, output, hook(), audio, time.Now()))
 }
 
-// recordToggle — идёт запись (на любом мониторе) — остановить её, нет —
-// начать на мониторе из настроек или, если он не выбран, на мониторе с
-// фокусом.
-func recordToggle() error {
+// recordAudio — у этого ли монитора звук записи: он первый по порядку sway
+// из записываемых. Записи всех мониторов запускаются по порядку sway
+// (recordAll), поэтому первый всегда видит себя первым, а остальные уже
+// видят его. Не узнать — звук у него.
+func recordAudio(output string) bool {
+	st, err := readState()
+	if err != nil {
+		return true
+	}
+	on := recording(st)
+	if !slices.Contains(on, output) {
+		on = append(on, output)
+	}
+	outs, _ := screenspy.Outputs()
+	return screenspy.AudioOutput(on, outs) == output
+}
+
+func readState() (screenspy.State, error) {
 	conn, err := userbus.Connect()
 	if err != nil {
-		return err
+		return screenspy.State{}, err
 	}
-	st, err := screenspy.ReadState(conn)
-	conn.Close()
+	defer conn.Close()
+	return screenspy.ReadState(conn)
+}
+
+// recordToggle — идёт запись (на любом мониторе) — остановить её всю, нет —
+// начать: all — на всех мониторах, иначе на мониторе с фокусом. Это клавиши
+// sway; выбор монитора в окне действует только на запись из окна.
+func recordToggle(all bool) error {
+	st, err := readState()
 	if err != nil {
 		return err
 	}
 	if running := recording(st); len(running) > 0 {
-		for _, out := range running {
-			if err := recordStop(out); err != nil {
-				return err
-			}
-		}
-		return nil
+		return recordStopAll(running)
 	}
-	s, err := screenspy.Load()
+	outs, err := screenspy.Outputs()
 	if err != nil {
 		return err
 	}
-	out := s.Record.Output
-	if out == "" {
-		outs, err := screenspy.Outputs()
-		if err != nil {
-			return err
-		}
-		out = screenspy.Focused(outs)
+	choice := ""
+	if all {
+		choice = screenspy.AllOutputs
 	}
-	if out == "" {
+	targets := recordTargets(choice, outs)
+	if len(targets) == 0 {
 		return fmt.Errorf("no monitor to record")
 	}
-	return recordStart(out)
+	return recordStartAll(targets)
+}
+
+// recordTargets — какие мониторы записывать по выбору choice: все по
+// порядку sway (AllOutputs), монитор с фокусом ("") или названный.
+func recordTargets(choice string, outs []screenspy.Output) []string {
+	if choice == screenspy.AllOutputs {
+		var names []string
+		for _, o := range outs {
+			names = append(names, o.Name)
+		}
+		return names
+	}
+	o := choice
+	if o == "" {
+		o = screenspy.Focused(outs)
+	}
+	if o == "" {
+		return nil
+	}
+	return []string{o}
 }
 
 // recording — мониторы, на которых сейчас идёт запись.
@@ -78,25 +113,44 @@ func recording(st screenspy.State) []string {
 			outs = append(outs, out)
 		}
 	}
+	slices.Sort(outs)
 	return outs
 }
 
-// recordStart, recordStop — запустить и остановить службу записи монитора.
-// Остановка ждёт, пока файл дописан; «recording saved» покажет saved.
-func recordStart(out string) error {
-	if !screenspy.ValidOutput(out) {
-		return fmt.Errorf("bad monitor name %q", out)
+// recordStartAll — запустить записи по порядку (первый — со звуком).
+func recordStartAll(outs []string) error {
+	for _, o := range outs {
+		if !screenspy.ValidOutput(o) {
+			return fmt.Errorf("bad monitor name %q", o)
+		}
+		if err := systemctl("start", screenspy.RecordUnit(o)); err != nil {
+			return err
+		}
 	}
-	if err := systemctl("start", screenspy.RecordUnit(out)); err != nil {
-		return err
-	}
-	notify("recording started", out)
+	notify("recording started", joinOutputs(outs))
 	return nil
 }
 
-func recordStop(out string) error {
-	if !screenspy.ValidOutput(out) {
-		return fmt.Errorf("bad monitor name %q", out)
+// recordStopAll — остановить записи. Остановка ждёт, пока файл дописан;
+// «recording saved» покажет saved.
+func recordStopAll(outs []string) error {
+	units := make([]string, 0, len(outs))
+	for _, o := range outs {
+		if !screenspy.ValidOutput(o) {
+			return fmt.Errorf("bad monitor name %q", o)
+		}
+		units = append(units, screenspy.RecordUnit(o))
 	}
-	return systemctl("stop", screenspy.RecordUnit(out))
+	return systemctl(append([]string{"stop"}, units...)...)
+}
+
+func joinOutputs(outs []string) string {
+	s := ""
+	for i, o := range outs {
+		if i > 0 {
+			s += " · "
+		}
+		s += o
+	}
+	return s
 }

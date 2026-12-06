@@ -1,6 +1,7 @@
 // screenspy — строчная утилита MagicOS: скриншоты, запись экрана и
-// мгновенный повтор. Окно появится позже; пока — команды, которые вызывают
-// клавиши sway и службы systemd:
+// мгновенный повтор. Без аргументов — окно (строчное, прямо под командой):
+// сводка, вкладки screenshots, recording, instant replay и их настройки.
+// Команды — их вызывают клавиши sway, службы systemd и само окно:
 //
 //	screenspy shot area|edit|full      — скриншот: зона в файл и буфер (Print), зона в
 //	                                     редактор (ctrl+Print), весь экран (shift+Print)
@@ -9,8 +10,9 @@
 //	screenspy keys reset <действие>    — вернуть клавишу по умолчанию
 //	screenspy replay on|off <монитор>  — включить или выключить повтор монитора
 //	screenspy save                     — сохранить повтор всех мониторов (win+Print)
-//	screenspy record toggle            — начать или остановить запись (ctrl+shift+Print)
-//	screenspy record start|stop <монитор>
+//	screenspy record toggle            — запись монитора с фокусом: начать или остановить (win+ctrl+Print)
+//	screenspy record toggle-all        — запись всех мониторов (win+shift+Print)
+//	screenspy clean                    — автоочистка: старые файлы в корзину (таймер раз в день)
 //	screenspy run replay|record <монитор> — сам повтор или запись: запускают службы
 //	                                     magicos-replay@ и magicos-record@
 //	screenspy saved <файл> <тип>       — после сохранения: вызывает gpu-screen-recorder (-sc)
@@ -24,6 +26,8 @@ import (
 	"fmt"
 	"os"
 
+	tea "charm.land/bubbletea/v2"
+
 	"magicos/internal/theme"
 )
 
@@ -32,16 +36,27 @@ const usage = `usage:
   screenspy keys [set <action> <combo> | reset <action>]
   screenspy replay on|off <monitor>
   screenspy save
-  screenspy record toggle
-  screenspy record start|stop <monitor>
+  screenspy record toggle|toggle-all
+  screenspy clean
   screenspy run replay|record <monitor>
   screenspy saved <file> <type>`
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("screenspy: "+err.Error()))
-		os.Exit(1)
+	if len(os.Args) == 1 {
+		// Без alt-screen: блок рисуется прямо под командой.
+		if _, err := tea.NewProgram(newModel(newSystem())).Run(); err != nil {
+			fail(err)
+		}
+		return
 	}
+	if err := run(os.Args[1:]); err != nil {
+		fail(err)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("screenspy: "+err.Error()))
+	os.Exit(1)
 }
 
 var errUsage = errors.New(usage)
@@ -60,12 +75,10 @@ func run(args []string) error {
 		return replaySwitch(args[2], args[1] == "on")
 	case len(args) == 1 && args[0] == "save":
 		return save()
-	case len(args) == 2 && args[0] == "record" && args[1] == "toggle":
-		return recordToggle()
-	case len(args) == 3 && args[0] == "record" && args[1] == "start":
-		return recordStart(args[2])
-	case len(args) == 3 && args[0] == "record" && args[1] == "stop":
-		return recordStop(args[2])
+	case len(args) == 2 && args[0] == "record" && (args[1] == "toggle" || args[1] == "toggle-all"):
+		return recordToggle(args[1] == "toggle-all")
+	case len(args) == 1 && args[0] == "clean":
+		return clean()
 	case len(args) == 3 && args[0] == "run" && args[1] == "replay":
 		return runReplay(args[2])
 	case len(args) == 3 && args[0] == "run" && args[1] == "record":

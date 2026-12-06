@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
 
@@ -33,7 +34,8 @@ func hook() string {
 // runReplay — повтор монитора: настройки из файла и gpu-screen-recorder
 // дочерним процессом (runRecorder): сигналы службы (SIGUSR1 — сохранить)
 // screenspy передаёт ему, а при сбое кодировщика видеокарты перезапускает
-// его с кодированием процессором.
+// его с кодированием процессором. Звук — только у первого из мониторов с
+// включённым повтором.
 func runReplay(output string) error {
 	if !screenspy.ValidOutput(output) {
 		return fmt.Errorf("bad monitor name %q", output)
@@ -49,7 +51,33 @@ func runReplay(output string) error {
 	if err != nil {
 		return err
 	}
-	return runRecorder(bin, screenspy.ReplayArgs(s, output, hook()))
+	return runRecorder(bin, screenspy.ReplayArgs(s, output, hook(), s.Replay.Sound && replayAudio(output)))
+}
+
+// replayAudio — у этого ли монитора звук повтора: он первый по порядку sway
+// из мониторов с включённым повтором. Не узнать — звук у него (лучше лишний
+// звук, чем никакого).
+func replayAudio(output string) bool {
+	conn, err := userbus.Connect()
+	if err != nil {
+		return true
+	}
+	defer conn.Close()
+	st, err := screenspy.ReadState(conn)
+	if err != nil {
+		return true
+	}
+	var on []string
+	for o, u := range st.Replay {
+		if u.Enabled {
+			on = append(on, o)
+		}
+	}
+	if !slices.Contains(on, output) {
+		on = append(on, output)
+	}
+	outs, _ := screenspy.Outputs()
+	return screenspy.AudioOutput(on, outs) == output
 }
 
 // replaySwitch — включить или выключить повтор монитора: служба включается
@@ -69,8 +97,7 @@ func replaySwitch(output string, on bool) error {
 var errReplayOff = errors.New("instant replay is off")
 
 // save — сохранить повтор всех работающих мониторов: SIGUSR1 главному
-// процессу службы (screenspy run передаёт его рекордеру). Файл и
-// уведомление — в saved.
+// процессу службы (gpu-screen-recorder). Файл и уведомление — в saved.
 func save() error {
 	conn, err := userbus.Connect()
 	if err != nil {

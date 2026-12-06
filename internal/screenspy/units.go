@@ -25,6 +25,7 @@ type Unit struct {
 	Active  string    // ActiveState: active, activating, deactivating, failed, inactive
 	Since   time.Time // когда стала active (для времени записи)
 	Enabled bool      // включена: запускается при входе (только у повтора)
+	Memory  uint64    // сколько памяти занимает служба (MemoryCurrent); 0 — неизвестно
 }
 
 // Running — служба работает.
@@ -94,6 +95,7 @@ func ReadState(conn *dbus.Conn) (State, error) {
 		unit.Output, unit.Active = out, u.ActiveState
 		if unit.Running() {
 			unit.Since = activeSince(conn, u.Path)
+			unit.Memory = memory(conn, u.Path)
 		}
 		if u.ActiveState == "inactive" && !unit.Enabled {
 			continue // загружена, но не работает и не включена — её нет
@@ -124,4 +126,17 @@ func activeSince(conn *dbus.Conn, p dbus.ObjectPath) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMicro(int64(us))
+}
+
+// memory — сколько памяти занимает служба (cgroup); неизвестно — 0.
+func memory(conn *dbus.Conn, p dbus.ObjectPath) uint64 {
+	v, err := conn.Object(systemdName, p).GetProperty(systemdName + ".Service.MemoryCurrent")
+	if err != nil {
+		return 0
+	}
+	n, ok := v.Value().(uint64)
+	if !ok || n == ^uint64(0) { // «не считается»
+		return 0
+	}
+	return n
 }

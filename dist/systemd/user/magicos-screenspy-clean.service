@@ -1,0 +1,9 @@
+# Автоочистка screenspy: файлы screenspy (скриншоты, записи, повторы) старше заданного в окне числа дней уходят в
+# корзину. Только файлы с именами, которые даёт screenspy: свои файлы в тех же папках не трогаются. Дни и выключение —
+# в ~/.config/magicos/screenspy.json. Запускает таймер magicos-screenspy-clean.timer.
+[Unit]
+Description=MagicOS screenspy: move old screenshots and recordings to trash
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/screenspy clean

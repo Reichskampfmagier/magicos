@@ -1,6 +1,7 @@
 package screenspy
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,8 +23,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", ConfFile)
 	in := Defaults()
 	in.Replay.Seconds = 120
-	in.Replay.Audio = map[string]bool{"HDMI-A-2": true}
-	in.Keys = map[Action]string{RecordKey: "Mod4+Shift+r"}
+	in.Replay.Sound = true
+	in.Replay.Clean = Clean{Off: true, Days: 7}
+	in.Keys = map[Action]string{RecordOne: "Mod4+Shift+r"}
 	if err := save(path, in); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +33,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Replay.Seconds != 120 || !out.Replay.Audio["HDMI-A-2"] || out.Key(RecordKey) != "Mod4+Shift+r" {
+	if out.Replay.Seconds != 120 || !out.Replay.Sound || out.Replay.Clean != (Clean{Off: true, Days: 7}) ||
+		out.Shots.Clean.Days != DefaultCleanDays || out.Key(RecordOne) != "Mod4+Shift+r" {
 		t.Errorf("round trip = %+v", out)
 	}
 }
@@ -53,15 +56,14 @@ func TestFixClampsAndDropsUnknownKeys(t *testing.T) {
 func TestReplayArgs(t *testing.T) {
 	s := Defaults()
 	s.Replay.Folder = "/v"
-	s.Replay.Audio = map[string]bool{"HDMI-A-2": true}
-	a := ReplayArgs(s, "HDMI-A-2", SavedHook)
+	a := ReplayArgs(s, "HDMI-A-2", SavedHook, true)
 	want := []string{"-w", "HDMI-A-2", "-c", "mp4", "-k", "h264", "-fallback-cpu-encoding", "yes",
 		"-f", "60", "-bm", "cbr", "-q", "10000", "-sc", SavedHook, "-a", "default_output",
 		"-r", "60", "-replay-storage", "ram", "-o", "/v/HDMI-A-2"}
 	if !slices.Equal(a, want) {
 		t.Errorf("args =\n%q\nwant\n%q", a, want)
 	}
-	if slices.Contains(ReplayArgs(s, "HDMI-A-1", ""), "-a") {
+	if slices.Contains(ReplayArgs(s, "HDMI-A-1", "", false), "-a") {
 		t.Error("HDMI-A-1 has audio")
 	}
 }
@@ -70,7 +72,7 @@ func TestRecordArgs(t *testing.T) {
 	s := Defaults()
 	s.Record.Folder = "/r"
 	now := time.Date(2026, 12, 6, 14, 3, 9, 0, time.Local)
-	a := RecordArgs(s, "DP-1", "", now)
+	a := RecordArgs(s, "DP-1", "", false, now)
 	if got := a[len(a)-1]; got != "/r/2026-12-06_14-03-09_DP-1.mp4" {
 		t.Errorf("file = %q", got)
 	}
@@ -126,13 +128,13 @@ func TestNormalizeKey(t *testing.T) {
 
 func TestSetKey(t *testing.T) {
 	s := Defaults()
-	if err := s.SetKey(RecordKey, "Mod4+shift+r"); err != nil || s.Key(RecordKey) != "Mod4+Shift+r" {
-		t.Fatalf("set = %v, key %q", err, s.Key(RecordKey))
+	if err := s.SetKey(RecordOne, "Mod4+shift+r"); err != nil || s.Key(RecordOne) != "Mod4+Shift+r" {
+		t.Fatalf("set = %v, key %q", err, s.Key(RecordOne))
 	}
 	if err := s.SetKey(Full, "Mod4+Shift+R"); err == nil {
 		t.Error("duplicate accepted")
 	}
-	if err := s.SetKey(RecordKey, "ctrl+shift+Print"); err != nil || len(s.Keys) != 0 {
+	if err := s.SetKey(RecordOne, "mod4+ctrl+Print"); err != nil || len(s.Keys) != 0 {
 		t.Errorf("back to default: %v, keys %v", err, s.Keys)
 	}
 	if err := s.SetKey("nope", "a"); err == nil {
@@ -166,5 +168,65 @@ func TestInstance(t *testing.T) {
 	}
 	if ReplayUnit("DP-1") != "magicos-replay@DP-1.service" || RecordUnit("DP-1") != "magicos-record@DP-1.service" {
 		t.Error("unit names")
+	}
+}
+
+func TestAudioOutput(t *testing.T) {
+	sway := []Output{{Name: "HDMI-A-1"}, {Name: "HDMI-A-2"}}
+	if got := AudioOutput([]string{"HDMI-A-2", "HDMI-A-1"}, sway); got != "HDMI-A-1" {
+		t.Errorf("first in sway order = %q", got)
+	}
+	if got := AudioOutput([]string{"DP-9", "DP-3"}, sway); got != "DP-3" {
+		t.Errorf("disconnected = %q", got)
+	}
+	if AudioOutput(nil, sway) != "" {
+		t.Error("none")
+	}
+}
+
+func TestEstimates(t *testing.T) {
+	if got := HourBytes(10000, false); got != 4_500_000_000 {
+		t.Errorf("hour = %d", got)
+	}
+	if got := ReplayBytes(60, 10000, true); got != (10000+AudioKbps)*1000/8*60 {
+		t.Errorf("replay = %d", got)
+	}
+}
+
+func TestCleanOldOnlyOurs(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.AddDate(0, 0, -40)
+	mk := func(rel string, mod time.Time) string {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a := mk("Area_2026-01-01_10-00-00.png", old)
+	mk("Area_2026-12-01_10-00-00.png", now)     // свежий
+	mk("holiday.png", old)                      // не наш
+	mk("sub/Full_2026-01-01_10-00-00.png", old) // во вложенной папке — не наш
+	if got := Old(KindShots, dir, 30, now); !slices.Equal(got, []string{a}) {
+		t.Errorf("shots old = %v", got)
+	}
+	r := mk("HDMI-A-1/Replay_2026-01-01_10-00-00.mp4", old)
+	mk("Replay_2026-01-01_10-00-00.mp4", old) // не в папке монитора
+	if got := Old(KindReplay, dir, 30, now); !slices.Equal(got, []string{r}) {
+		t.Errorf("replay old = %v", got)
+	}
+	rec := mk("2026-01-01_10-00-00_HDMI-A-2.mp4", old)
+	if got := Old(KindRecord, dir, 30, now); !slices.Equal(got, []string{rec}) {
+		t.Errorf("record old = %v", got)
+	}
+	if DirSize(dir) != 7 {
+		t.Errorf("size = %d", DirSize(dir))
 	}
 }
