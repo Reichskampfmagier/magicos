@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r177.d1d887e
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, volume'
+pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, volume, screenspy'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -19,6 +19,8 @@ depends=(
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
+	'gpu-screen-recorder' 'grim' 'slurp' 'wl-clipboard' 'swappy'  # screenspy: повтор и запись, скриншоты, буфер, редактор
+	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
 makedepends=('go' 'git')
@@ -35,7 +37,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch volume; do
+	for c in clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch volume screenspy; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -58,6 +60,16 @@ package() {
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба magicos-volume, win+shift+v
+
+	# screenspy: скриншоты, запись и мгновенный повтор. Повтор и запись — службы пользователя magicos-replay@ и
+	# magicos-record@ (ниже, со всеми), клавиши — в правилах sway. Скрипт после сохранения вызывает gpu-screen-recorder.
+	# Автоочистка (старые файлы screenspy — в корзину) включена пакетом: ссылка в timers.target.wants, как у geoip;
+	# дни и выключение — в окне screenspy.
+	install -Dm755 "$srcdir/bin/screenspy" "$pkgdir/usr/bin/screenspy"
+	install -Dm755 dist/screenspy/screenspy-saved "$pkgdir/usr/lib/magicos/screenspy-saved"
+	install -d "$pkgdir/usr/lib/systemd/user/timers.target.wants"
+	ln -s ../magicos-screenspy-clean.timer \
+		"$pkgdir/usr/lib/systemd/user/timers.target.wants/magicos-screenspy-clean.timer"
 
 	# Вход в консоли на tty1 — сразу sway (с --unsupported-gpu, если загружен драйвер NVIDIA).
 	install -Dm644 dist/profile.d/magicos-sway.sh "$pkgdir/etc/profile.d/magicos-sway.sh"
@@ -96,8 +108,8 @@ package() {
 	install -Dm644 dist/NetworkManager/conf.d/50-magicos-wifi.conf \
 		"$pkgdir/usr/lib/NetworkManager/conf.d/50-magicos-wifi.conf"
 
-	# clock и окна powermenu, wifi и volume: службы пользователя, D-Bus, клавиши и правила sway.
-	install -Dm644 -t "$pkgdir/usr/lib/systemd/user" dist/systemd/user/*.service
+	# clock и окна powermenu, wifi и volume, повтор и запись screenspy: службы пользователя, D-Bus, клавиши и правила sway.
+	install -Dm644 -t "$pkgdir/usr/lib/systemd/user" dist/systemd/user/*.service dist/systemd/user/*.target dist/systemd/user/*.timer
 	install -Dm644 -t "$pkgdir/usr/share/dbus-1/services" dist/dbus-1/services/*.service
 	install -Dm644 -t "$pkgdir/etc/sway/config.d" dist/sway/config.d/*.conf
 

@@ -9,6 +9,8 @@ post_install() {
       sudo systemctl restart NetworkManager
 ==> clock: systemctl --user enable --now magicos-clockd
     sway reads /etc/sway/config.d only if your config includes it: include /etc/sway/config.d/*
+==> screenspy: instant replay is off until you turn it on in the screenspy window.
+    Remove your own Print bindings and recorder autostart from the sway config: screenspy has its own.
 MSG
 }
 

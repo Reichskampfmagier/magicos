@@ -8,6 +8,7 @@ bin/
 /clock
 /layouttool
 /map
+/screenspy
 
 # Go: тесты и профили
 *.test
