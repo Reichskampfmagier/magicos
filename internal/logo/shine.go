@@ -13,8 +13,9 @@ import (
 )
 
 // Блик (shine sweep) — анимация логотипа на экране входа, как в аниме:
-// по наклону букв слева направо один раз проходит почти белая полоса
-// шириной в полбуквы с чёткими краями, а за ней — тонкая вторая черта.
+// по наклону букв слева направо один раз проходят рядом две почти белые
+// полосы с чёткими краями: впереди широкая, в букву, за ней — вдвое уже
+// (shineGlints).
 // В полосах буквы почти белые, сетка клеток — совсем белая (грани
 // стекла), подложка вспыхивает. Цвет и доли — в internal/theme
 // (LogoShine*).
@@ -24,13 +25,40 @@ import (
 // в которой перерисована лишь полоса.
 
 const (
-	shineW     = 4.0  // ширина главной полосы — в клетках (полбуквы: буквы в 8–10 клеток)
-	shineFlat  = 0.8  // ровная середина полос — доля полуширины: края чёткие
-	shineGap   = 0.7  // зазор до тонкой черты за полосой — в клетках
-	shineThinW = 0.8  // ширина тонкой черты — в клетках
-	shineThinK = 0.85 // сила тонкой черты
-
+	shineW    = 8.0 // ширина главной (первой) полосы — в клетках (с букву: буквы в 8–10 клеток)
+	shineFlat = 0.8 // ровная середина полос — доля полуширины: края чёткие
 )
+
+// glint — одна полоса блика: ширина, зазор перед ней (от предыдущей) — в
+// клетках, сила.
+type glint struct{ w, gap, k float64 }
+
+// shineGlints — полосы блика, от первой (она впереди, правее) к
+// последней: идут рядом, одной группой — широкая и за ней вдвое уже.
+var shineGlints = []glint{
+	{w: shineW, k: 1},
+	{w: 4, gap: 4, k: 0.95},
+}
+
+// glintCenters — середины полос (в клетках) относительно середины
+// первой: остальные — левее, блик идёт вправо.
+func glintCenters() []float64 {
+	out := make([]float64, len(shineGlints))
+	edge := 0.0 // левый край предыдущей полосы
+	for i, g := range shineGlints {
+		if i == 0 {
+			edge = -g.w / 2
+			continue
+		}
+		out[i] = edge - g.gap - g.w/2
+		edge = out[i] - g.w/2
+	}
+	return out
+}
+
+// glintCs — середины полос (glintCenters), посчитанные один раз: shine
+// зовут на каждую пробу каждого пикселя.
+var glintCs = glintCenters()
 
 // noShine — середина блика, при которой его нет.
 var noShine = math.Inf(-1)
@@ -48,15 +76,22 @@ func stripe(xu, c, w float64) float64 {
 	return (1 + math.Cos((d-shineFlat)/(1-shineFlat)*math.Pi)) / 2
 }
 
-// shineTail — насколько блик (с тонкой чертой) тянется влево от середины
-// главной полосы, в пикселях.
-func (p painter) shineTail() float64 { return (shineW/2 + shineGap + shineThinW) * p.u }
+// shineTail — насколько блик (все полосы) тянется влево от середины
+// первой полосы, в пикселях.
+func (p painter) shineTail() float64 {
+	cs, last := glintCs, shineGlints[len(shineGlints)-1]
+	return (-cs[len(cs)-1] + last.w/2) * p.u
+}
 
-// shine — сила блика в точке xu при середине главной полосы c: главная
-// полоса и тонкая черта за ней (левее: блик идёт вправо).
+// shine — сила блика в точке xu при середине первой полосы c: самая
+// сильная из полос в этой точке.
 func (p painter) shine(xu, c float64) float64 {
-	thin := c - (shineW/2+shineGap+shineThinW/2)*p.u
-	return max(stripe(xu, c, shineW*p.u), shineThinK*stripe(xu, thin, shineThinW*p.u))
+	k := 0.0
+	for i, cc := range glintCs {
+		g := shineGlints[i]
+		k = max(k, g.k*stripe(xu, c+cc*p.u, g.w*p.u))
+	}
+	return k
 }
 
 // shineStart — начальная скорость блика, доля средней. Дальше блик
