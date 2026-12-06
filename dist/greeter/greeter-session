@@ -3,8 +3,19 @@
 # на весь экран, в kitty — greeter. Когда greeter закрывается (вошли), закрываются kitty и cage, и greetd запускает
 # сессию человека. -s — ctrl+alt+F1…F12 переключают терминалы. -m last — только один монитор, а не одно окно на все.
 
+# Дом пользователя greeter — корень (/), писать туда нельзя, а kitty и Mesa пишут кэш и настройки в ~/.cache и т. п.
+# (без этого kitty падает). Им — папки во временном каталоге сессии: его создаёт systemd и убирает после неё.
+dir=${XDG_RUNTIME_DIR:-}
+if [ -z "$dir" ] || [ ! -w "$dir" ]; then
+	dir=$(mktemp -d) || exit 1
+fi
+export XDG_CACHE_HOME="$dir/cache" XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" XDG_STATE_HOME="$dir/state"
+mkdir -p "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+
 # В виртуальной машине часто нет видеокарты с ускорением: тогда рисуем программно (как в sway-session).
 if systemd-detect-virt --vm -q; then
 	export WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1
 fi
-exec cage -s -m last -- kitty --config /usr/share/magicos/greeter/kitty.conf /usr/lib/magicos/greeter
+
+# Сообщения cage и kitty — в журнал (journalctl -t magicos-greeter), а не текстом поверх tty1 перед экраном входа.
+exec systemd-cat -t magicos-greeter cage -s -m last -- kitty --config /usr/share/magicos/greeter/kitty.conf /usr/lib/magicos/greeter
