@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r177.d1d887e
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy'
+pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -16,6 +16,7 @@ depends=(
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
 	'superfile'                                                   # проводник (win+e)
 	'xkeyboard-config'                                            # layouttool: список раскладок
+	'greetd' 'cage'                                               # экран входа: greetd, в нём cage и kitty с greeter
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
@@ -38,7 +39,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -72,8 +73,15 @@ package() {
 	ln -s ../magicos-screenspy-clean.timer \
 		"$pkgdir/usr/lib/systemd/user/timers.target.wants/magicos-screenspy-clean.timer"
 
-	# Вход в консоли на tty1 — сразу sway (с --unsupported-gpu, если загружен драйвер NVIDIA).
-	install -Dm644 dist/profile.d/magicos-sway.sh "$pkgdir/etc/profile.d/magicos-sway.sh"
+	# Экран входа на tty1: greetd (свои настройки — через дополнение службы), в нём cage и kitty с greeter. После входа —
+	# sway (с --unsupported-gpu, если загружен драйвер NVIDIA). Службу greetd включает magicos.install.
+	install -Dm755 "$srcdir/bin/greeter" "$pkgdir/usr/lib/magicos/greeter"
+	install -Dm755 dist/greeter/greeter-session "$pkgdir/usr/lib/magicos/greeter-session"
+	install -Dm755 dist/greeter/sway-session "$pkgdir/usr/lib/magicos/sway-session"
+	install -Dm644 dist/greeter/greetd.toml "$pkgdir/usr/share/magicos/greetd.toml"
+	install -Dm644 dist/greeter/kitty.conf "$pkgdir/usr/share/magicos/greeter/kitty.conf"
+	install -Dm644 dist/systemd/system/greetd.service.d/magicos.conf \
+		"$pkgdir/usr/lib/systemd/system/greetd.service.d/magicos.conf"
 
 	# Графический слой: конфиг quickshell (служба magicos-shell и правило sway — ниже, со всеми).
 	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/magicos" dist/quickshell/magicos/*.qml

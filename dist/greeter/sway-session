@@ -1,0 +1,13 @@
+#!/bin/sh
+# MagicOS: сессия человека после входа на экране входа (greeter) — sway. greetd перед этим читает /etc/profile и
+# ~/.profile. Выход из sway возвращает на экран входа.
+
+# В виртуальной машине часто нет видеокарты с ускорением: тогда sway рисует программно.
+if systemd-detect-virt --vm -q; then
+	export WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1
+fi
+# Драйвер NVIDIA sway официально не поддерживает и без этого флага не запускается.
+if [ -d /sys/module/nvidia ]; then
+	exec sway --unsupported-gpu
+fi
+exec sway

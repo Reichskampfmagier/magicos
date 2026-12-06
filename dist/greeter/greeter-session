@@ -1,0 +1,10 @@
+#!/bin/sh
+# MagicOS: экран входа. Его запускает greetd от пользователя greeter: cage — оконный сервер на одно окно, в нём kitty
+# на весь экран, в kitty — greeter. Когда greeter закрывается (вошли), закрываются kitty и cage, и greetd запускает
+# сессию человека. -s — ctrl+alt+F1…F12 переключают терминалы. -m last — только один монитор, а не одно окно на все.
+
+# В виртуальной машине часто нет видеокарты с ускорением: тогда рисуем программно (как в sway-session).
+if systemd-detect-virt --vm -q; then
+	export WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1
+fi
+exec cage -s -m last -- kitty --config /usr/share/magicos/greeter/kitty.conf /usr/lib/magicos/greeter

@@ -1,6 +1,26 @@
-# Службы пакет не включает (так принято в Arch) — только подсказывает.
+# Службы пакет не включает (так принято в Arch) — только подсказывает. Исключение — экран входа (greetd): его пакет
+# включает сам, один раз (метка в /var/lib/magicos), чтобы не включать заново, если его выключили.
+
+# enable_greeter — включить greetd (экран входа) при первой установке или первом обновлении с ним. Сразу не запускает:
+# greetd занимает tty1 и закрыл бы открытую там сессию. Другой экран входа (display-manager) не трогает.
+enable_greeter() {
+	mark=/var/lib/magicos/greeter-enabled
+	[ -e "$mark" ] && return
+	dm=/etc/systemd/system/display-manager.service
+	if [ -e "$dm" ] && [ "$(readlink -f "$dm")" != /usr/lib/systemd/system/greetd.service ]; then
+		echo "==> MagicOS login screen: another display manager is on, greetd is not enabled."
+		return
+	fi
+	if systemctl enable greetd.service >/dev/null 2>&1; then
+		mkdir -p /var/lib/magicos && touch "$mark"
+		echo "==> MagicOS login screen is on after reboot. Plain console login: ctrl+alt+F2."
+	else
+		echo "==> MagicOS login screen: could not enable greetd (sudo systemctl enable greetd)."
+	fi
+}
 
 post_install() {
+	enable_greeter
 	cat <<'MSG'
 ==> MagicOS: Wi-Fi is run by iwd, everything else by NetworkManager.
     Turn on iwd and stop wpa_supplicant (NetworkManager no longer needs it for Wi-Fi):
@@ -15,6 +35,7 @@ MSG
 }
 
 post_upgrade() {
+	enable_greeter
 	cat <<'MSG'
 ==> MagicOS: restart the graphical layer to use the new version:
       systemctl --user restart magicos-shell
