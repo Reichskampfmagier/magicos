@@ -20,6 +20,7 @@ depends=(
 	'quickshell'                                                  # графический слой: круговое меню раскладок, рамки и блокировка intrusive
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
+	'pipewire-jack'                                               # ffmpeg (screenspy) просит jack: без этого pacman берёт jack2, а он конфликтует с PipeWire
 	'gpu-screen-recorder' 'grim' 'slurp' 'wl-clipboard' 'swappy'  # screenspy: повтор и запись, скриншоты, буфер, редактор
 	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
