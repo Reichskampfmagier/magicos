@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r177.d1d887e
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, volume, screenspy'
+pkgdesc='MagicOS utilities on top of Arch Linux: clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -20,6 +20,7 @@ depends=(
 	'wlsunset'                                                    # intrusive: ужелтение экрана (night light в sleep-saver)
 	'pipewire-pulse' 'libpulse' 'wireplumber'                     # volume: pactl и parec, wpctl
 	'gpu-screen-recorder' 'grim' 'slurp' 'wl-clipboard' 'swappy'  # screenspy: повтор и запись, скриншоты, буфер, редактор
+	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
@@ -37,7 +38,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch volume screenspy; do
+	for c in clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -83,6 +84,8 @@ package() {
 
 	# Лаунчер (win+d). Служба magicos-launch (держит окно скрытым) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
+	# История буфера обмена (win+v): службы magicos-clipboard (запись, cliphist) и magicos-clip (окно меню) и правило sway — ниже, со всеми.
+	install -Dm755 "$srcdir/bin/clip" "$pkgdir/usr/bin/clip"
 	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop
 

@@ -1,0 +1,14 @@
+# История буфера обмена MagicOS: всё скопированное (текст и картинки) складывает cliphist в свою базу
+# (~/.cache/cliphist/db). Показывает и меняет историю меню clip (win+v). Запускает службу правило sway при входе
+# (/etc/sway/config.d/60-magicos-shell.conf): ей нужен WAYLAND_DISPLAY сеанса. Скопированное из менеджеров
+# паролей (пометка «sensitive») cliphist не сохраняет.
+[Unit]
+Description=MagicOS clipboard history (cliphist)
+StartLimitIntervalSec=120
+StartLimitBurst=30
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/wl-paste --watch /usr/bin/cliphist store
+Restart=always
+RestartSec=2

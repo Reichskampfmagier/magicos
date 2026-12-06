@@ -1,4 +1,4 @@
-package main
+package menuwin
 
 import (
 	"encoding/json"
@@ -26,10 +26,10 @@ func TestDecide(t *testing.T) {
 		tree string // какое место занимает окно меню: "" (нет), "1", "2", scratchpad
 		want int
 	}{
-		{"нет окна", "", toggleOpen},
-		{"на этом столе", "2", toggleHide}, // фокус — на «2»
-		{"на другом столе", "1", toggleBring},
-		{"спрятано", "__i3_scratch", toggleShow},
+		{"нет окна", "", ToggleOpen},
+		{"на этом столе", "2", ToggleHide}, // фокус — на «2»
+		{"на другом столе", "1", ToggleBring},
+		{"спрятано", "__i3_scratch", ToggleShow},
 	}
 	for _, c := range cases {
 		var s []string
@@ -41,11 +41,11 @@ func TestDecide(t *testing.T) {
 			}
 		}
 		s[2] = strings.TrimPrefix(s[2], ",") // в scratchpad окно меню — единственное
-		var n swayNode
+		var n Node
 		if err := json.Unmarshal([]byte(fmt.Sprintf(toggleTreeJSON, s[0], s[1], s[2])), &n); err != nil {
 			t.Fatal(err)
 		}
-		got, _, _ := decide(n, true)
+		got, _, _ := Window{AppID: "magicos-launch"}.Decide(n, true)
 		if got != c.want {
 			t.Errorf("%s: what = %d, want %d", c.name, got, c.want)
 		}

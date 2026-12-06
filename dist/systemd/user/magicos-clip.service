@@ -1,0 +1,12 @@
+# Меню истории буфера обмена MagicOS (clip): окно kitty 80×24, скрытое с начала сеанса, — поэтому win+v открывает
+# его сразу (clip --toggle). Плавающим окно делает правило sway, оно же сразу прячет его в scratchpad
+# (/etc/sway/config.d/50-magicos-clip.conf); win+v достаёт его на монитор, где фокус. Запускает службу правило
+# sway при входе (/etc/sway/config.d/60-magicos-shell.conf). Саму историю пишет служба magicos-clipboard.
+[Unit]
+Description=MagicOS clipboard menu (hidden until win+v)
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-clip -o remember_window_size=no -o initial_window_width=80c -o initial_window_height=24c -o background_opacity=1 /usr/bin/clip
+Restart=on-failure
+RestartSec=2

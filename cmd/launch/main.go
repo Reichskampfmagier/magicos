@@ -6,7 +6,7 @@
 //
 // Окно — обычное плавающее kitty-окно (правило sway), его держит скрытым
 // в scratchpad служба magicos-launch; win+d показывает и прячет его через
-// sway (toggle.go) — та же схема, что у часов.
+// sway (internal/menuwin) — та же схема, что у часов.
 package main
 
 import (
@@ -26,7 +26,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--toggle" {
-		if err := toggle(true); err != nil {
+		if err := menu.Toggle(true); err != nil {
 			fmt.Fprintln(os.Stderr, "launch: "+err.Error())
 			os.Exit(1)
 		}

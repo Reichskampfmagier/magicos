@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/menuwin"
 	"magicos/internal/theme"
 )
 
@@ -242,7 +243,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.reset()
-		return m, hide()
+		return m, menu.Hide()
 
 	case launchedMsg:
 		if msg.err != nil {
@@ -252,16 +253,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.st.launched(msg.id, time.Now())
 		save := m.save()
 		m.reset()
-		return m, tea.Batch(save, hide())
+		return m, tea.Batch(save, menu.Hide())
 
 	case savedMsg:
 		if msg.err != nil {
 			m.err = "save · " + msg.err.Error()
 		}
 
-	case hideMsg:
-		if msg.err != nil {
-			m.err = "hide · " + msg.err.Error()
+	case menuwin.HideMsg:
+		if msg.Err != nil {
+			m.err = "hide · " + msg.Err.Error()
 		}
 
 	case tea.KeyReleaseMsg:
@@ -291,7 +292,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "ctrl+c":
 		m.reset()
-		return m, hide()
+		return m, menu.Hide()
 	case "enter":
 		if a, ok := m.selected(); ok {
 			return m.open(a)
