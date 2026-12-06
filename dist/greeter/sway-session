@@ -1,13 +1,40 @@
 #!/bin/sh
 # MagicOS: сессия человека после входа на экране входа (greeter) — sway. greetd перед этим читает /etc/profile и
-# ~/.profile. Выход из sway возвращает на экран входа.
+# ~/.profile. Сессия живёт, пока работает этот скрипт; закончилась — greetd снова показывает экран входа.
+#
+#   - Выход через powermenu (loginctl terminate-session) закрывает сессию целиком, вместе со скриптом.
+#   - sway закрылся, пока человек на этом терминале (выход из самого sway, падение), — сессия кончается: экран входа.
+#   - sway закрыли с другого терминала (ctrl+alt+F2, там что-то чинят) — сессия ждёт: как только человек вернётся на
+#     этот терминал, sway запускается снова, без пароля. Но не дольше return_wait: не вернулся — сессия кончается, и
+#     дальше нужен пароль (иначе ушедшего хозяина мог бы заменить любой, нажав ctrl+alt+F1).
+
+return_wait=600 # секунд
 
 # В виртуальной машине часто нет видеокарты с ускорением: тогда sway рисует программно.
 if systemd-detect-virt --vm -q; then
 	export WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1
 fi
-# Драйвер NVIDIA sway официально не поддерживает и без этого флага не запускается.
-if [ -d /sys/module/nvidia ]; then
-	exec sway --unsupported-gpu
-fi
-exec sway
+
+run_sway() {
+	# Драйвер NVIDIA sway официально не поддерживает и без этого флага не запускается.
+	if [ -d /sys/module/nvidia ]; then
+		sway --unsupported-gpu
+	else
+		sway
+	fi
+}
+
+# active — этот терминал сейчас на экране (сессия logind активна).
+active() {
+	[ "$(loginctl show-session "${XDG_SESSION_ID:-auto}" -p Active --value 2>/dev/null)" = yes ]
+}
+
+while :; do
+	run_sway
+	active && exit 0 # закрыли здесь же — выход
+	deadline=$(($(date +%s) + return_wait))
+	until active; do
+		[ "$(date +%s)" -ge "$deadline" ] && exit 0
+		sleep 0.5
+	done
+done
