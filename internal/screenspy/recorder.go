@@ -71,18 +71,14 @@ func RecordFile(s Settings, output string, now time.Time) string {
 	return filepath.Join(s.RecordDir(), now.Format("2006-01-02_15-04-05")+"_"+output+".mp4")
 }
 
-// AudioOutput — у какого монитора звук: первый по порядку sway из outs
-// (включённых или записываемых); из отключённых — первый по имени.
-func AudioOutput(outs []string, sway []Output) string {
-	for _, o := range sway {
-		if slices.Contains(outs, o.Name) {
-			return o.Name
-		}
-	}
+// AudioOutput — у какого монитора звук: у первого по счёту из outs
+// (HDMI-A-1 раньше HDMI-A-2), а не у того, что раньше подключили или
+// включили. outs пуст — "".
+func AudioOutput(outs []string) string {
 	if len(outs) == 0 {
 		return ""
 	}
-	return slices.Min(outs)
+	return slices.MinFunc(outs, CompareOutputs)
 }
 
 // AudioKbps — битрейт звука gpu-screen-recorder по умолчанию (AAC), для

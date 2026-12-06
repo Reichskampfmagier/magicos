@@ -27,9 +27,9 @@ type (
 // Вопросы у строки (CLAUDE.md, «Подтверждение»): клавиша действия ставит
 // вопрос, подтверждает всегда Enter.
 const (
-	askStart = "start?" // F на строке recording, запись не идёт
-	askStop  = "stop?"  // F на строке recording, запись идёт
-	askReset = "reset?" // R на строке клавиши
+	askStart = "start?"         // F на строке recording, запись не идёт (зелёный)
+	askStop  = "stop and save?" // F на строке recording, запись идёт (оранжевый)
+	askReset = "reset?"         // R на строке клавиши
 )
 
 type model struct {
@@ -246,7 +246,7 @@ func (m model) act() (tea.Model, tea.Cmd) {
 		c := m.snap.conf
 		c.Replay.Sound = !c.Replay.Sound
 		var restart []string
-		if o := screenspy.AudioOutput(m.snap.replayEnabled(), m.snap.outputs); o != "" && m.snap.state.Replay[o].Running() {
+		if o := screenspy.AudioOutput(m.snap.replayEnabled()); o != "" && m.snap.state.Replay[o].Running() {
 			restart = []string{o}
 		}
 		return m.save(c, restart)
@@ -505,7 +505,7 @@ func (m model) resetKey() (tea.Model, tea.Cmd) {
 func (m model) hints() []theme.KeyHint {
 	switch {
 	case m.ask != "":
-		do := map[string]string{askStart: "start recording", askStop: "stop recording", askReset: "reset to default"}[m.ask]
+		do := map[string]string{askStart: "start recording", askStop: "stop and save", askReset: "reset to default"}[m.ask]
 		return []theme.KeyHint{{Key: "enter", Do: do}, {Key: "esc", Do: "cancel"}}
 	case m.capture:
 		return []theme.KeyHint{{Key: "keys", Do: "new combination"}, {Key: "esc", Do: "cancel"}}

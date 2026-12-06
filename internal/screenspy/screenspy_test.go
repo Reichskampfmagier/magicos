@@ -172,14 +172,13 @@ func TestInstance(t *testing.T) {
 }
 
 func TestAudioOutput(t *testing.T) {
-	sway := []Output{{Name: "HDMI-A-1"}, {Name: "HDMI-A-2"}}
-	if got := AudioOutput([]string{"HDMI-A-2", "HDMI-A-1"}, sway); got != "HDMI-A-1" {
-		t.Errorf("first in sway order = %q", got)
+	if got := AudioOutput([]string{"HDMI-A-2", "HDMI-A-1"}); got != "HDMI-A-1" {
+		t.Errorf("first by number = %q", got)
 	}
-	if got := AudioOutput([]string{"DP-9", "DP-3"}, sway); got != "DP-3" {
-		t.Errorf("disconnected = %q", got)
+	if got := AudioOutput([]string{"DP-10", "DP-9"}); got != "DP-9" {
+		t.Errorf("numbers compare as numbers = %q", got)
 	}
-	if AudioOutput(nil, sway) != "" {
+	if AudioOutput(nil) != "" {
 		t.Error("none")
 	}
 }
@@ -228,5 +227,20 @@ func TestCleanOldOnlyOurs(t *testing.T) {
 	}
 	if DirSize(dir) != 7 {
 		t.Errorf("size = %d", DirSize(dir))
+	}
+}
+
+func TestOutputsByNumber(t *testing.T) {
+	js := `[{"name":"HDMI-A-2","active":true,"focused":true},{"name":"DP-10","active":true},{"name":"HDMI-A-1","active":true},{"name":"DP-9","active":true}]`
+	outs, err := parseOutputs([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, o := range outs {
+		names = append(names, o.Name)
+	}
+	if got := strings.Join(names, " "); got != "DP-9 DP-10 HDMI-A-1 HDMI-A-2" {
+		t.Errorf("order = %q", got)
 	}
 }

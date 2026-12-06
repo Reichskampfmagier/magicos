@@ -35,7 +35,7 @@ func (s snapshot) replayEnabled() []string {
 }
 
 // replayOutputs — строки мониторов на вкладке повтора: подключённые по
-// порядку sway и те, у которых служба повтора есть (даже если монитор
+// счёту и те, у которых служба повтора есть (даже если монитор
 // сейчас отключён).
 func (s snapshot) replayOutputs() []string {
 	var outs []string
@@ -58,7 +58,7 @@ func (s snapshot) soundOutput() string {
 	if !s.conf.Replay.Sound {
 		return ""
 	}
-	return screenspy.AudioOutput(s.replayEnabled(), s.outputs)
+	return screenspy.AudioOutput(s.replayEnabled())
 }
 
 // replayRAM — сколько памяти сейчас занимают работающие повторы.

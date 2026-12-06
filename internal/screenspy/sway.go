@@ -1,8 +1,10 @@
 package screenspy
 
 import (
+	"cmp"
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -13,8 +15,9 @@ type Output struct {
 	Focused bool   `json:"focused"`
 }
 
-// Outputs — подключённые мониторы по порядку sway. Имён в коде нет: какие
-// есть — такие и показываем.
+// Outputs — подключённые мониторы по счёту: HDMI-A-1 раньше HDMI-A-2, DP-2
+// раньше DP-10 (sway перечисляет их в порядке подключения). Имён в коде нет:
+// какие есть — такие и показываем.
 func Outputs() ([]Output, error) {
 	out, err := exec.Command("swaymsg", "-r", "-t", "get_outputs").Output()
 	if err != nil {
@@ -35,7 +38,42 @@ func parseOutputs(b []byte) ([]Output, error) {
 			res = append(res, o)
 		}
 	}
+	slices.SortStableFunc(res, func(a, b Output) int { return CompareOutputs(a.Name, b.Name) })
 	return res, nil
+}
+
+// CompareOutputs — порядок мониторов по счёту: числа в имени сравниваются как
+// числа (DP-2 раньше DP-10).
+func CompareOutputs(a, b string) int {
+	for a != "" && b != "" {
+		da, db := digits(a), digits(b)
+		if da > 0 && db > 0 {
+			na := strings.TrimLeft(a[:da], "0")
+			nb := strings.TrimLeft(b[:db], "0")
+			if c := cmp.Compare(len(na), len(nb)); c != 0 {
+				return c
+			}
+			if c := strings.Compare(na, nb); c != 0 {
+				return c
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// digits — сколько цифр в начале строки.
+func digits(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
 }
 
 // Focused — монитор с фокусом; нет такого — первый; нет мониторов — "".

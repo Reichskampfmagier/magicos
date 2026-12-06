@@ -54,7 +54,7 @@ func runReplay(output string) error {
 	return runRecorder(bin, screenspy.ReplayArgs(s, output, hook(), s.Replay.Sound && replayAudio(output)))
 }
 
-// replayAudio — у этого ли монитора звук повтора: он первый по порядку sway
+// replayAudio — у этого ли монитора звук повтора: он первый по счёту
 // из мониторов с включённым повтором. Не узнать — звук у него (лучше лишний
 // звук, чем никакого).
 func replayAudio(output string) bool {
@@ -76,8 +76,7 @@ func replayAudio(output string) bool {
 	if !slices.Contains(on, output) {
 		on = append(on, output)
 	}
-	outs, _ := screenspy.Outputs()
-	return screenspy.AudioOutput(on, outs) == output
+	return screenspy.AudioOutput(on) == output
 }
 
 // replaySwitch — включить или выключить повтор монитора: служба включается

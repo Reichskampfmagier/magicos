@@ -1,6 +1,9 @@
 package screenspy
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,35 +56,37 @@ type unitStatus struct {
 	JobPath                                                        dbus.ObjectPath
 }
 
-// unitFile — строка ListUnitFilesByPatterns: путь файла и его состояние.
-type unitFile struct {
-	Path, State string
-}
-
-// ReadState — состояние служб screenspy. Включённые повторы systemd знает
-// по ссылкам в magicos-replay.target.wants, даже если служба сейчас не
-// загружена, — поэтому они берутся из списка файлов юнитов.
+// ReadState — состояние служб screenspy. Включённый повтор — это ссылка
+// magicos-replay@<монитор>.service в magicos-replay.target.wants (её ставит
+// systemctl --user enable). Список файлов юнитов systemd показывает только
+// сам шаблон, поэтому имена берутся из папок .wants и загруженных служб, а
+// включена ли служба, отвечает systemd (GetUnitFileState).
 func ReadState(conn *dbus.Conn) (State, error) {
 	st := State{Replay: map[string]Unit{}, Record: map[string]Unit{}}
 	sd := conn.Object(systemdName, systemdPath)
-
-	var files []unitFile
-	if err := sd.Call(ifManager+".ListUnitFilesByPatterns", 0,
-		[]string{"enabled"}, []string{replayPrefix + "*" + unitSuffix}).Store(&files); err != nil {
-		return st, err
-	}
-	for _, f := range files {
-		name := f.Path[strings.LastIndexByte(f.Path, '/')+1:]
-		if out, ok := instance(name, replayPrefix); ok {
-			st.Replay[out] = Unit{Output: out, Active: "inactive", Enabled: true}
-		}
-	}
 
 	var us []unitStatus
 	if err := sd.Call(ifManager+".ListUnitsByPatterns", 0, []string{},
 		[]string{replayPrefix + "*" + unitSuffix, recordPrefix + "*" + unitSuffix}).Store(&us); err != nil {
 		return st, err
 	}
+
+	names := wantsReplays()
+	for _, u := range us {
+		if out, ok := instance(u.Name, replayPrefix); ok && !slices.Contains(names, out) {
+			names = append(names, out)
+		}
+	}
+	for _, out := range names {
+		var state string
+		if err := sd.Call(ifManager+".GetUnitFileState", 0, ReplayUnit(out)).Store(&state); err != nil {
+			return st, err
+		}
+		if state == "enabled" || state == "enabled-runtime" {
+			st.Replay[out] = Unit{Output: out, Active: "inactive", Enabled: true}
+		}
+	}
+
 	for _, u := range us {
 		into, prefix := st.Replay, replayPrefix
 		if strings.HasPrefix(u.Name, recordPrefix) {
@@ -103,6 +108,26 @@ func ReadState(conn *dbus.Conn) (State, error) {
 		into[out] = unit
 	}
 	return st, nil
+}
+
+// wantsReplays — мониторы, у которых есть ссылка в magicos-replay.target.wants
+// (свои службы пользователя и общие из /etc).
+func wantsReplays() []string {
+	conf := os.Getenv("XDG_CONFIG_HOME")
+	if conf == "" {
+		home, _ := os.UserHomeDir()
+		conf = filepath.Join(home, ".config")
+	}
+	var outs []string
+	for _, dir := range []string{filepath.Join(conf, "systemd", "user"), "/etc/systemd/user"} {
+		es, _ := os.ReadDir(filepath.Join(dir, ReplayTarget+".wants"))
+		for _, e := range es {
+			if out, ok := instance(e.Name(), replayPrefix); ok && !slices.Contains(outs, out) {
+				outs = append(outs, out)
+			}
+		}
+	}
+	return outs
 }
 
 // instance — монитор из имени службы шаблона (magicos-replay@HDMI-A-1.service).

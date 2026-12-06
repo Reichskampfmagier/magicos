@@ -33,9 +33,9 @@ func runRecord(output string) error {
 	return runRecorder(bin, screenspy.RecordArgs(s, output, hook(), audio, time.Now()))
 }
 
-// recordAudio — у этого ли монитора звук записи: он первый по порядку sway
-// из записываемых. Записи всех мониторов запускаются по порядку sway
-// (recordAll), поэтому первый всегда видит себя первым, а остальные уже
+// recordAudio — у этого ли монитора звук записи: он первый по счёту из
+// записываемых. Записи всех мониторов запускаются по счёту
+// (recordStartAll), поэтому первый всегда видит себя первым, а остальные уже
 // видят его. Не узнать — звук у него.
 func recordAudio(output string) bool {
 	st, err := readState()
@@ -46,8 +46,7 @@ func recordAudio(output string) bool {
 	if !slices.Contains(on, output) {
 		on = append(on, output)
 	}
-	outs, _ := screenspy.Outputs()
-	return screenspy.AudioOutput(on, outs) == output
+	return screenspy.AudioOutput(on) == output
 }
 
 func readState() (screenspy.State, error) {
@@ -86,7 +85,7 @@ func recordToggle(all bool) error {
 }
 
 // recordTargets — какие мониторы записывать по выбору choice: все по
-// порядку sway (AllOutputs), монитор с фокусом ("") или названный.
+// счёту (AllOutputs), монитор с фокусом ("") или названный.
 func recordTargets(choice string, outs []screenspy.Output) []string {
 	if choice == screenspy.AllOutputs {
 		var names []string

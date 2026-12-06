@@ -50,7 +50,7 @@ import (
 //	› enabled              off   on
 //	  HDMI-A-1             off   on
 //	  HDMI-A-2             off   on   sound
-//	  audio                off   on   on the first enabled monitor
+//	  audio                off   on   on the first monitor by number
 //	  ───────────────────────────────────────────────────────────────────
 //	  in RAM ≈ 75 MB per monitor · 75 MB for 1 now
 //	  buffer               01m 00s
@@ -334,7 +334,7 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	}
 	ask := ""
 	if selected && m.ask != "" {
-		ask = " " + st.Chip(theme.Inactive, m.ask)
+		ask = " " + st.Chip(askColor(m.ask), m.ask)
 	}
 
 	switch r.kind {
@@ -389,7 +389,7 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 	case rReplayOn:
 		line += toggle(st, bg, m.snap.replayOn(), false)
 	case rSound:
-		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render("   on the first enabled monitor")
+		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render("   on the first monitor by number")
 	case rRecOutput:
 		for i, o := range recOptions(m.snap) {
 			if i > 0 {
@@ -443,4 +443,16 @@ func hintLine(st theme.Styles, hints []theme.KeyHint) string {
 		b.WriteString(key.Render(h.Key) + do.Render(" "+h.Do))
 	}
 	return b.String()
+}
+
+// askColor — цвет вопроса: начать запись — зелёный, как идущая запись;
+// остановить и сохранить — оранжевый, ровно (остановка); сброс — серый.
+func askColor(q string) theme.State {
+	switch q {
+	case askStart:
+		return theme.Active
+	case askStop:
+		return theme.Paused
+	}
+	return theme.Inactive
 }
