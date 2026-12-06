@@ -25,8 +25,10 @@
 // win+q — общая клавиша: охрана взведена — авторизация, иначе перерыв
 // eye-saver (shell.qml, ipc intrusive winq).
 //
-// Видео, которое не даёт гаснуть экрану, простоем не считается. Простой —
-// через IdleWatch (IdleMonitor не подхватывает новый timeout).
+// Видео, которое не даёт гаснуть экрану, простоем не считается. А «за ПК
+// сели» — только настоящий ввод: блокировка простоя, включившаяся после
+// взвода (заиграло видео), охрану не будит. Простой — через IdleWatch (IdleMonitor не
+// подхватывает новый timeout).
 //
 // Состояние для intrusive — $XDG_RUNTIME_DIR/magicos-neugier-guard.json,
 // раз в секунду.
@@ -261,16 +263,34 @@ Scope {
 		logout.running = true
 	}
 
+	// Взвести: простой дольше arm after, видео простоем не считается.
 	IdleWatch {
-		enabled: guard.enabled && !guard.waiting && !guard.authOpen
+		enabled: guard.enabled && !guard.armed
 		timeout: guard.armAfter
 		respectInhibitors: true // видео не даёт гаснуть экрану — значит, смотрят
+		onIsIdleChanged: if (isIdle && !guard.armed) guard.arm()
+	}
+
+	// За ПК сели — только настоящий ввод (клавиатура, мышь). Монитор с
+	// блокировками для этого не годится: sway (wlroots) сообщает «простой
+	// кончился» и тогда, когда кто-то просто включил блокировку простоя —
+	// заиграло видео, приложение не даёт гаснуть экрану. Из-за этого
+	// охрана выходила из сессии, хотя к ПК никто не подходил.
+	//
+	// Простой в секунду: монитор сначала становится idle (ввода нет), и
+	// только переход idle → не idle — это ввод.
+	property bool inputIdle: false
+	IdleWatch {
+		enabled: guard.armed && !guard.waiting && !guard.authOpen
+		timeout: 1
+		respectInhibitors: false
 		onIsIdleChanged: {
-			if (isIdle && !guard.armed)
-				guard.arm()
-			else if (!isIdle && guard.armed && !guard.waiting && !guard.authOpen)
+			if (isIdle)
+				guard.inputIdle = true
+			else if (guard.inputIdle && enabled)
 				guard.trigger()
 		}
+		onEnabledChanged: guard.inputIdle = false
 	}
 
 	PamContext {
