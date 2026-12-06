@@ -258,11 +258,13 @@ func (m model) section(st theme.Styles, s section, w int) []string {
 	dash := st.Row.Render("—")
 	switch s {
 	case secAPI:
-		rs, rn := m.regionState()
+		ts, tn := m.tilesState(), m.tilesNote()
+		if rs, rn := m.regionState(); rs == theme.Error { // файл области не читается — тоже тайлы
+			ts, tn = rs, rn
+		}
 		is, in := m.imageryState()
 		return []string{
-			label("region", 9) + m.source(st, rs) + " " + st.Row.Render(rn),
-			label("tiles", 9) + m.source(st, m.tilesState()) + " " + st.Row.Render(m.tilesNote()),
+			label("tiles", 9) + m.source(st, ts) + " " + st.Row.Render(tn),
 			label("imagery", 9) + m.source(st, is) + " " + st.Row.Render(in),
 		}
 	case secImage:
@@ -271,8 +273,8 @@ func (m model) section(st theme.Styles, s section, w int) []string {
 			if s, ok := m.s2Scene(); ok {
 				date, cloud = st.Row.Render(s.date), s.cloud // облачность — у шкалы
 			}
-			return []string{label("date:", 9) + date, label("source:", 9) + st.Row.Render("Sentinel-2 10 m"),
-				label("clouds:", 9) + m.cloudBar(st, m.cloudMax(), cloud)}
+			return m.satRows(st, []string{label("date:", 9) + date, label("source:", 9) + st.Row.Render("Sentinel-2 10 m"),
+				label("clouds:", 9) + m.cloudBar(st, m.cloudMax(), cloud)}, w)
 		}
 		date, src := dash, dash
 		if m.wantsMeta() {
@@ -286,13 +288,13 @@ func (m model) section(st theme.Styles, s section, w int) []string {
 				date = st.Error.Render(m.meta.err)
 			}
 		}
-		return []string{label("date:", 9) + date, label("source:", 9) + src,
-			label("clouds:", 9) + dash} // облачность — у Sentinel
+		return m.satRows(st, []string{label("date:", 9) + date, label("source:", 9) + src, label("clouds:", 9) + dash}, w) // облачность — у Sentinel
 	case secMode:
-		return []string{buttons(st, modeNames, m.mode), st.Row.Render(modeAbout[m.mode]),
-			label("source:", 8) + buttons(st, imageryNames, m.imagery)}
+		return []string{m.buttonsRow(st, rowMode), st.Row.Render(modeAbout[m.mode]), label("source:", sourceLabelW) + m.buttonsRow(st, rowSource)}
 	case secEmph:
-		return []string{buttons(st, emphNames, m.emph), st.Row.Render(emphAbout[m.emph])}
+		return []string{m.buttonsRow(st, rowEmph), st.Row.Render(emphAbout[m.emph])}
+	case secSocket:
+		return m.socketRows(st, w)
 	}
 	return nil
 }
@@ -340,19 +342,11 @@ func (m model) marksRow(st theme.Styles, w int) string {
 }
 
 // Что значат режим и акцент — вторая строка их секций.
-var (
-	modeAbout = []string{"satellite image", "image + map lines", "map"}
-	emphAbout = []string{"all lines alike", "railways stand out", "roads stand out"}
-)
+var modeAbout = []string{"satellite image", "image + map lines", "map"}
+var emphAbout = []string{"all lines alike", "railways stand out", "roads stand out"}
 
-// buttons — ряд кнопок: все варианты, текущий — ярче (theme.Button).
-func buttons(st theme.Styles, names []string, cur int) string {
-	b := make([]string, len(names))
-	for i, n := range names {
-		b[i] = st.Button(theme.Inactive, n, i == cur)
-	}
-	return strings.Join(b, " ")
-}
+// sourceLabelW — ширина подписи source: перед кнопками источника.
+const sourceLabelW = 8
 
 // rightName — подпись правой панели: objects или regions (M).
 func (m model) rightName() string {

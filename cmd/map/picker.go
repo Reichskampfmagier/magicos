@@ -153,17 +153,17 @@ func (m model) pickBox(st theme.Styles) []string {
 }
 
 // pickLines — на каких строках секции стоят строки выбора: у mode —
-// кнопки режима и source (между ними — описание режима); у image — дата и
-// порог облачности, только у Sentinel.
+// кнопки режима и source; у image — дата и порог облачности, только у
+// Sentinel.
 func (m model) pickLines(s section) []int {
 	switch s {
 	case secMode:
-		return []int{0, 2}
+		return []int{0, 1}
 	case secEmph:
 		return []int{0}
 	case secImage:
 		if m.sentinelOn() {
-			return []int{0, 2}
+			return []int{0, 1}
 		}
 	}
 	return nil

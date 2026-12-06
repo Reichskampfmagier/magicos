@@ -38,7 +38,7 @@ func main() {
 	final, err := tea.NewProgram(m).Run()
 	if m, ok := final.(model); ok {
 		fmt.Print(m.gfx.forget()) // картинки не должны пережить окно
-		fmt.Print(theme.DeleteImage(CloudBarID) + theme.DeleteImage(MarksBarID) + theme.DeleteImage(ViewID))
+		fmt.Print(theme.DeleteImage(CloudBarID) + theme.DeleteImage(MarksBarID) + theme.DeleteImage(ViewID) + deleteButtons() + theme.DeleteImage(SatIndID) + theme.DeleteImage(SocketID))
 		if m = m.flushCanvas(); m.err != "" { // правки последних полсекунды
 			fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("map: "+m.err))
 		}

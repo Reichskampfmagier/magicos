@@ -369,7 +369,7 @@ func (m model) tileUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 
 	case pulseMsg:
 		m.now = time.Time(msg)
-		if m.tiles.busy() == 0 && m.rg.dl == nil && !m.fieldOpen() {
+		if m.tiles.busy() == 0 && m.rg.dl == nil && !m.fieldOpen() && !m.socket.blinks() {
 			m.pulsing = false
 			return m, nil, true
 		}
@@ -518,7 +518,7 @@ func drawTiles(img *image.NRGBA, v view, get func(tileKey) *image.NRGBA) {
 	}
 }
 
-// regionState — скачанные области для секции api.
+// regionState — скачанные области; в секции api видна только ошибка (у tiles).
 func (m model) regionState() (theme.State, string) {
 	switch {
 	case m.vecErr != "":

@@ -52,6 +52,9 @@ func (m model) mouseUpdate(msg tea.Msg) (model, tea.Cmd, bool) {
 		return m, nil, true
 
 	case tea.MouseMsg:
+		if mm, cmd, ok := m.btnMouse(msg); ok {
+			return mm, cmd, true
+		}
 		if mm, cmd, ok := m.panelMouse(msg); ok {
 			return mm, cmd, true
 		}

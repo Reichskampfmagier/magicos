@@ -120,6 +120,10 @@ type model struct {
 	s2      sentinelUI    // Sentinel-2: даты над точкой, выбранная (sentinel.go)
 	bar     *cloudBarSent // картинка шкалы облачности в терминале (cloudbar.go)
 	mbar    *cloudBarSent // картинка быстрых меток в терминале (marksbar.go)
+	btns    *btnSent      // картинки рядов кнопок в терминале (btnrow.go)
+	sat     *satSent      // картинка спутника в блоке image (satind.go)
+	sock    *socketSent   // картинка разъёма в блоке socket (socket.go)
+	socket  sockState     // что показывает секция socket (пока заглушка)
 	metaAt  metaFor       // для какой точки
 	now     time.Time     // для мигания «грузится»
 	pulsing bool          // идёт перерисовка мигания
@@ -128,7 +132,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(true), set: set, mode: nameIndex(modeNames, set.Mode, modeHybrid), imagery: nameIndex(imageryNames, set.Imagery, 0), view: startView(set), emph: min(max(set.Emph, 0), len(emphNames)-1), rows: &rowCache{}, vc: &viewCache{}, bar: &cloudBarSent{}, mbar: &cloudBarSent{}, layer: newObjLayer(), pics: newPicState(), rg: newRegionsUI(),
+	m := model{st: theme.New(true), set: set, mode: nameIndex(modeNames, set.Mode, modeHybrid), imagery: nameIndex(imageryNames, set.Imagery, 0), view: startView(set), emph: min(max(set.Emph, 0), len(emphNames)-1), rows: &rowCache{}, vc: &viewCache{}, bar: &cloudBarSent{}, mbar: &cloudBarSent{}, btns: &btnSent{}, sat: &satSent{}, sock: &socketSent{}, socket: sockFromEnv(), layer: newObjLayer(), pics: newPicState(), rg: newRegionsUI(),
 		tiles: newStore(set), now: time.Now(), rev: &revealer{shown: map[tileKey]bool{}}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
@@ -136,12 +140,17 @@ func newModel(set settings, err error) model {
 	m.im = newImagery(set, keys{}, nil) // ключи читает main
 	m.vec = newRegions(set)
 	m.vecErr = m.vec.err
+	m.pulsing = m.socket.blinks() // кадры мигания с первого кадра (Init)
 	return m
 }
 
 func (m model) Init() tea.Cmd {
+	var blink tea.Cmd
+	if m.pulsing {
+		blink = pulse()
+	}
 	return tea.Batch(tea.RequestBackgroundColor, probe, gfxTimeout(), m.trimTiles,
-		func() tea.Msg { return rebuildMsg{} })
+		func() tea.Msg { return rebuildMsg{} }, blink)
 }
 
 // layout — раскладка под текущий размер окна и выбор в меню V.
@@ -150,7 +159,11 @@ func (m model) layout() layout {
 		panelTop:     m.on(panelTop),
 		panelObjects: m.on(panelObjects) || m.rg.on, // regions — на месте objects
 	}
-	return newLayout(m.width, m.height, want)
+	minW := sectionMinW
+	if m.sentinelOn() {
+		minW[secImage] = ImageMinS2 // шкала облачности
+	}
+	return newLayoutMin(m.width, m.height, want, minW)
 }
 
 // on — выбрана ли панель p в меню V.
@@ -200,7 +213,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, s2 := m.syncS2()
 	m, rev := m.syncReveal()
 	m, sync := m.syncFrame()
-	return m, tea.Batch(cmd, sync, load, rev, meta, s2, m.syncCloudBar(), m.syncMarksBar(), m.syncPics())
+	return m, tea.Batch(cmd, sync, load, rev, meta, s2, m.syncCloudBar(), m.syncMarksBar(), m.syncButtons(), m.syncSat(), m.syncSocket(), m.syncPics())
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

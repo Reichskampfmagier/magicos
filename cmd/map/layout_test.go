@@ -38,7 +38,7 @@ func TestLayoutRoom(t *testing.T) {
 }
 
 // Секции верхнего блока заполняют всю ширину; emphasis — ровно над
-// objects; в тесноте сначала уходит image, потом api.
+// objects; в тесноте сначала уходит socket, потом image, потом api.
 func TestTopSections(t *testing.T) {
 	names := func(l layout) (s []string, w int) {
 		for i, sp := range l.sections {
@@ -55,8 +55,10 @@ func TestTopSections(t *testing.T) {
 		w    int
 		want string
 	}{
-		{200, "api image mode emphasis"},
-		{124, "api image mode emphasis"}, // image шире: шкала облачности
+		{200, "socket api image mode emphasis"},
+		{157, "socket api image mode emphasis"},
+		{156, "api image mode emphasis"},
+		{124, "api image mode emphasis"},
 		{123, "api mode emphasis"},
 		{92, "api mode emphasis"},
 		{91, "mode emphasis"},
@@ -73,8 +75,46 @@ func TestTopSections(t *testing.T) {
 	}
 	// Без objects emphasis — последней секцией во всю оставшуюся ширину.
 	l := newLayout(200, 40, [nPanels]bool{panelTop: true})
-	if got, width := names(l); strings.Join(got, " ") != "api image mode emphasis" || width != 198 {
+	if got, width := names(l); strings.Join(got, " ") != "socket api image mode emphasis" || width != 198 {
 		t.Errorf("no objects: %v (%d wide)", got, width)
+	}
+}
+
+// Секции над картой — почти поровну (разница — остаток в знак-другой);
+// у Sentinel image не уже ImageMinS2, а в тесноте socket уходит раньше.
+func TestTopSectionsEqual(t *testing.T) {
+	all := [nPanels]bool{true, true}
+	l := newLayout(200, 40, all)
+	lo, hi := 1<<30, 0
+	for _, sp := range l.sections[:len(l.sections)-1] { // emphasis — над objects
+		lo, hi = min(lo, sp.w), max(hi, sp.w)
+	}
+	if hi-lo > 3 {
+		t.Errorf("unequal: %v", l.sections)
+	}
+	s2 := sectionMinW
+	s2[secImage] = ImageMinS2
+	for _, c := range []struct {
+		w    int
+		want string
+	}{
+		{200, "socket api image mode emphasis"},
+		{179, "socket api image mode emphasis"},
+		{178, "api image mode emphasis"},
+		{146, "api image mode emphasis"},
+		{145, "api mode emphasis"},
+	} {
+		l := newLayoutMin(c.w, 40, all, s2)
+		var got []string
+		for _, sp := range l.sections {
+			got = append(got, sectionNames[sp.sec])
+			if sp.sec == secImage && sp.w < ImageMinS2 {
+				t.Errorf("sentinel %d: image %d wide", c.w, sp.w)
+			}
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("sentinel %d: %v, want %s", c.w, got, c.want)
+		}
 	}
 }
 
