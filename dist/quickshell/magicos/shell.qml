@@ -1,7 +1,8 @@
 // Графический слой MagicOS на quickshell: один процесс на весь сеанс
 // (служба magicos-shell): круговое меню раскладок и помощники intrusive —
 // перерывы eye-saver (рамка и блокировка экрана), sleep-saver (рамка,
-// ужелтение экрана, принудительное меню выключения) и охрана neugier-guard.
+// ужелтение экрана, принудительное меню выключения) и охрана neugier-guard;
+// закрытие окон щелчком (ctrl+win+q).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
 // посреди обновления пакета, пока pacman подменяет файлы, и падает на
@@ -14,6 +15,7 @@ ShellRoot {
 	settings.watchFiles: false
 
 	LayoutMenu {}
+	KillMode {}
 	EyeSaver { id: eye; guarded: guard.armed }
 	SleepSaver { guarded: guard.armed }
 	NeugierGuard { id: guard }
