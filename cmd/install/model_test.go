@@ -195,51 +195,6 @@ func TestRightPane(t *testing.T) {
 	}
 }
 
-// Логотип знаками — под размер экрана: клетками или словом.
-func TestLogoChars(t *testing.T) {
-	st := theme.New(true)
-	for _, c := range []struct{ w, h, rows int }{{200, 60, logoRows}, {30, 60, 1}, {200, 3, 1}} {
-		l := logoChars(st, c.w, c.h)
-		if len(l) != c.rows {
-			t.Errorf("%dx%d: %d rows, want %d", c.w, c.h, len(l), c.rows)
-		}
-		for _, r := range l {
-			if w := ansi.StringWidth(r); w > c.w {
-				t.Errorf("%dx%d: row %d wide", c.w, c.h, w)
-			}
-		}
-	}
-}
-
-// Логотип картинкой: влезает в отведённое место, буквы и тень на месте.
-func TestLogoImage(t *testing.T) {
-	m := newModel()
-	m.cw, m.ch = 10, 20
-	for _, room := range [][2]int{{196, 40}, {76, 8}, {200, 3}} {
-		cols, rows, ok := m.logoBox(room[0], room[1])
-		if !ok {
-			t.Fatalf("%v: no room for picture", room)
-		}
-		if cols > room[0] || rows > room[1] {
-			t.Errorf("%v: picture %dx%d does not fit", room, cols, rows)
-		}
-	}
-	img := drawLogo(m.st, 600, 120)
-	ink, shadow := 0, 0
-	for i := 0; i < len(img.Pix); i += 4 {
-		if img.Pix[i+3] == 255 { // на чёрном фоне подложка (Shade) — тёмная, буквы — яркие
-			if bright := max(img.Pix[i], img.Pix[i+1], img.Pix[i+2]); bright < 128 {
-				shadow++
-			} else {
-				ink++
-			}
-		}
-	}
-	if ink < 1000 || shadow < 100 {
-		t.Errorf("logo: %d ink pixels, %d shadow pixels", ink, shadow)
-	}
-}
-
 // Кадр — ровно в экран, на любом размере.
 func TestFrameFits(t *testing.T) {
 	for _, size := range [][2]int{{200, 60}, {100, 30}, {60, 20}} {

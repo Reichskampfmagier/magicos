@@ -169,7 +169,7 @@ func TestBoxWidth(t *testing.T) {
 			}
 		}
 	}
-	// С отсчётом автосна (в фазе горения) — та же ширина.
+	// С временем до автосна — та же ширина, линия обычная.
 	m.now = time.UnixMilli(0)
 	m.sleep = power.AutosleepStatus{SleepAt: 12_000, After: 30_000}
 	m.sleepOK = true
@@ -178,7 +178,7 @@ func TestBoxWidth(t *testing.T) {
 			t.Errorf("sleep w=%d width %d: %q", w, got, ansi.Strip(m.box(w)[0]))
 		}
 	}
-	if top := ansi.Strip(m.box(boxW)[0]); !strings.Contains(top, "sleep 12 s") || !strings.HasPrefix(top, "┌━") {
+	if top := ansi.Strip(m.box(boxW)[0]); !strings.Contains(top, "sleep 12 s") || strings.Contains(top, "━") {
 		t.Errorf("top: %q", top)
 	}
 	if os.Getenv("SHOW") != "" {
@@ -190,5 +190,26 @@ func TestBoxWidth(t *testing.T) {
 		m.note = "login incorrect"
 		m.now = time.UnixMilli(0)
 		t.Log("\n" + ansi.Strip(strings.Join(m.box(boxW), "\n")))
+	}
+}
+
+// Кадр — ровно в экран на любом размере; без картинок логотип — знаками.
+func TestFrameFits(t *testing.T) {
+	m := newModel(&demo{}, sessionCmd)
+	for _, size := range [][2]int{{200, 60}, {100, 30}, {80, 24}, {60, 12}, {40, 6}} {
+		m.width, m.height = size[0], size[1]
+		lines := strings.Split(m.render(), "\n")
+		if len(lines) != size[1] {
+			t.Errorf("%v: %d lines", size, len(lines))
+		}
+		for i, l := range lines {
+			if lipgloss.Width(l) > size[0] {
+				t.Errorf("%v: line %d is %d wide", size, i, lipgloss.Width(l))
+			}
+		}
+	}
+	m.width, m.height = 100, 30
+	if !strings.Contains(m.render(), "█") {
+		t.Error("no logo on 100x30")
 	}
 }

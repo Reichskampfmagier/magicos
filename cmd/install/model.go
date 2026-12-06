@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/logo"
 	"magicos/internal/theme"
 	"magicos/internal/wifi"
 )
@@ -90,7 +91,7 @@ type model struct {
 }
 
 func newModel() model {
-	m := model{st: theme.New(true), logo: theme.NewPics(logoID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
+	m := model{st: theme.New(true), logo: theme.NewPics(logo.ID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
 	m.space.deleted = map[string]bool{}
 	// Значения по умолчанию — заглушки до этапа 8.
 	m.kbd.ls = defaultLayouts()

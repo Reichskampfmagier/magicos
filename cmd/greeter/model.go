@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"magicos/internal/logo"
 	"magicos/internal/power"
 	"magicos/internal/theme"
 )
@@ -57,6 +58,9 @@ type model struct {
 	// Автосон: сколько осталось до сна (сторож power-conf пишет раз в
 	// секунду). sleepOK — отсчёт идёт; иначе (автосон выключен, кто-то
 	// вошёл на другом терминале) верхняя линия — просто серая.
+	logo   *theme.Pics // картинка логотипа у терминала (internal/logo)
+	cw, ch int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
+
 	sleep     power.AutosleepStatus
 	sleepOK   bool
 	readSleep func(now time.Time) (power.AutosleepStatus, bool)
@@ -72,7 +76,7 @@ type greetMsg struct {
 func newModel(g greeter, session []string) model {
 	host, _ := os.Hostname()
 	now := time.Now()
-	return model{st: theme.New(true), g: g, session: session, now: now, picked: now,
+	return model{st: theme.New(true), g: g, session: session, now: now, picked: now, logo: theme.NewPics(logo.ID),
 		host: host, layout: layoutShort(os.Getenv("XKB_DEFAULT_LAYOUT")),
 		readSleep: func(now time.Time) (power.AutosleepStatus, bool) {
 			return power.ReadAutosleepStatus(power.AutosleepStatusPath, now)
@@ -125,12 +129,27 @@ func (m model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, pulse(), m.watchSleep(0))
 }
 
+// Update — обработка сообщения и, если картинка логотипа устарела,
+// передача новой терминалу.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := m.update(msg)
+	if spec, ok := m.logoSpec(); ok {
+		cmd = tea.Batch(cmd, m.logo.Sync([]theme.PicSpec{spec}))
+	}
+	return m, cmd
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.RawMsg:
+		m.logo.Delivered(msg)
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if theme.GraphicsOK() {
+			m.cw, m.ch = theme.CellSize() // шрифт могли сменить вместе с размером
+		}
 	case pulseMsg:
 		m.now = time.Time(msg)
 		return m, pulse()

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"image/color"
-	"math"
 	"strings"
 	"time"
 
@@ -11,23 +10,25 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"magicos/internal/logo"
 	"magicos/internal/theme"
 )
 
+// Сверху — логотип MagicOS, как у установщика (internal/logo), под ним —
+// поле входа.
+//
 // Поле входа — как меню авторизации neugier-guard (GuardMenu.qml), только
 // в терминале: три строки в рамке по центру экрана.
 //
-//	┌─ magicbox ━━━━━━━━━━━━━━━━━━━━━━━━──── ◌ sleep 24 s ─┬──────┬──────────┐
+//	┌─ magicbox ──────────────────────────── ◌ sleep 24 s ─┬──────┬──────────┐
 //	│  login  anna▏                                        │  US  │  ○ caps  │
 //	└─ enter next · esc clear ─────────────────────────────┴──────┴──────────┘
 //
 //   - Слева в верхней линии — имя компьютера, как «magicbox login:» в
 //     консоли.
-//   - Верхняя линия — отсчёт автосна, если он включён и в системе никого
-//     нет: выгорает справа налево и мигает (идёт процесс), в последние 10
-//     секунд — чаще; справа над полем — «◌ sleep 24 s». Сон сейчас
-//     запрещён (идёт обновление) — то же оранжевым ровно (остановлено).
-//     Автосна нет — линия просто серая.
+//   - Справа в верхней линии над полем — время до автосна, если он
+//     включён и в системе никого нет: «◌ sleep 24 s», оранжевым ровно.
+//     Рамка — всегда серая, без эффектов.
 //   - Поле: подпись (login, password) и набранное; пароль — звёздочка на
 //     знак. Место ввода коротко гаснет раз в секунду и сразу, когда поле
 //     стало просить другое.
@@ -159,7 +160,7 @@ func (m model) box(w int) []string {
 		s = ansi.Truncate(s, n, "…")
 		return s + line(strings.Repeat(pad, max(n-lipgloss.Width(s), 0)))
 	}
-	top := m.top(w, fw, cw)
+	top := m.top(fw, cw)
 	mid, bot := line("│")+fit("  "+label+m.field(), fw, " "), line("└")
 	if h := m.hintText(); h != "" {
 		bot += fit(line("─")+h, fw, "─")
@@ -174,75 +175,73 @@ func (m model) box(w int) []string {
 	return []string{top, mid + line("│"), bot + line("┘")}
 }
 
-// piece — кусок линии и его цвет; line — это линия рамки (её красит отсчёт).
-type piece struct {
-	text string
-	c    color.Color
-	line bool
-}
-
-// top — верхняя линия шириной w: имя компьютера и отсчёт автосна над
-// полем (ширина fw), стыки ячеек (ширины cw).
-func (m model) top(w, fw int, cw []int) string {
+// top — верхняя линия: имя компьютера и время до автосна над полем
+// (ширина fw), стыки ячеек (ширины cw). Сама линия — всегда серая.
+func (m model) top(fw int, cw []int) string {
 	st := m.st
-	var label piece
-	frac, burn, on := 0.0, st.Line, false
+	line := func(s string) string { return fg(st.Line).Render(s) }
+	label := ""
 	if m.sleepOK {
 		left := max(time.UnixMilli(m.sleep.SleepAt).Sub(m.now), 0)
 		secs := int((left + time.Second - 1) / time.Second)
-		frac = min(float64(left)/float64(time.Duration(m.sleep.After)*time.Millisecond), 1)
-		half := theme.ProgressHalf
-		if secs <= 10 {
-			half = theme.AlertHalf
-		}
-		burn, on = st.Progress, m.now.UnixMilli()/half.Milliseconds()%2 == 0
-		if m.sleep.Held { // сон запрещён: стоит на месте, ровно
-			burn, on = st.Paused, true
-		}
-		label = piece{fmt.Sprintf(" %s sleep %d s ", theme.GlyphProgress, secs), burn, false}
+		label = fmt.Sprintf(" %s sleep %d s ", theme.GlyphProgress, secs)
 	}
-	title := piece{" " + m.host + " ", st.Gray[2], false}
-	if m.host == "" {
-		title.text = ""
+	title := ""
+	if m.host != "" {
+		title = " " + m.host + " "
 	}
-	// Не помещается — сначала без отсчёта, потом и без имени.
-	room := func() int { return fw - 2 - len([]rune(title.text)) - len([]rune(label.text)) }
+	// Не помещается — сначала без времени до сна, потом и без имени.
+	room := func() int { return fw - 2 - len([]rune(title)) - len([]rune(label)) }
 	if room() < 1 {
-		label.text = ""
+		label = ""
 	}
 	if room() < 1 {
-		title.text = ""
+		title = ""
 	}
-	l := func(s string) piece { return piece{s, st.Line, true} }
-	runs := []piece{l("┌"), l("─"), title, l(strings.Repeat("─", max(room(), 0))), label, l("─")}
+	b := line("┌─") + fg(st.Gray[2]).Render(title) + line(strings.Repeat("─", max(room(), 0)))
+	b += fg(st.Progress).Render(label) + line("─")
 	for _, c := range cw {
-		runs = append(runs, l("┬"+strings.Repeat("─", c)))
+		b += line("┬" + strings.Repeat("─", c))
 	}
-	runs = append(runs, l("┐"))
+	return b + line("┐")
+}
 
-	// Отсчёт: первые n знаков линии после угла — цветом отсчёта.
-	n := int(math.Round(float64(w-2) * frac))
-	var b strings.Builder
-	pos := 0
-	for _, r := range runs {
-		for _, ch := range r.text {
-			c := r.c
-			if r.line && on && pos >= 1 && pos <= n {
-				c = burn
-				if ch == '─' {
-					ch = '━' // отсчёт — толще линии
-				}
-			}
-			b.WriteString(fg(c).Render(string(ch)))
-			pos++
-		}
-	}
-	return b.String()
+// Над рамкой — логотип, как у установщика: под ним тусклая линия
+// второго акцента, потом рамка.
+const (
+	boxH     = 3 // строк в рамке
+	belowLog = 5 // строк между логотипом и рамкой: пусто, линия, два пустых и запас
+)
+
+// logoRoom — место под логотип: всё, что осталось от рамки и отступов.
+func (m model) logoRoom() (int, int) {
+	w, h := m.size()
+	return w - 4, h - boxH - belowLog - 1
+}
+
+// logoSpec — картинка логотипа под нынешний экран. ok — логотип картинка.
+func (m model) logoSpec() (theme.PicSpec, bool) {
+	w, h := m.logoRoom()
+	return logo.Spec(m.st, m.cw, m.ch, w, h)
 }
 
 func (m model) render() string {
 	w, h := m.size()
+	st := m.st
 	bw := min(boxW, w)
-	block := strings.Join(m.box(bw), "\n")
-	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, block)
+	var lines []string
+	if gw, gh := m.logoRoom(); gh >= 1 {
+		lg := logo.Lines(m.logo, st, m.cw, m.ch, gw, gh)
+		width := 0
+		for _, l := range lg {
+			width = max(width, lipgloss.Width(l))
+		}
+		line := fg(st.Faint(st.Accent2)).Render(strings.Repeat("─", min(w-4, max(width+8, bw))))
+		lines = append(lg, "", line, "", "")
+	}
+	lines = append(lines, m.box(bw)...)
+	for i := range lines {
+		lines[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, lines[i])
+	}
+	return lipgloss.PlaceVertical(h, lipgloss.Center, strings.Join(lines, "\n"))
 }

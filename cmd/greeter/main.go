@@ -48,7 +48,9 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if fm := out.(model); fm.err != nil {
+	fm := out.(model)
+	fmt.Print(fm.logo.Forget()) // картинки логотипа больше не нужны терминалу
+	if fm.err != nil {
 		fail(fm.err)
 	}
 	if d.started != "" {
