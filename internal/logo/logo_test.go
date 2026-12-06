@@ -1,6 +1,7 @@
 package logo
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -49,5 +50,29 @@ func TestLogoImage(t *testing.T) {
 	}
 	if ink < 1000 || shadow < 100 {
 		t.Errorf("logo: %d ink pixels, %d shadow pixels", ink, shadow)
+	}
+}
+
+// Кадр блика меняет только то, чего касается полоса: первый кадр (полоса
+// ещё левее букв) — пиксель в пиксель как неподвижный логотип, иначе в
+// начале блика логотип мерцает.
+func TestShineFrameKeepsTheRest(t *testing.T) {
+	st := theme.New(true)
+	w, h := 900, 110
+	p := newPainter(st, w, h)
+	base := Draw(st, w, h)
+	if f := p.shineFrame(base, 0); !bytes.Equal(f.Pix, base.Pix) {
+		t.Fatal("first shine frame differs from the static logo")
+	}
+	mid := p.shineFrame(base, 0.5)
+	if bytes.Equal(mid.Pix, base.Pix) {
+		t.Fatal("middle shine frame shows no shine")
+	}
+	for px := 0; px < 40; px++ { // левый край — далеко от полосы
+		for py := range h {
+			if mid.NRGBAAt(px, py) != base.NRGBAAt(px, py) {
+				t.Fatalf("pixel %d,%d far from the shine changed", px, py)
+			}
+		}
 	}
 }

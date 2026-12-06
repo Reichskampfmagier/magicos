@@ -61,6 +61,15 @@ const (
 	// LogoGridAmount — сетка клеток на буквах логотипа (установщик): доля
 	// фона, подмешанная к цвету букв.
 	LogoGridAmount = 0.3
+
+	// Блик на логотипе (экран входа), как в аниме: почти белая полоса
+	// (LogoShine) с чёткими краями и тонкая черта за ней. В полосе буквы
+	// подмешивают цвет блика (LogoShineAmount), сетка клеток — сильнее,
+	// почти белая, как грани стекла (LogoShineGridAmount), подложка —
+	// тоже вспыхивает (LogoShineShadowAmount).
+	LogoShineAmount       = 0.82
+	LogoShineGridAmount   = 1.0
+	LogoShineShadowAmount = 0.75
 )
 
 // Palette — цвета для конкретного фона терминала.
@@ -96,6 +105,9 @@ type Palette struct {
 	// LogoTop — верх логотипа MagicOS (установщик): буквы — перелив сверху
 	// вниз от LogoTop ко второму акценту (Accent2). Оттенок пробный.
 	LogoTop color.Color
+
+	// LogoShine — цвет блика на логотипе (экран входа): белый.
+	LogoShine color.Color
 
 	// Crosshair — прицел карты (курсор, от которого ставятся точки):
 	// красный, как в макете. Это не состояние, а содержимое карты.
@@ -179,6 +191,7 @@ func NewPalette(isDark bool, bg color.Color) Palette {
 	p.Notice = ld(c("#2F6FD6"), c("#5C9DFF"))    // синий (пробный)
 	p.Crosshair = ld(c("#C8102E"), c("#F04D4D")) // красный из макета карты
 	p.LogoTop = ld(c("#7A3FD6"), c("#A85CFF"))   // фиолетовый (пробный)
+	p.LogoShine = c("#FFFFFF")                   // блик — белый и на светлом фоне: буквы цветные
 	p.BusyDeep = ld(c("#3A1285"), c("#6528D8"))  // тёмный насыщенный фиолетовый (пробный)
 	p.MapInk = p.Gray[2]                         // приглушённые тайлы (пробный)
 	if bg == nil {

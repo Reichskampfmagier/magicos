@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"image/color"
 	"os"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/power"
+	"magicos/internal/theme"
 )
 
 // run — выполнить команду модели и отдать её ответ обратно в модель, пока
@@ -54,6 +56,7 @@ func TestLoginThenPassword(t *testing.T) {
 		t.Fatalf("after login: phase %v label %q quit %v", m.phase, m.label(), quit)
 	}
 	m = typeText(t, m, demoPassword)
+	m.revealed = true
 	if v := m.render(); !strings.Contains(v, "password") || !strings.Contains(v, "*****") {
 		t.Fatalf("view:\n%s", v)
 	}
@@ -196,6 +199,7 @@ func TestBoxWidth(t *testing.T) {
 // Кадр — ровно в экран на любом размере; без картинок логотип — знаками.
 func TestFrameFits(t *testing.T) {
 	m := newModel(&demo{}, sessionCmd)
+	m.revealed = true
 	for _, size := range [][2]int{{200, 60}, {100, 30}, {80, 24}, {60, 12}, {40, 6}} {
 		m.width, m.height = size[0], size[1]
 		lines := strings.Split(m.render(), "\n")
@@ -211,5 +215,89 @@ func TestFrameFits(t *testing.T) {
 	m.width, m.height = 100, 30
 	if !strings.Contains(m.render(), "█") {
 		t.Error("no logo on 100x30")
+	}
+}
+
+// deliver — выполнить команду передачи картинок и отметить их у терминала.
+func deliver(t *testing.T, m model, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	switch msg := cmd().(type) {
+	case tea.RawMsg:
+		m.logo.Delivered(msg)
+	case tea.BatchMsg:
+		for _, c := range msg {
+			deliver(t, m, c)
+		}
+	}
+}
+
+// Блик: кадры уходят в терминал, потом блик идёт shineFor и кончается,
+// кадры убираются.
+func TestShine(t *testing.T) {
+	m := newModel(&demo{}, sessionCmd)
+	m.width, m.height, m.cw, m.ch = 100, 30, 10, 20
+	spec, ok := m.logoSpec()
+	if !ok {
+		t.Fatal("no logo picture")
+	}
+	if m2, cmd := m.syncShine(spec.Key); cmd != nil || len(m2.shine) > 0 {
+		t.Fatal("shine before the background color is known")
+	}
+	m.bgKnown = true
+	if m2, cmd := m.syncShine(spec.Key); cmd != nil || len(m2.shine) > 0 {
+		t.Fatal("shine frames before the logo itself is on screen")
+	}
+	deliver(t, m, m.logo.Sync([]theme.PicSpec{spec}))
+	m, cmd := m.syncShine(spec.Key)
+	if len(m.shine) != shineFrames || !m.shineAt.IsZero() {
+		t.Fatalf("%d frames, started %v", len(m.shine), m.shineAt)
+	}
+	deliver(t, m, cmd)
+	m, _ = m.syncShine(spec.Key)
+	if m.shineAt.IsZero() {
+		t.Fatal("frames delivered, shine did not start")
+	}
+	m.now = m.shineAt.Add(shineFor / 2)
+	if f, ok := m.shineFrame(); !ok || f.Key != m.shine[len(m.shine)/2].Key {
+		t.Fatalf("middle frame: %q %v", f.Key, ok)
+	}
+	mm, cmd := m.Update(shineMsg(m.shineAt.Add(shineFor)))
+	m = mm.(model)
+	if !m.shineDone || cmd == nil {
+		t.Fatal("shine did not end")
+	}
+	if _, ok := m.shineFrame(); ok || !strings.Contains(m.render(), "\U0010EEEE") {
+		t.Fatal("after shine: still a frame, or the logo picture is gone")
+	}
+}
+
+// Экран появляется целиком, когда логотип у терминала; без картинки —
+// сразу, как известен размер.
+func TestReveal(t *testing.T) {
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("TERM", "xterm-256color")
+	m := newModel(&demo{}, sessionCmd)
+	if m.render() != "" {
+		t.Fatal("screen shown before the size is known")
+	}
+	mm, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !mm.(model).revealed {
+		t.Fatal("no picture possible, but the screen is hidden")
+	}
+
+	m = newModel(&demo{}, sessionCmd)
+	m.width, m.height, m.cw, m.ch = 100, 30, 10, 20
+	mm, cmd := m.Update(tea.BackgroundColorMsg{Color: color.Black})
+	m = mm.(model)
+	if m.revealed || m.render() != "" {
+		t.Fatal("screen shown before the logo picture is delivered")
+	}
+	deliver(t, m, cmd)
+	mm, _ = m.Update(pulseMsg(time.Now()))
+	if m = mm.(model); !m.revealed || !strings.Contains(m.render(), "\U0010EEEE") {
+		t.Fatal("logo delivered, screen still hidden")
 	}
 }

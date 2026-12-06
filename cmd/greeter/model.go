@@ -61,6 +61,13 @@ type model struct {
 	logo   *theme.Pics // картинка логотипа у терминала (internal/logo)
 	cw, ch int         // размер знака в пикселях; 0 — неизвестен (логотип — знаками)
 
+	revealed  bool            // экран показан (логотип готов или ждать больше нечего)
+	bgKnown   bool            // терминал сообщил цвет фона
+	shine     []theme.PicSpec // кадры блика
+	shineBase string          // для какого логотипа (ключ неподвижного) кадры
+	shineAt   time.Time       // когда блик начался; нулевое — ещё нет
+	shineDone bool            // блик прошёл (или уже не нужен)
+
 	sleep     power.AutosleepStatus
 	sleepOK   bool
 	readSleep func(now time.Time) (power.AutosleepStatus, bool)
@@ -126,18 +133,135 @@ func (m model) send(r request) tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, pulse(), m.watchSleep(0))
+	return tea.Batch(tea.RequestBackgroundColor, pulse(), m.watchSleep(0),
+		tea.Tick(bgWait, func(time.Time) tea.Msg { return bgTimeoutMsg{} }),
+		tea.Tick(revealWait, func(time.Time) tea.Msg { return revealMsg{} }))
 }
+
+// Экран появляется целиком, когда картинка логотипа уже у терминала:
+// рамка и логотип — в одном кадре. Но не позже revealWait: что-то пошло
+// не так — экран входа всё равно нужен.
+const revealWait = 700 * time.Millisecond
+
+type revealMsg struct{}
+
+// bgWait — сколько ждать ответа терминала о цвете фона; не ответил —
+// логотип рисуется под тёмный фон.
+const bgWait = 300 * time.Millisecond
+
+type bgTimeoutMsg struct{}
 
 // Update — обработка сообщения и, если картинка логотипа устарела,
 // передача новой терминалу.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
-	if spec, ok := m.logoSpec(); ok {
+	// Логотип — только когда известен цвет фона: иначе его пришлось бы
+	// рисовать дважды, и он появлялся бы позже.
+	spec, ok := m.logoSpec()
+	if !m.revealed && m.width > 0 && (!ok || m.logo.Sent(spec.Key)) {
+		m.revealed = true // логотип у терминала (или картинки не будет): показать экран
+	}
+	if ok && m.bgKnown {
 		cmd = tea.Batch(cmd, m.logo.Sync([]theme.PicSpec{spec}))
+		var c tea.Cmd
+		m, c = m.syncShine(spec.Key)
+		cmd = tea.Batch(cmd, c)
 	}
 	return m, cmd
 }
+
+// Блик на логотипе (internal/logo, ShineSpecs) — один раз, когда экран
+// входа появился: кадры рисуются в фоне, уходят в терминал, и как только
+// все там — блик проходит за shineFor, потом кадры убираются из терминала.
+//
+// Блик ускоряется, и в конце за шаг обычной перерисовки (PulseFrame) он
+// прыгал бы дальше своей ширины, поэтому, пока он идёт, экран
+// перерисовывается чаще — каждые shineStep, и кадров столько же.
+const (
+	shineFor    = time.Second
+	shineStep   = time.Second / 60
+	shineFrames = int(shineFor/shineStep) + 1
+)
+
+// shineMsg — шаг блика.
+type shineMsg time.Time
+
+func shineTick() tea.Cmd {
+	return tea.Tick(shineStep, func(t time.Time) tea.Msg { return shineMsg(t) })
+}
+
+// syncShine — кадры блика для логотипа key: нарисовать и передать, а
+// когда все у терминала — запустить блик. Пока блик не начался, новый
+// размер или цвет фона — новые кадры; начался — доигрывает до конца, а
+// если логотип за это время сменился, блик просто кончается.
+func (m model) syncShine(key string) (model, tea.Cmd) {
+	if m.shineDone || !m.bgKnown || !m.logo.Sent(key) {
+		return m, nil // кадры — после того как логотип уже на экране: не отнимать у него ядра
+	}
+	if key != m.shineBase {
+		if !m.shineAt.IsZero() {
+			return m.endShine()
+		}
+		drop := m.logo.Drop(m.shineKeys())
+		w, h := m.logoRoom()
+		m.shine, _ = logo.ShineSpecs(m.st, m.cw, m.ch, w, h, shineFrames)
+		m.shineBase = key
+		if drop != "" {
+			return m, tea.Batch(tea.Raw(drop), m.logo.Sync(m.shine))
+		}
+	}
+	if m.shineAt.IsZero() && m.shineReady() {
+		m.shineAt = time.Now()
+		m.now = m.shineAt
+		return m, shineTick()
+	}
+	return m, m.logo.Sync(m.shine)
+}
+
+func (m model) shineKeys() []string {
+	keys := make([]string, len(m.shine))
+	for i, s := range m.shine {
+		keys[i] = s.Key
+	}
+	return keys
+}
+
+// shineReady — все кадры у терминала.
+func (m model) shineReady() bool {
+	for _, s := range m.shine {
+		if !m.logo.Sent(s.Key) {
+			return false
+		}
+	}
+	return len(m.shine) > 0
+}
+
+// shineFrame — какой кадр блика показать сейчас; ok — блик идёт.
+func (m model) shineFrame() (theme.PicSpec, bool) {
+	if m.shineDone || m.shineAt.IsZero() {
+		return theme.PicSpec{}, false
+	}
+	i := int(m.now.Sub(m.shineAt) * time.Duration(len(m.shine)-1) / shineFor)
+	return m.shine[min(max(i, 0), len(m.shine)-1)], true
+}
+
+// endShine — блик кончился. Кадры убираются из терминала не сразу, а
+// через dropAfter: иначе команда удаления может дойти до kitty раньше, чем
+// кадр с неподвижным логотипом, и логотип на миг пропадает.
+func (m model) endShine() (model, tea.Cmd) {
+	keys := m.shineKeys()
+	m.shineDone, m.shine = true, nil
+	if len(keys) == 0 {
+		return m, nil
+	}
+	return m, tea.Tick(dropAfter, func(time.Time) tea.Msg { return dropMsg(keys) })
+}
+
+// dropAfter — через сколько после блика убрать его кадры из терминала.
+const dropAfter = 500 * time.Millisecond
+
+// dropMsg — пора убрать из терминала кадры блика.
+type dropMsg []string
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -145,6 +269,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.logo.Delivered(msg)
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.bgKnown = true // теперь цвета логотипа окончательные: можно рисовать блик
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		if theme.GraphicsOK() {
@@ -153,6 +278,26 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case pulseMsg:
 		m.now = time.Time(msg)
 		return m, pulse()
+	case shineMsg:
+		if m.shineDone {
+			return m, nil
+		}
+		m.now = time.Time(msg)
+		if m.now.Sub(m.shineAt) >= shineFor {
+			return m.endShine()
+		}
+		return m, shineTick()
+	case revealMsg:
+		m.revealed = true
+		return m, nil
+	case bgTimeoutMsg:
+		m.bgKnown = true
+		return m, nil
+	case dropMsg:
+		if drop := m.logo.Drop(msg); drop != "" {
+			return m, tea.Raw(drop)
+		}
+		return m, nil
 	case sleepMsg:
 		m.sleep, m.sleepOK = msg.s, msg.ok
 		return m, m.watchSleep(time.Second)

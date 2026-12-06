@@ -21,7 +21,10 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"charm.land/lipgloss/v2"
 
@@ -120,18 +123,24 @@ func Spec(st theme.Styles, cw, ch, w, h int) (theme.PicSpec, bool) {
 // nil или cw, ch = 0 — без картинки.
 func Lines(pics *theme.Pics, st theme.Styles, cw, ch, w, h int) []string {
 	if spec, ok := Spec(st, cw, ch, w, h); ok && pics != nil {
-		id := pics.View(spec.Key)
-		out := make([]string, spec.Rows)
-		for r := range out {
-			if id == 0 {
-				out[r] = strings.Repeat(" ", spec.Cols)
-			} else {
-				out[r] = theme.PlaceholderRow(id, r, spec.Cols)
-			}
-		}
-		return out
+		return Placeholders(pics, spec.Key, spec.Cols, spec.Rows)
 	}
 	return Chars(st, w, h)
+}
+
+// Placeholders — строки картинки key размером cols×rows знаков
+// (заполнители kitty); пока она не у терминала — прежняя или пусто.
+func Placeholders(pics *theme.Pics, key string, cols, rows int) []string {
+	id := pics.View(key)
+	out := make([]string, rows)
+	for r := range out {
+		if id == 0 {
+			out[r] = strings.Repeat(" ", cols)
+		} else {
+			out[r] = theme.PlaceholderRow(id, r, cols)
+		}
+	}
+	return out
 }
 
 // Chars — логотип знаками: клетка — знак █; не влезает — просто слово.
@@ -158,82 +167,117 @@ func Chars(st theme.Styles, w, h int) []string {
 
 // Draw рисует логотип в картинку w×h пикселей, по центру.
 func Draw(st theme.Styles, w, h int) *image.NRGBA {
+	p := newPainter(st, w, h)
+	return supersample(w, h, func(x, y float64) color.Color { return p.sample(x, y, noShine) })
+}
+
+// painter — геометрия и цвета логотипа в картинке w×h пикселей.
+type painter struct {
+	st                theme.Styles
+	cells             [Rows][]bool
+	nc                int
+	u, ch, h0, ox, oy float64 // клетка, высота клетки и букв, начало букв
+	lw, gw            float64 // толщина границ подложки и сетки
+}
+
+func newPainter(st theme.Styles, w, h int) painter {
 	cells := logoCells()
-	nc := len(cells[0])
 	uw, uh := logoUnits()
 	u := min(float64(w)/uw, float64(h)/uh) // ширина клетки в пикселях
-	ch := logoCellH * u                    // высота клетки
-	h0 := Rows * ch                        // высота букв
-	ox := (float64(w) - uw*u) / 2          // начало букв: по центру
-	oy := (float64(h) - uh*u) / 2
+	p := painter{st: st, cells: cells, nc: len(cells[0]), u: u, ch: logoCellH * u}
+	p.h0 = Rows * p.ch
+	p.ox, p.oy = (float64(w)-uw*u)/2, (float64(h)-uh*u)/2
+	p.lw, p.gw = max(lineW*u, 1), max(gridW*u, 1)
+	return p
+}
 
-	// in — точка (x, y) на закрашенной клетке; fx, fy — где внутри клетки.
-	in := func(x, y float64) (ok bool, fx, fy float64) {
-		y -= oy
-		if y < 0 || y >= h0 {
-			return false, 0, 0
-		}
-		x -= ox + (h0-y)*logoSkew
-		if x < 0 {
-			return false, 0, 0
-		}
-		col, row := int(x/u), int(y/ch)
-		if col >= nc || !cells[row][col] {
-			return false, 0, 0
-		}
-		return true, x - float64(col)*u, y - float64(row)*ch
+// in — точка (x, y) на закрашенной клетке; fx, fy — где внутри клетки,
+// xu — где по ширине букв без наклона (вдоль наклона букв xu постоянна).
+func (p painter) in(x, y float64) (ok bool, fx, fy, xu float64) {
+	y -= p.oy
+	if y < 0 || y >= p.h0 {
+		return false, 0, 0, 0
 	}
-	lw := max(lineW*u, 1)
-	gw := max(gridW*u, 1)
-	// ink — цвет букв на высоте y (от верха букв).
-	ink := func(y float64) color.Color { return theme.Mix(st.LogoTop, st.Accent2, min(max(y/h0, 0), 1)) }
-	// edge — точка у границы клетки (на ширине t от неё).
-	edge := func(fx, fy, t float64) bool { return fx < t || fy < t || fx > u-t || fy > ch-t }
-
-	// sample — цвет точки; nil — прозрачно.
-	sample := func(x, y float64) color.Color {
-		if ok, fx, fy := in(x, y); ok {
-			if fx < gw || fy < gw {
-				return theme.Mix(ink(y-oy), st.Bg, theme.LogoGridAmount)
-			}
-			return ink(y - oy)
-		}
-		if ok, fx, fy := in(x-shadowDX*u, y-shadowDY*u); ok && edge(fx, fy, lw*0.6) {
-			return st.Shade(ink(y - oy - shadowDY*u)) // подложка: границы клеток
-		}
-		return nil
+	x -= p.ox + (p.h0-y)*logoSkew
+	if x < 0 {
+		return false, 0, 0, 0
 	}
+	col, row := int(x/p.u), int(y/p.ch)
+	if col >= p.nc || !p.cells[row][col] {
+		return false, 0, 0, 0
+	}
+	return true, x - float64(col)*p.u, y - float64(row)*p.ch, x
+}
 
-	return supersample(w, h, sample)
+// ink — цвет букв на высоте y (от верха букв).
+func (p painter) ink(y float64) color.Color {
+	return theme.Mix(p.st.LogoTop, p.st.Accent2, min(max(y/p.h0, 0), 1))
+}
+
+// sample — цвет точки при блике с серединой в c (по xu; noShine — без
+// блика); nil — прозрачно.
+func (p painter) sample(x, y, c float64) color.Color {
+	st := p.st
+	if ok, fx, fy, xu := p.in(x, y); ok {
+		ink := p.ink(y - p.oy)
+		k := p.shine(xu, c)
+		if fx < p.gw || fy < p.gw { // сетка клеток: в блике — белая, как грани стекла
+			return theme.Mix(theme.Mix(ink, st.Bg, theme.LogoGridAmount), st.LogoShine, theme.LogoShineGridAmount*k)
+		}
+		return theme.Mix(ink, st.LogoShine, theme.LogoShineAmount*k)
+	}
+	edge := func(fx, fy, t float64) bool { return fx < t || fy < t || fx > p.u-t || fy > p.ch-t }
+	if ok, fx, fy, xu := p.in(x-shadowDX*p.u, y-shadowDY*p.u); ok && edge(fx, fy, p.lw*0.6) {
+		ink := p.ink(y - p.oy - shadowDY*p.u)
+		k := p.shine(xu, c)
+		return theme.Mix(st.Shade(ink), st.LogoShine, theme.LogoShineShadowAmount*k) // подложка: границы клеток
+	}
+	return nil
 }
 
 // supersample рисует картинку w×h пикселей: цвет каждого пикселя —
 // среднее ssSamples×ssSamples проб sample (nil — прозрачно), края гладкие.
+// Строки пикселей рисуются параллельно, на всех ядрах: логотип должен
+// появиться сразу вместе с остальным экраном.
 func supersample(w, h int, sample func(x, y float64) color.Color) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	const n = ssSamples * ssSamples
-	for py := range h {
-		for px := range w {
-			var r, g, b, a float64
-			for sy := range ssSamples {
-				for sx := range ssSamples {
-					c := sample(float64(px)+(float64(sx)+0.5)/ssSamples, float64(py)+(float64(sy)+0.5)/ssSamples)
-					if c == nil {
-						continue
-					}
-					cr, cg, cb, _ := c.RGBA()
-					r, g, b, a = r+float64(cr), g+float64(cg), b+float64(cb), a+1
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for py := int(next.Add(1) - 1); py < h; py = int(next.Add(1) - 1) {
+				for px := range w {
+					setPixel(img, px, py, ssSamples, sample)
 				}
 			}
-			if a == 0 {
+		})
+	}
+	wg.Wait()
+	return img
+}
+
+// setPixel — пиксель (px, py): среднее ss×ss проб sample.
+func setPixel(img *image.NRGBA, px, py, ss int, sample func(x, y float64) color.Color) {
+	n := float64(ss * ss)
+	fs := float64(ss)
+	var r, g, b, a float64
+	for sy := range ss {
+		for sx := range ss {
+			c := sample(float64(px)+(float64(sx)+0.5)/fs, float64(py)+(float64(sy)+0.5)/fs)
+			if c == nil {
 				continue
 			}
-			i := img.PixOffset(px, py)
-			img.Pix[i] = uint8(r / a / 257)
-			img.Pix[i+1] = uint8(g / a / 257)
-			img.Pix[i+2] = uint8(b / a / 257)
-			img.Pix[i+3] = uint8(a / n * 255)
+			cr, cg, cb, _ := c.RGBA()
+			r, g, b, a = r+float64(cr), g+float64(cg), b+float64(cb), a+1
 		}
 	}
-	return img
+	i := img.PixOffset(px, py)
+	if a == 0 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 0, 0, 0, 0
+		return
+	}
+	img.Pix[i] = uint8(r / a / 257)
+	img.Pix[i+1] = uint8(g / a / 257)
+	img.Pix[i+2] = uint8(b / a / 257)
+	img.Pix[i+3] = uint8(a / n * 255)
 }

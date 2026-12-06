@@ -14,8 +14,9 @@ import (
 	"magicos/internal/theme"
 )
 
-// Сверху — логотип MagicOS, как у установщика (internal/logo), под ним —
-// поле входа.
+// Сверху — логотип MagicOS, как у установщика (internal/logo); когда экран
+// входа появился, по нему один раз пробегает блик. Под логотипом — поле
+// входа.
 //
 // Поле входа — как меню авторизации neugier-guard (GuardMenu.qml), только
 // в терминале: три строки в рамке по центру экрана.
@@ -226,12 +227,18 @@ func (m model) logoSpec() (theme.PicSpec, bool) {
 }
 
 func (m model) render() string {
+	if !m.revealed {
+		return "" // экран целиком — когда готов логотип (revealWait)
+	}
 	w, h := m.size()
 	st := m.st
 	bw := min(boxW, w)
 	var lines []string
 	if gw, gh := m.logoRoom(); gh >= 1 {
 		lg := logo.Lines(m.logo, st, m.cw, m.ch, gw, gh)
+		if f, ok := m.shineFrame(); ok { // идёт блик: кадр вместо неподвижного
+			lg = logo.Placeholders(m.logo, f.Key, f.Cols, f.Rows)
+		}
 		width := 0
 		for _, l := range lg {
 			width = max(width, lipgloss.Width(l))

@@ -111,6 +111,26 @@ func (p *Pics) Delivered(msg tea.RawMsg) {
 	}
 }
 
+// Drop — убрать из терминала картинки с ключами keys (больше не нужны:
+// кадры анимации). Возвращает команды терминалу (tea.Raw).
+func (p *Pics) Drop(keys []string) string {
+	var b strings.Builder
+	for _, k := range keys {
+		id, ok := p.ids[k]
+		if !ok {
+			continue
+		}
+		b.WriteString(DeleteImage(id))
+		delete(p.ids, k)
+		delete(p.sent, id)
+		delete(p.pending, id)
+		if p.shown == id {
+			p.shown = 0
+		}
+	}
+	return b.String()
+}
+
 // Forget — убрать все картинки из терминала (при выходе).
 func (p *Pics) Forget() string {
 	var b strings.Builder
