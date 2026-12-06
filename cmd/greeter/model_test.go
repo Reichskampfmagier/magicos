@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // run — выполнить команду модели и отдать её ответ обратно в модель, пока
@@ -147,5 +150,29 @@ func TestWireFormat(t *testing.T) {
 	writeMsg(&b, answer(""))
 	if err := readMsg(&b, &r); err != nil || r.Response == nil || *r.Response != "" {
 		t.Fatalf("empty answer must be sent: %+v %v", r, err)
+	}
+}
+
+// Рамка ровная на любой ширине: все строки одной ширины, ячейки уходят,
+// когда не помещаются.
+func TestBoxWidth(t *testing.T) {
+	m := newModel(&demo{}, sessionCmd)
+	m.host = "magicbox"
+	m = typeText(t, m, "anna")
+	for _, w := range []int{20, 30, 40, 50, 60, boxW} {
+		for i, l := range m.box(w) {
+			if got := lipgloss.Width(l); got != w {
+				t.Errorf("w=%d line %d width %d: %q", w, i, got, ansi.Strip(l))
+			}
+		}
+	}
+	if os.Getenv("SHOW") != "" {
+		m.note = "login incorrect"
+		for _, w := range []int{boxW, 40} {
+			t.Log("\n" + ansi.Strip(strings.Join(m.box(w), "\n")))
+		}
+		m = m.reset()
+		m.note = "login incorrect"
+		t.Log("\n" + ansi.Strip(strings.Join(m.box(boxW), "\n")))
 	}
 }

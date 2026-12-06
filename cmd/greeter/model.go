@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -44,6 +46,12 @@ type model struct {
 	starting bool   // пароль принят, запускаем сессию
 	started  bool   // сессия запущена: экран входа закрывается
 	err      error  // связь с greetd потеряна: выйти с ошибкой
+
+	now    time.Time // кадр мигания
+	picked time.Time // когда поле стало просить то, что просит: место ввода сразу гаснет
+	caps   bool      // Caps Lock: kitty присылает его с каждой клавишей
+	host   string    // имя компьютера — в верхней линии, как «host login:» в консоли
+	layout string    // раскладка экрана входа, коротко: US
 }
 
 // greetMsg — ответ greetd на запрос kind.
@@ -54,7 +62,28 @@ type greetMsg struct {
 }
 
 func newModel(g greeter, session []string) model {
-	return model{st: theme.New(true), g: g, session: session}
+	host, _ := os.Hostname()
+	now := time.Now()
+	return model{st: theme.New(true), g: g, session: session, now: now, picked: now,
+		host: host, layout: layoutShort(os.Getenv("XKB_DEFAULT_LAYOUT"))}
+}
+
+// layoutShort — первая раскладка XKB коротко: «us,ru» — US. Экран входа
+// работает на первой раскладке (пароли обычно латиницей), без переключения:
+// cage берёт её из XKB_DEFAULT_LAYOUT, а без неё — us.
+func layoutShort(xkb string) string {
+	l, _, _ := strings.Cut(xkb, ",")
+	if l = strings.TrimSpace(l); l == "" {
+		l = "us"
+	}
+	return strings.ToUpper(l)
+}
+
+// pulseMsg — кадр мигания.
+type pulseMsg time.Time
+
+func pulse() tea.Cmd {
+	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) }) // по часам: ровно в кадр
 }
 
 // send — запрос к greetd в фоне; ответ придёт greetMsg.
@@ -66,7 +95,7 @@ func (m model) send(r request) tea.Cmd {
 	}
 }
 
-func (m model) Init() tea.Cmd { return tea.RequestBackgroundColor }
+func (m model) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, pulse()) }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -74,10 +103,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case pulseMsg:
+		m.now = time.Time(msg)
+		return m, pulse()
 	case greetMsg:
 		return m.greet(msg)
 	case tea.KeyPressMsg:
+		m.caps = msg.Mod&tea.ModCapsLock != 0
 		return m.key(msg)
+	case tea.KeyReleaseMsg: // отпустили Caps Lock — уже новое положение
+		m.caps = msg.Mod&tea.ModCapsLock != 0
 	}
 	return m, nil
 }
@@ -98,6 +133,7 @@ func (m model) greet(msg greetMsg) (model, tea.Cmd) {
 		case "secret", "visible":
 			m.phase, m.busy, m.visible = askPassword, false, r.MessageType == "visible"
 			m.prompt = strings.ToLower(strings.TrimRight(strings.TrimSpace(r.Message), ":"))
+			m.picked = time.Now()
 			return m, nil
 		default: // info, error — запомнить и дальше
 			m.pamNote = strings.TrimSpace(r.Message)
@@ -128,6 +164,7 @@ func (m model) greet(msg greetMsg) (model, tea.Cmd) {
 func (m model) reset() model {
 	m.phase, m.busy, m.user, m.secret, m.visible = askLogin, false, nil, nil, false
 	m.pamNote, m.note, m.starting = "", "", false
+	m.picked = time.Now()
 	return m
 }
 
