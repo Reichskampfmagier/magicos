@@ -54,14 +54,14 @@ func TestReplayArgs(t *testing.T) {
 	s := Defaults()
 	s.Replay.Folder = "/v"
 	s.Replay.Audio = map[string]bool{"HDMI-A-2": true}
-	a := ReplayArgs(s, "HDMI-A-2")
+	a := ReplayArgs(s, "HDMI-A-2", SavedHook)
 	want := []string{"-w", "HDMI-A-2", "-c", "mp4", "-k", "h264", "-fallback-cpu-encoding", "yes",
 		"-f", "60", "-bm", "cbr", "-q", "10000", "-sc", SavedHook, "-a", "default_output",
 		"-r", "60", "-replay-storage", "ram", "-o", "/v/HDMI-A-2"}
 	if !slices.Equal(a, want) {
 		t.Errorf("args =\n%q\nwant\n%q", a, want)
 	}
-	if slices.Contains(ReplayArgs(s, "HDMI-A-1"), "-a") {
+	if slices.Contains(ReplayArgs(s, "HDMI-A-1", ""), "-a") {
 		t.Error("HDMI-A-1 has audio")
 	}
 }
@@ -70,7 +70,7 @@ func TestRecordArgs(t *testing.T) {
 	s := Defaults()
 	s.Record.Folder = "/r"
 	now := time.Date(2026, 12, 6, 14, 3, 9, 0, time.Local)
-	a := RecordArgs(s, "DP-1", now)
+	a := RecordArgs(s, "DP-1", "", now)
 	if got := a[len(a)-1]; got != "/r/2026-12-06_14-03-09_DP-1.mp4" {
 		t.Errorf("file = %q", got)
 	}
@@ -99,9 +99,44 @@ func TestKeysConf(t *testing.T) {
 	s := Defaults()
 	s.Keys = map[Action]string{ReplaySave: "Mod4+Shift+Print", AreaClip: "Print"}
 	c := KeysConf(s)
-	want := "unbindsym Mod4+Print\nbindsym --no-warn Mod4+Shift+Print exec /usr/bin/screenspy save\n"
+	want := "unbindsym --to-code Mod4+Print\nbindsym --to-code --no-warn Mod4+Shift+Print exec /usr/bin/screenspy save\n"
 	if !strings.HasSuffix(c, want) {
 		t.Errorf("conf =\n%s", c)
+	}
+}
+
+func TestNormalizeKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"print":            "print",
+		"shift+ctrl+Print": "Ctrl+Shift+Print",
+		"super+shift+S":    "Mod4+Shift+s",
+		" win + F12 ":      "Mod4+F12",
+		"control+mod1+r":   "Ctrl+Alt+r",
+	} {
+		if got, err := NormalizeKey(in); err != nil || got != want {
+			t.Errorf("NormalizeKey(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "+", "Ctrl+", "Shift", "Hyper+a", "Ctrl+Ctrl+a", "a b", "Ctrl+a;exec x"} {
+		if got, err := NormalizeKey(bad); err == nil {
+			t.Errorf("NormalizeKey(%q) = %q, want error", bad, got)
+		}
+	}
+}
+
+func TestSetKey(t *testing.T) {
+	s := Defaults()
+	if err := s.SetKey(RecordKey, "Mod4+shift+r"); err != nil || s.Key(RecordKey) != "Mod4+Shift+r" {
+		t.Fatalf("set = %v, key %q", err, s.Key(RecordKey))
+	}
+	if err := s.SetKey(Full, "Mod4+Shift+R"); err == nil {
+		t.Error("duplicate accepted")
+	}
+	if err := s.SetKey(RecordKey, "ctrl+shift+Print"); err != nil || len(s.Keys) != 0 {
+		t.Errorf("back to default: %v, keys %v", err, s.Keys)
+	}
+	if err := s.SetKey("nope", "a"); err == nil {
+		t.Error("unknown action accepted")
 	}
 }
 
