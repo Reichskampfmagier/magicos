@@ -90,10 +90,24 @@ func HourBytes(bitrate int, audio bool) int64 {
 	return kbps(bitrate, audio) * 1000 / 8 * 3600
 }
 
-// ReplayBytes — примерно сколько памяти держит буфер повтора одного
-// монитора (постоянный битрейт, -bm cbr).
+// ReplayBase — сколько памяти занимает рекордер повтора одного монитора с
+// пустым буфером: кадры, кодировщик, библиотеки. Замерено на gpu-screen-recorder
+// 6.2: 100–130 МБ (Intel VAAPI и NVIDIA NVENC, 1920×1080, 60 кадров).
+const ReplayBase = 120_000_000
+
+// replayMargin — буфер держит чуть больше заданного: до ближайшего ключевого
+// кадра (замер — секунда-две).
+const replayMargin = 2
+
+// ReplayBytes — примерно сколько памяти занимает повтор одного монитора:
+// рекордер и буфер (постоянный битрейт, -bm cbr: буфер растёт ровно с ним).
 func ReplayBytes(seconds, bitrate int, audio bool) int64 {
-	return kbps(bitrate, audio) * 1000 / 8 * int64(seconds)
+	return ReplayBase + kbps(bitrate, audio)*1000/8*int64(seconds+replayMargin)
+}
+
+// ReplaySoundBytes — сколько памяти добавляет звук в буфер повтора.
+func ReplaySoundBytes(seconds int) int64 {
+	return AudioKbps * 1000 / 8 * int64(seconds+replayMargin)
 }
 
 func kbps(bitrate int, audio bool) int64 {

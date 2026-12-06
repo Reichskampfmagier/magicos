@@ -187,7 +187,7 @@ func TestEstimates(t *testing.T) {
 	if got := HourBytes(10000, false); got != 4_500_000_000 {
 		t.Errorf("hour = %d", got)
 	}
-	if got := ReplayBytes(60, 10000, true); got != (10000+AudioKbps)*1000/8*60 {
+	if got := ReplayBytes(60, 10000, true); got != ReplayBase+(10000+AudioKbps)*1000/8*62 {
 		t.Errorf("replay = %d", got)
 	}
 }

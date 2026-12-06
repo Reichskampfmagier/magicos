@@ -154,7 +154,7 @@ func TestTabsAndSummary(t *testing.T) {
 		}
 	}
 	out = frame(keys(m, "3"))
-	for _, want := range []string{"in RAM ≈ 75 MB per monitor · 75 MB for 1 now\n  buffer", "HDMI-A-1", "Mod4+Print"} {
+	for _, want := range []string{"in RAM ≈ 198 MB per monitor · 198 MB for 1 now\n  buffer", "HDMI-A-1", "Mod4+Print"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("replay tab lacks %q:\n%s", want, out)
 		}
@@ -219,18 +219,6 @@ func TestHotkeyTargets(t *testing.T) {
 	}
 }
 
-func TestReplayOffRemembersAndOn(t *testing.T) {
-	f := newFake()
-	m := keys(newModel(f), "3", "enter") // enabled → off
-	if f.snap.replayOn() || !slices.Equal(f.snap.conf.Replay.Remember, []string{"HDMI-A-2"}) {
-		t.Fatalf("off: state %v remember %v", f.snap.state.Replay, f.snap.conf.Replay.Remember)
-	}
-	keys(m, "enter") // on — запомненный монитор
-	if !f.snap.state.Replay["HDMI-A-2"].Enabled || f.snap.state.Replay["HDMI-A-1"].Enabled {
-		t.Fatalf("on: %v", f.snap.state.Replay)
-	}
-}
-
 // Звук — у первого из включённых мониторов: включили HDMI-A-1 — звук
 // переходит к нему, HDMI-A-2 перезапускается без звука.
 func TestSoundMovesToFirst(t *testing.T) {
@@ -240,7 +228,7 @@ func TestSoundMovesToFirst(t *testing.T) {
 	if !strings.Contains(frame(keys(m, "3")), "HDMI-A-2             off   on    sound") {
 		t.Errorf("sound mark:\n%s", frame(keys(m, "3")))
 	}
-	m = keys(m, "3", "down", "enter")
+	m = keys(m, "3", "enter")
 	if !f.snap.state.Replay["HDMI-A-1"].Enabled || !slices.Contains(f.calls, "restart HDMI-A-2") {
 		t.Fatalf("state %v calls %v", f.snap.state.Replay, f.calls)
 	}
@@ -251,12 +239,12 @@ func TestSoundMovesToFirst(t *testing.T) {
 
 func TestBufferRestartsRunning(t *testing.T) {
 	f := newFake()
-	// buffer: строки enabled, HDMI-A-1, HDMI-A-2, audio, buffer.
-	keys(newModel(f), "3", "down", "down", "down", "down", "enter", "0", "2", "enter")
+	// buffer: строки HDMI-A-1, HDMI-A-2, audio, buffer.
+	keys(newModel(f), "3", "down", "down", "down", "enter", "0", "2", "enter")
 	if f.snap.conf.Replay.Seconds != 120 || !slices.Contains(f.calls, "restart HDMI-A-2") {
 		t.Fatalf("seconds %d calls %v", f.snap.conf.Replay.Seconds, f.calls)
 	}
-	m := keys(newModel(f), "3", "down", "down", "down", "down", "enter", "0", "0", "right", "0", "0", "enter")
+	m := keys(newModel(f), "3", "down", "down", "down", "enter", "0", "0", "right", "0", "0", "enter")
 	if m.err == "" || f.snap.conf.Replay.Seconds != 120 {
 		t.Errorf("zero buffer accepted: %d", f.snap.conf.Replay.Seconds)
 	}

@@ -35,7 +35,6 @@ const (
 	rRecAudio                 // звук записи
 	rFPS                      // кадры в секунду
 	rBitrate                  // битрейт
-	rReplayOn                 // повтор целиком: off / on
 	rMonitor                  // повтор монитора: off / on
 	rSound                    // звук повтора
 	rBuffer                   // длина буфера повтора
@@ -71,8 +70,6 @@ func (r row) name() string {
 		return "fps"
 	case rBitrate:
 		return "bitrate"
-	case rReplayOn:
-		return "enabled"
 	case rMonitor:
 		return r.output
 	case rBuffer:
@@ -93,7 +90,7 @@ var actionNames = map[screenspy.Action]string{
 // toggle — строка из одного переключателя: Enter переключает сразу (ничего
 // не теряется, поэтому без вопроса).
 func (r row) toggle() bool {
-	return r.kind == rRecAudio || r.kind == rReplayOn || r.kind == rMonitor || r.kind == rSound
+	return r.kind == rRecAudio || r.kind == rMonitor || r.kind == rSound
 }
 
 // tabRows — строки вкладки t; у повтора — по строке на монитор.
@@ -122,7 +119,7 @@ func tabRows(t tab, s snapshot) []row {
 			row{kind: rKey, tab: t, action: screenspy.RecordAll},
 		)
 	}
-	rows := []row{{kind: rReplayOn, tab: t}}
+	var rows []row
 	for _, o := range s.replayOutputs() {
 		rows = append(rows, row{kind: rMonitor, tab: t, output: o})
 	}

@@ -238,8 +238,6 @@ func (m model) act() (tea.Model, tea.Cmd) {
 		c := m.snap.conf
 		c.Record.Audio = !c.Record.Audio
 		return m.save(c, nil)
-	case rReplayOn:
-		return m.toggleReplay()
 	case rMonitor:
 		return m.switchReplays(map[string]bool{r.output: !m.snap.state.Replay[r.output].Enabled}, m.snap.conf)
 	case rSound:
@@ -307,36 +305,6 @@ func (m model) toggleRecording() (tea.Model, tea.Cmd) {
 	}
 	m.busy = "starting…"
 	return m, func() tea.Msg { return doneMsg{b.recordStart(targets)} }
-}
-
-// toggleReplay — повтор целиком. Выключить — запомнить, какие мониторы
-// писались, и выключить их; включить — запомненные (из подключённых) или,
-// если их нет, монитор с фокусом.
-func (m model) toggleReplay() (tea.Model, tea.Cmd) {
-	c := m.snap.conf
-	want := map[string]bool{}
-	if on := m.snap.replayEnabled(); len(on) > 0 {
-		c.Replay.Remember = on
-		for _, o := range on {
-			want[o] = false
-		}
-		return m.switchReplays(want, c)
-	}
-	for _, o := range c.Replay.Remember {
-		if slices.ContainsFunc(m.snap.outputs, func(x screenspy.Output) bool { return x.Name == o }) {
-			want[o] = true
-		}
-	}
-	if len(want) == 0 {
-		if f := screenspy.Focused(m.snap.outputs); f != "" {
-			want[f] = true
-		}
-	}
-	if len(want) == 0 {
-		m.err = "no monitor for instant replay"
-		return m, nil
-	}
-	return m.switchReplays(want, c)
 }
 
 // switchReplays — включить или выключить повтор мониторов (want) и

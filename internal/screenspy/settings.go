@@ -69,13 +69,9 @@ type Replay struct {
 	Seconds int    `json:"seconds"`
 	FPS     int    `json:"fps"`
 	Bitrate int    `json:"bitrate"` // кбит/с
-	Sound   bool   `json:"sound"`   // звук — у первого из включённых мониторов (AudioOutput)
+	Sound   bool   `json:"sound"`   // звук — у первого по счёту из включённых мониторов (AudioOutput)
 	Folder  string `json:"folder,omitempty"`
 	Clean   Clean  `json:"clean"`
-	// Remember — какие мониторы писались, когда повтор выключили целиком
-	// (enabled off): enabled on включает их снова. Это память окна, а не
-	// состояние: что пишется сейчас, знает только systemd.
-	Remember []string `json:"remember,omitempty"`
 }
 
 // AllOutputs — выбор «все мониторы» у записи из окна (имени монитора

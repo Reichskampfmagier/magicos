@@ -34,7 +34,7 @@ import (
 //
 //	› recording            start / stop         ● HDMI-A-1 3:12
 //	  monitor              focused  HDMI-A-1  HDMI-A-2  all
-//	  audio                off   on   on the first recorded monitor
+//	  audio                off   on   on the first monitor by number
 //	  ───────────────────────────────────────────────────────────────────
 //	  1 hour ≈ 9.0 GB per monitor
 //	  fps                  060
@@ -265,7 +265,7 @@ func estimate(st theme.Styles, m model) string {
 		if n := len(m.snap.replayEnabled()); n > 0 {
 			total := one * int64(n)
 			if m.snap.soundOutput() != "" {
-				total += screenspy.ReplayBytes(c.Replay.Seconds, 0, true)
+				total += screenspy.ReplaySoundBytes(c.Replay.Seconds)
 			}
 			v += dim.Render(fmt.Sprintf(" · %s for %d now", human(total), n))
 		}
@@ -385,9 +385,7 @@ func rowView(st theme.Styles, m model, r row, selected bool, w int) string {
 			line += dim.Render(strings.Join(recordTargets(c.Record.Output, m.snap.outputs), " · "))
 		}
 	case rRecAudio:
-		line += toggle(st, bg, c.Record.Audio, false) + dim.Render("   on the first recorded monitor")
-	case rReplayOn:
-		line += toggle(st, bg, m.snap.replayOn(), false)
+		line += toggle(st, bg, c.Record.Audio, false) + dim.Render("   on the first monitor by number")
 	case rSound:
 		line += toggle(st, bg, c.Replay.Sound, false) + dim.Render("   on the first monitor by number")
 	case rRecOutput:
