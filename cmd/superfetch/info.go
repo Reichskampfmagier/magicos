@@ -1,0 +1,850 @@
+package main
+
+// info.go — откуда берётся каждая строка сводки. Всё читается из системы:
+// /proc, /sys, D-Bus и штатные утилиты (swaymsg, pactl, lsblk). Своего
+// состояния нет, на диск ничего не пишется (кэш данных с root — этап 2).
+//
+// Коллектор возвращает список значений: обычно одно, но у того, чего
+// несколько (диски, мониторы, сетевые интерфейсы), — по одному на строку.
+// Пустое значение строку отсекает: нет данных — нет строки.
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+)
+
+// collector — один ключ сводки и способ получить его значение. static —
+// значение не меняется за время сеанса (дистрибутив, ядро, плата):
+// собирается один раз при старте; остальное обновляется каждый тик.
+// right — строка конфигурации пк: рисуется в правом столбике (временная
+// форма будущего миниатюра, этап 3).
+type collector struct {
+	key    string
+	static bool
+	right  bool
+	fn     func() []string
+}
+
+// collectors — порядок строк: сначала всё, что касается системы, потом
+// железо (оно уезжает в правый столбик).
+func collectors() []collector {
+	return []collector{
+		{key: "user", static: true, fn: userName},
+		{key: "machine", static: true, fn: machineName},
+		{key: "distro", static: true, fn: distro},
+		{key: "kernel", static: true, fn: kernel},
+		{key: "arch", static: true, fn: arch},
+		{key: "uptime", fn: uptime},
+		{key: "shell", static: true, fn: shell},
+		{key: "terminal", static: true, fn: terminal},
+		{key: "wm", static: true, fn: wm},
+		{key: "layout", fn: layout},
+		{key: "locale", static: true, fn: locale},
+		{key: "packages", fn: packages},
+		{key: "disk", fn: diskUsage},
+		{key: "network", fn: network},
+		{key: "board", static: true, right: true, fn: board},
+		{key: "bios", static: true, right: true, fn: bios},
+		{key: "cpu", static: true, right: true, fn: cpuModel},
+		{key: "cpu freq", right: true, fn: cpuFreq},
+		{key: "cpu temp", right: true, fn: cpuTemp},
+		{key: "gpu", static: true, right: true, fn: gpus},
+		{key: "memory", right: true, fn: memory},
+		{key: "drives", static: true, right: true, fn: drives},
+		{key: "display", fn: display},
+		{key: "battery", fn: battery},
+		{key: "net", fn: nets},
+	}
+}
+
+// ── Система ──────────────────────────────────────────────────────────────
+
+// userName — кто за машиной: имя из базы пользователей системы, не из
+// переменной окружения: оно есть в любом сеансе.
+func userName() []string {
+	me, err := user.Current()
+	if err != nil || me.Username == "" {
+		return nil
+	}
+	return []string{me.Username}
+}
+
+// machineName — как компьютер зовётся в сети.
+func machineName() []string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return nil
+	}
+	return []string{host}
+}
+
+func distro() []string {
+	data, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+			return []string{strings.Trim(strings.TrimSpace(v), `"`)}
+		}
+	}
+	return nil
+}
+
+func kernel() []string {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return nil
+	}
+	return []string{unameStr(u.Release[:])}
+}
+
+func arch() []string {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return nil
+	}
+	return []string{unameStr(u.Machine[:])}
+}
+
+// unameStr — строка из поля unix.Utsname ([65]byte, нуль-терминированное).
+func unameStr(a []byte) string {
+	for i, c := range a {
+		if c == 0 {
+			return string(a[:i])
+		}
+	}
+	return string(a)
+}
+
+func uptime() []string {
+	data, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return nil
+	}
+	f := strings.Fields(string(data))
+	if len(f) == 0 {
+		return nil
+	}
+	secs, err := strconv.ParseFloat(f[0], 64)
+	if err != nil {
+		return nil
+	}
+	return []string{formatUptime(time.Duration(secs * float64(time.Second)))}
+}
+
+// formatUptime — «3d 4h», «4h 12m», «12m», «45s».
+func formatUptime(d time.Duration) string {
+	s := int64(d / time.Second) // вниз, не вверх: 59s — ещё не минута
+	switch {
+	case s >= 86400:
+		return fmt.Sprintf("%dd %dh", s/86400, (s%86400)/3600)
+	case s >= 3600:
+		return fmt.Sprintf("%dh %dm", s/3600, (s%3600)/60)
+	case s >= 60:
+		return fmt.Sprintf("%dm", s/60)
+	default:
+		return fmt.Sprintf("%ds", s)
+	}
+}
+
+func shell() []string {
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		return nil
+	}
+	name := filepath.Base(sh)
+	out, err := exec.Command(sh, "--version").Output()
+	if err != nil {
+		return []string{name}
+	}
+	if v := versionOf(firstLine(string(out))); v != "" {
+		return []string{name + " " + v}
+	}
+	return []string{name}
+}
+
+// firstLine — первая непустая строка вывода.
+func firstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+var versionRe = regexp.MustCompile(`\d+\.[\d.]+`)
+
+// versionOf — номер версии из первой строки «--version»: у bash она
+// начинается с «GNU bash, version 5.2.37…», у zsh — «zsh 5.9 …».
+func versionOf(s string) string {
+	if m := versionRe.FindString(s); m != "" {
+		return m
+	}
+	return ""
+}
+
+func terminal() []string {
+	if os.Getenv("KITTY_WINDOW_ID") != "" || os.Getenv("KITTY_PID") != "" {
+		return []string{"kitty"}
+	}
+	if t := os.Getenv("TERM_PROGRAM"); t != "" {
+		return []string{t}
+	}
+	if t := os.Getenv("TERM"); t != "" {
+		return []string{t}
+	}
+	return nil
+}
+
+func wm() []string {
+	if os.Getenv("SWAYSOCK") != "" {
+		return []string{"sway"}
+	}
+	return nil
+}
+
+// layout — активная раскладка клавиатуры: её называет композитор.
+func layout() []string {
+	if os.Getenv("SWAYSOCK") == "" {
+		return nil
+	}
+	out, err := exec.Command("swaymsg", "-t", "get_inputs").Output()
+	if err != nil {
+		return nil
+	}
+	var inputs []struct {
+		Type string `json:"type"`
+		XKB  string `json:"xkb_active_layout_name"`
+	}
+	if err := json.Unmarshal(out, &inputs); err != nil {
+		return nil
+	}
+	for _, in := range inputs {
+		if in.Type == "keyboard" && in.XKB != "" {
+			return []string{in.XKB}
+		}
+	}
+	return nil
+}
+
+func locale() []string {
+	var parts []string
+	if lang := os.Getenv("LANG"); lang != "" {
+		parts = append(parts, lang)
+	}
+	if z := timezone(); z != "" {
+		parts = append(parts, z)
+	}
+	return join(parts)
+}
+
+// timezone — имя зоны из /etc/localtime (ссылка на zoneinfo), иначе —
+// короткое имя, которое даёт сама Go.
+func timezone() string {
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, z, ok := strings.Cut(target, "zoneinfo/"); ok {
+			return z
+		}
+	}
+	return time.Local.String()
+}
+
+func packages() []string {
+	var parts []string
+	if ents, err := os.ReadDir("/var/lib/pacman/local"); err == nil {
+		n := 0
+		for _, e := range ents {
+			if e.IsDir() {
+				n++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%d installed", n))
+	}
+	if t, ok := lastSync(); ok {
+		parts = append(parts, "sync "+ago(t))
+	}
+	return join(parts)
+}
+
+// lastSync — время последнего обновления баз pacman (самый свежий файл
+// в /var/lib/pacman/sync).
+func lastSync() (time.Time, bool) {
+	ents, err := os.ReadDir("/var/lib/pacman/sync")
+	if err != nil {
+		return time.Time{}, false
+	}
+	var latest time.Time
+	found := false
+	for _, e := range ents {
+		if fi, err := e.Info(); err == nil && (!found || fi.ModTime().After(latest)) {
+			latest, found = fi.ModTime(), true
+		}
+	}
+	return latest, found
+}
+
+// ago — «3d ago», «5h ago», «2m ago», «now».
+func ago(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
+}
+
+// diskUsage — занянто на корне: объём и процент.
+func diskUsage() []string {
+	var st unix.Statfs_t
+	if err := unix.Statfs("/", &st); err != nil {
+		return nil
+	}
+	total := st.Blocks * uint64(st.Frsize)
+	if total == 0 {
+		return nil
+	}
+	used := total - st.Bfree*uint64(st.Frsize)
+	return []string{fmt.Sprintf("%s / %s · %d%%", humanSize(used), humanSize(total), used*100/total)}
+}
+
+// humanSize — размер в коротком виде: 732M, 1.8T.
+func humanSize(b uint64) string {
+	const units = "BKMGTPE"
+	v := float64(b)
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	switch {
+	case i == 0:
+		return fmt.Sprintf("%dB", b)
+	case v < 10:
+		return fmt.Sprintf("%.1f%c", v, units[i])
+	default:
+		return fmt.Sprintf("%.0f%c", v, units[i])
+	}
+}
+
+// memory — занято ОЗУ: всего и свободно (MemTotal, MemAvailable).
+func memory() []string {
+	total, ok := meminfoKB("MemTotal")
+	if !ok || total == 0 {
+		return nil
+	}
+	avail, _ := meminfoKB("MemAvailable")
+	used := total - avail
+	pct := used * 100 / total
+	return []string{fmt.Sprintf("%s / %s · %d%%", humanSize(used*1024), humanSize(total*1024), pct)}
+}
+
+// meminfoKB — значение строки MemTotal/MemAvailable из /proc/meminfo в КиБ.
+func meminfoKB(key string) (uint64, bool) {
+	for _, line := range strings.Split(readFile("/proc/meminfo"), "\n") {
+		if v, ok := strings.CutPrefix(line, key+":"); ok {
+			f := strings.Fields(v)
+			if len(f) > 0 {
+				if n, err := strconv.ParseUint(f[0], 10, 64); err == nil {
+					return n, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+// network — есть ли выход в сеть: первый глобальный IPv4 и имя сети Wi-Fi.
+func network() []string {
+	var parts []string
+	if ip := localIP(); ip != "" {
+		parts = append(parts, ip)
+	}
+	if s := ssid(); s != "" {
+		parts = append(parts, s)
+	}
+	return join(parts)
+}
+
+// localIP — первый глобальный IPv4 включённого интерфейса (не loopback).
+func localIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, i := range ifaces {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := i.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ip, ok := a.(*net.IPNet); ok && !ip.IP.IsLoopback() && ip.IP.To4() != nil {
+				return ip.IP.String()
+			}
+		}
+	}
+	return ""
+}
+
+const iwdName = "net.connman.iwd"
+
+// ssid — имя подключённой Wi-Fi сети через iwd (системная шина, как в
+// internal/wifi). iwd не работает — пустое значение, строка отсеется.
+func ssid() string {
+	conn, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	var has bool
+	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, iwdName, dbus.FlagNoAutoStart).Store(&has); err != nil || !has {
+		return ""
+	}
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
+		return ""
+	}
+	// Подключённая сеть — объект сети со свойством Connected.
+	for _, ifs := range objs {
+		p, ok := ifs[iwdName+".Network"]
+		if !ok {
+			continue
+		}
+		if b, _ := p["Connected"].Value().(bool); b {
+			if s, _ := p["Name"].Value().(string); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// ── Железо ───────────────────────────────────────────────────────────────
+
+func board() []string {
+	var parts []string
+	for _, f := range []string{"sys_vendor", "board_name", "board_version"} {
+		if v := dmi(f); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return join(parts)
+}
+
+func bios() []string {
+	var parts []string
+	for _, f := range []string{"bios_vendor", "bios_version", "bios_date"} {
+		if v := dmi(f); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return join(parts)
+}
+
+// dmi — одно поле /sys/class/dmi/id. Часть полей читается только с root:
+// ошибка — пустое значение, строка просто отсеется.
+func dmi(file string) string {
+	data, err := os.ReadFile("/sys/class/dmi/id/" + file)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// join — значения в одну строку через « · » (одна строка на ключ).
+func join(parts []string) []string {
+	if len(parts) == 0 {
+		return nil
+	}
+	return []string{strings.Join(parts, " · ")}
+}
+
+func cpuModel() []string {
+	model := ""
+	// model name — первая строка такого вида в /proc/cpuinfo.
+	if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if v, ok := strings.CutPrefix(line, "model name"); ok {
+				model = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), ":"))
+				break
+			}
+		}
+	}
+	threads := cpuCount("/sys/devices/system/cpu/cpu[0-9]*")
+	cores := physicalCores()
+	var parts []string
+	if model != "" {
+		parts = append(parts, model)
+	}
+	if cores > 0 {
+		parts = append(parts, fmt.Sprintf("%d cores", cores))
+	}
+	if threads > 0 {
+		parts = append(parts, fmt.Sprintf("%d threads", threads))
+	}
+	return join(parts)
+}
+
+// readFile — содержимое файла или "".
+func readFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// cpuCount — сколько процессоров насчитала система.
+func cpuCount(glob string) int {
+	dirs, err := filepath.Glob(glob)
+	if err != nil {
+		return 0
+	}
+	return len(dirs)
+}
+
+// physicalCores — уникальные пары (physical_package_id, core_id): столько
+// физических ядер. У гибридных CPU (P+E) core_id у E-ядер свои — пара всё
+// равно различает ядра. Топологии нет — 0 (строка отсеется).
+func physicalCores() int {
+	type pair struct{ pkg, core string }
+	seen := map[pair]bool{}
+	dirs, err := filepath.Glob("/sys/devices/system/cpu/cpu[0-9]*/topology")
+	if err != nil {
+		return 0
+	}
+	for _, d := range dirs {
+		pkg := strings.TrimSpace(readFile(d + "/physical_package_id"))
+		core := strings.TrimSpace(readFile(d + "/core_id"))
+		if pkg == "" && core == "" {
+			continue
+		}
+		seen[pair{pkg, core}] = true
+	}
+	return len(seen)
+}
+
+func cpuFreq() []string {
+	// Средняя текущая частота по всем процессорам и governor первого.
+	var sum, n int64
+	dirs, err := filepath.Glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq")
+	if err == nil {
+		for _, f := range dirs {
+			if v, err := strconv.ParseInt(strings.TrimSpace(readFile(f)), 10, 64); err == nil {
+				sum += v
+				n++
+			}
+		}
+	}
+	var parts []string
+	if n > 0 {
+		ghz := float64(sum/n) / 1e6 // кГц → ГГц
+		parts = append(parts, fmt.Sprintf("%.1f GHz", ghz))
+	}
+	if g := strings.TrimSpace(readFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")); g != "" {
+		parts = append(parts, g)
+	}
+	return join(parts)
+}
+
+// cpuTemp — самая горячая температура процессора (sysfs hwmon: ядра
+// coretemp/k10temp/zenpower и похожие). Чипа нет — строки нет.
+func cpuTemp() []string {
+	chips := []string{"coretemp", "k10temp", "zenpower", "cpu_thermal", "k8temp", "fam15h_power"}
+	dirs, err := filepath.Glob("/sys/class/hwmon/hwmon*")
+	if err != nil {
+		return nil
+	}
+	for _, d := range dirs {
+		name := strings.TrimSpace(readFile(d + "/name"))
+		known := false
+		for _, c := range chips {
+			if strings.HasPrefix(name, c) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			continue
+		}
+		temps, err := filepath.Glob(d + "/temp[0-9]*_input")
+		if err != nil {
+			continue
+		}
+		var max int64 = -1
+		found := false
+		for _, f := range temps {
+			if v, err := strconv.ParseInt(strings.TrimSpace(readFile(f)), 10, 64); err == nil {
+				if !found || v > max {
+					max, found = v, true
+				}
+			}
+		}
+		if found {
+			return []string{fmt.Sprintf("%.1f °C", float64(max)/1000)}
+		}
+	}
+	return nil
+}
+
+var cardRe = regexp.MustCompile(`^card[0-9]+$`)
+
+// gpus — видеокарты: имя устройства из pci.ids и драйвер. Карт несколько —
+// по строке на каждую; одинаковые схлопываются.
+func gpus() []string {
+	dirs, err := filepath.Glob("/sys/class/drm/card*/device")
+	if err != nil {
+		return nil
+	}
+	var rows []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if !cardRe.MatchString(filepath.Base(filepath.Dir(d))) {
+			continue // card1-DP-1 — это коннектор, а не карта
+		}
+		vendor := strings.TrimPrefix(strings.TrimSpace(readFile(d+"/vendor")), "0x")
+		device := strings.TrimPrefix(strings.TrimSpace(readFile(d+"/device")), "0x")
+		if vendor == "" || device == "" {
+			continue
+		}
+		driver := ""
+		if link, err := os.Readlink(d + "/driver"); err == nil {
+			driver = filepath.Base(link)
+		}
+		name := pciName(vendor, device)
+		key := name + "|" + driver
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if driver != "" {
+			name += " · " + driver
+		}
+		rows = append(rows, name)
+	}
+	return rows
+}
+
+var (
+	pciOnce  sync.Once
+	pciNames map[string]string
+)
+
+// pciName — имя устройства из базы pci.ids: «10de:2702» → «AD104 [GeForce
+// RTX 4070]». Базы нет — «vendor:device».
+func pciName(vendor, device string) string {
+	pciOnce.Do(func() { pciNames = parsePCIIDs(readFile("/usr/share/hwdata/pci.ids")) })
+	if n, ok := pciNames[vendor+":"+device]; ok {
+		return n
+	}
+	return vendor + ":" + device
+}
+
+// parsePCIIDs — база pci.ids: строка вендора «10de  NVIDIA Corporation»,
+// под ней устройства с табом «\t2702  имя». Дочерние идентификаторы
+// (два таба) пропускаются.
+func parsePCIIDs(data string) map[string]string {
+	names := map[string]string{}
+	vendor := ""
+	for _, line := range strings.Split(data, "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "\t\t"):
+			continue // subvendor/subdevice
+		case strings.HasPrefix(line, "\t"):
+			if f := strings.Fields(line); len(f) >= 2 && vendor != "" {
+				names[vendor+":"+f[0]] = strings.Join(f[1:], " ")
+			}
+		default:
+			if f := strings.Fields(line); len(f) >= 2 {
+				vendor = f[0]
+			}
+		}
+	}
+	return names
+}
+
+func drives() []string {
+	if _, err := exec.LookPath("lsblk"); err != nil {
+		return nil
+	}
+	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,TRAN,MODEL").Output()
+	if err != nil {
+		return nil
+	}
+	var data struct {
+		BlockDevices []struct {
+			Name  string  `json:"name"`
+			Size  uint64  `json:"size"`
+			Type  string  `json:"type"`
+			Tran  *string `json:"tran"`
+			Model *string `json:"model"`
+		} `json:"blockdevices"`
+	}
+	if err := json.Unmarshal(out, &data); err != nil {
+		return nil
+	}
+	var rows []string
+	for _, d := range data.BlockDevices {
+		if d.Type != "disk" || virtualDisk(d.Name) {
+			continue
+		}
+		parts := []string{d.Name}
+		if d.Model != nil && *d.Model != "" {
+			parts = append(parts, *d.Model)
+		}
+		parts = append(parts, humanSize(d.Size))
+		if d.Tran != nil && *d.Tran != "" {
+			parts = append(parts, *d.Tran) // nvme, sata, usb…
+		}
+		rows = append(rows, strings.Join(parts, " · "))
+	}
+	return rows
+}
+
+// virtualDisk — устройство не настоящее: loop, zram, ram, dm- (LVM/шифрование).
+func virtualDisk(name string) bool {
+	for _, p := range []string{"loop", "zram", "ram", "dm-"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// display — мониторы: имя выхода, текущее разрешение и частота (их называет
+// композитор). Без композитора строки нет.
+func display() []string {
+	if os.Getenv("SWAYSOCK") == "" {
+		return nil
+	}
+	out, err := exec.Command("swaymsg", "-t", "get_outputs").Output()
+	if err != nil {
+		return nil
+	}
+	var outs []struct {
+		Name        string `json:"name"`
+		CurrentMode *struct {
+			Width   int   `json:"width"`
+			Height  int   `json:"height"`
+			Refresh int64 `json:"refresh"`
+		} `json:"current_mode"`
+	}
+	if err := json.Unmarshal(out, &outs); err != nil {
+		return nil
+	}
+	var rows []string
+	for _, o := range outs {
+		if o.CurrentMode == nil || o.CurrentMode.Width == 0 {
+			continue
+		}
+		parts := []string{o.Name, fmt.Sprintf("%dx%d", o.CurrentMode.Width, o.CurrentMode.Height)}
+		if hz := formatHz(o.CurrentMode.Refresh); hz != "" {
+			parts = append(parts, hz)
+		}
+		rows = append(rows, strings.Join(parts, " · "))
+	}
+	return rows
+}
+
+// formatHz — частота из миллигерц: 60000 → «60 Hz», 59950 → «59.95 Hz».
+func formatHz(mhz int64) string {
+	if mhz <= 0 {
+		return ""
+	}
+	s := strconv.FormatFloat(float64(mhz)/1000, 'f', 3, 64)
+	s = strings.TrimRight(s, "0")
+	s = strings.TrimSuffix(s, ".")
+	return s + " Hz"
+}
+
+func battery() []string {
+	dirs, err := filepath.Glob("/sys/class/power_supply/BAT*")
+	if err != nil || len(dirs) == 0 {
+		return nil
+	}
+	var rows []string
+	for _, d := range dirs {
+		var parts []string
+		if cap := strings.TrimSpace(readFile(d + "/capacity")); cap != "" {
+			parts = append(parts, cap+"%")
+		}
+		if st := strings.TrimSpace(readFile(d + "/status")); st != "" {
+			parts = append(parts, st)
+		}
+		if tech := strings.TrimSpace(readFile(d + "/technology")); tech != "" {
+			parts = append(parts, tech)
+		}
+		if len(parts) > 0 {
+			rows = append(rows, strings.Join(parts, " · "))
+		}
+	}
+	return rows
+}
+
+// nets — физические сетевые интерфейсы: имя, состояние, MAC и чип.
+// Виртуальные (docker0, virbr0, br-*, lo) отсеиваются: у них нет каталога
+// device в sysfs.
+func nets() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var rows []string
+	for _, i := range ifaces {
+		if i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if _, err := os.Stat("/sys/class/net/" + i.Name + "/device"); err != nil {
+			continue
+		}
+		state := "down"
+		if i.Flags&net.FlagUp != 0 {
+			state = "up"
+		}
+		parts := []string{i.Name, state}
+		if mac := i.HardwareAddr.String(); mac != "" {
+			parts = append(parts, mac)
+		}
+		if chip := netChip(i.Name); chip != "" {
+			parts = append(parts, chip)
+		}
+		rows = append(rows, strings.Join(parts, " · "))
+	}
+	return rows
+}
+
+// netChip — чип сетевого интерфейса: vendor/device из sysfs → pci.ids.
+func netChip(ifname string) string {
+	base := "/sys/class/net/" + ifname + "/device"
+	vendor := strings.TrimPrefix(strings.TrimSpace(readFile(base+"/vendor")), "0x")
+	device := strings.TrimPrefix(strings.TrimSpace(readFile(base+"/device")), "0x")
+	if vendor == "" || device == "" {
+		return ""
+	}
+	return pciName(vendor, device)
+}
