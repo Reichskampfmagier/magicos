@@ -2,7 +2,7 @@ package main
 
 // info.go — откуда берётся каждая строка сводки. Всё читается из системы:
 // /proc, /sys, D-Bus и штатные утилиты (swaymsg, pactl, lsblk). Своего
-// состояния нет, на диск ничего не пишется (кэш данных с root — этап 2).
+// состояния нет; на диск пишется только кэш планок памяти (см. dimm.go).
 //
 // Коллектор возвращает список значений: обычно одно, но у того, чего
 // несколько (диски, мониторы, сетевые интерфейсы), — по одному на строку.
@@ -63,6 +63,7 @@ func collectors() []collector {
 		{key: "cpu temp", right: true, fn: cpuTemp},
 		{key: "gpu", static: true, right: true, fn: gpus},
 		{key: "memory", right: true, fn: memory},
+		{key: "dimm", right: true, fn: dimm},
 		{key: "drives", static: true, right: true, fn: drives},
 		{key: "display", fn: display},
 		{key: "battery", fn: battery},

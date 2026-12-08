@@ -1,7 +1,7 @@
 # MagicOS — набор утилит поверх Arch Linux в одном стиле.
 # Собирается прямо из этого репозитория: makepkg -si
 pkgname=magicos
-pkgver=r177.d1d887e
+pkgver=r57.f8fe488
 pkgrel=1
 pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch'
 arch=('x86_64')
@@ -24,6 +24,7 @@ depends=(
 	'gpu-screen-recorder' 'grim' 'slurp' 'wl-clipboard' 'swappy'  # screenspy: повтор и запись, скриншоты, буфер, редактор
 	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
+	'dmidecode'                                                     # superfetch: планки памяти (R — только с root, через pkexec)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
 makedepends=('go' 'git')
@@ -40,7 +41,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -64,6 +65,11 @@ package() {
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба magicos-volume, win+shift+v
 	install -Dm755 "$srcdir/bin/superfetch" "$pkgdir/usr/bin/superfetch" # системная сводка
+	# Помощник superfetch: читает планки памяти (SMBIOS), запускается только
+	# через pkexec по правилу org.magicos.superfetch.memory.
+	install -Dm755 "$srcdir/bin/superfetch-helper" "$pkgdir/usr/lib/magicos/superfetch-helper"
+	install -Dm644 dist/polkit-1/actions/org.magicos.superfetch.policy \
+		"$pkgdir/usr/share/polkit-1/actions/org.magicos.superfetch.policy"
 
 	# screenspy: скриншоты, запись и мгновенный повтор. Повтор и запись — службы пользователя magicos-replay@ и
 	# magicos-record@ (ниже, со всеми), клавиши — в правилах sway. Скрипт после сохранения вызывает gpu-screen-recorder.

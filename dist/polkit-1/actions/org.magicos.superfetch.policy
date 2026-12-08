@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- MagicOS superfetch: данные планок памяти (SMBIOS). Помощник
+     /usr/lib/magicos/superfetch-helper запускается через pkexec. Чтение
+     планок — инвентарные данные (производитель, объём, тип, частота),
+     секретов нет, поэтому без пароля: только в своей активной сессии
+     (allow_active=yes, как у org.magicos.vpn.list). -->
+<policyconfig>
+  <vendor>MagicOS</vendor>
+  <action id="org.magicos.superfetch.memory">
+    <description>Read memory module information (SMBIOS)</description>
+    <message>Authentication is required to read memory module information</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/magicos/superfetch-helper</annotate>
+  </action>
+</policyconfig>

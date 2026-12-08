@@ -39,7 +39,7 @@ func TestModelView(t *testing.T) {
 	m = mm.(model)
 
 	v = m.View().Content
-	for _, key := range []string{"uptime:", "memory:"} {
+	for _, key := range []string{"uptime:", "memory:", "dimm:"} {
 		if !strings.Contains(v, key) {
 			t.Errorf("после тика нет %q", key)
 		}
@@ -53,4 +53,30 @@ func strip(s string) string {
 		b.WriteString(strings.TrimSpace(line) + "\n")
 	}
 	return b.String()
+}
+
+// TestCollapse — одинаковые значения схлопываются в одно с числом «Nx»,
+// порядок первого появления сохраняется.
+func TestCollapse(t *testing.T) {
+	got := collapse([]string{"Samsung · 16 GiB", "Samsung · 16 GiB", "859B · 8 GiB"})
+	want := []string{"2x Samsung · 16 GiB", "859B · 8 GiB"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("схлопывание дало %q, ждали %q", got, want)
+	}
+
+	// Одинаковые значения не рядом: считаем все вхождения.
+	got = collapse([]string{"A", "B", "A"})
+	want = []string{"2x A", "B"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("схлопывание дало %q, ждали %q", got, want)
+	}
+
+	// Разные значения и один элемент — без числа.
+	got = collapse([]string{"A", "B"})
+	if strings.Join(got, "|") != "A|B" {
+		t.Errorf("разные значения изменились: %q", got)
+	}
+	if got = collapse([]string{"A"}); len(got) != 1 || got[0] != "A" {
+		t.Errorf("один элемент изменился: %q", got)
+	}
 }
