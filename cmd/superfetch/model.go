@@ -2,15 +2,17 @@ package main
 
 // model.go — модель сводки superfetch: столбик «ключ: значение» по центру,
 // справа временный столбик конфигурации пк (потом — миниатюра, этап 3),
-// слева заглушка лого (кружок). Данные собираются из системы (info.go):
+// слева серафим (internal/logo — картинка как есть; без картинок терминала
+// блок пуст). Данные собираются из системы (info.go):
 // статические значения — один раз при старте, динамические обновляются
 // каждый Refresh. Пустые строки отсекаются: нет данных — нет строки.
 // Планки памяти читаются автоматически при старте (dimm.go): pkexec
 // без пароля, вывод помощника — в кэш ~/.cache/superfetch.
 
 import (
+	"bytes"
 	"fmt"
-	"math"
+	"image/png"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"magicos/internal/logo"
 	"magicos/internal/theme"
 )
 
@@ -25,9 +28,10 @@ import (
 // частота, температура…).
 const Refresh = time.Second
 
-// logoH — высота заглушки лого в строках: столько же, сколько строк у
-// будущего логотипа MagicOS (internal/logo — пять рядов клеток).
-const logoH = 7
+// seraphimID — база номеров картинки серафима: картинка одна, номер у неё
+// первый. У буквенного логотипа свои номера (logo.ID) — superfetch живёт в
+// своём процессе, но номера не пересекаются и здесь.
+const seraphimID = 0x10C400
 
 // colGap — просвет между центральным и правым столбиками, в клетках.
 const colGap = 4
@@ -36,7 +40,7 @@ const colGap = 4
 // отступ (решение автора). Длинные строки левого столбика обрезаются,
 // чтобы освободить место: правый столбик стоит на одном месте при любом
 // размере терминала.
-const rightAt = 56
+const rightAt = 75
 
 type (
 	tickMsg time.Time // пора обновить динамические значения
@@ -62,13 +66,14 @@ type model struct {
 	rows  []row
 	width int
 	st    theme.Styles
+	pics  *theme.Pics // серафим у терминала (kitty-заполнители)
 	quit  bool
 	err   string    // ошибка помощника под сводкой
 	errAt time.Time // когда она появилась (показ errFor секунд)
 }
 
 func newModel() model {
-	m := model{st: theme.New(true)}
+	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID)}
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
 	for i, c := range m.cols {
@@ -132,7 +137,18 @@ func (m model) collect() tea.Cmd {
 	}
 }
 
+// Update — обработка сообщения и, если картинка серафима устарела
+// (изменился размер блока или клетки), передача новой терминалу.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	mm, cmd := m.update(msg)
+	m = mm.(model)
+	if spec, ok := m.seraphimSpec(); ok {
+		cmd = tea.Batch(cmd, m.pics.Sync([]theme.PicSpec{spec}))
+	}
+	return m, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
@@ -157,6 +173,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.collect()            // строку планок обновляем сразу
 		}
 		m.err, m.errAt = msg.err.Error(), time.Now()
+
+	case tea.RawMsg:
+		m.pics.Delivered(msg) // картинка серафима у терминала
 
 	case tea.KeyPressMsg:
 		switch theme.Key(msg) {
@@ -191,18 +210,16 @@ func (m model) View() tea.View {
 		}
 	}
 
-	// Заглушка лого слева, по вертикали — против середины столбика.
-	art := circle(min(len(center), logoH))
-	aw := 0
-	for _, l := range art {
-		aw = max(aw, lipgloss.Width(l))
-	}
+	// Левый блок — серафим: в kitty картинка (kitty-заполнители), без
+	// поддержки картинок пусто (решение автора). Ширина блока резервируется
+	// и до того, как картинка пришла: центральный столбик не сдвигается.
+	art, aw := m.seraphimLines()
 	pad := max((len(center)-len(art))/2, 0)
 
 	var b strings.Builder
 	for i, line := range center {
 		// Одинаковый отступ у всех строк: ключи столбика — в одной
-		// колонке. Кружок занимает часть отступа, остальные строки
+		// колонке. Серафим занимает часть отступа, остальные строки
 		// просто пустеют на его ширину.
 		var left string
 		if j := i - pad; j >= 0 && j < len(art) {
@@ -237,28 +254,58 @@ func (m model) View() tea.View {
 	return v
 }
 
-// circle — заглушка лого: кружок высотой h строк. Клетка терминала примерно
-// вдвое выше своей ширины, поэтому кружок шириной 2h клеток — в терминале
-// он выглядит круглым.
-func circle(h int) []string {
-	if h <= 0 {
-		return nil
-	}
-	w := h * 2
-	rows := make([]string, h)
-	for y := 0; y < h; y++ {
-		// Полуполовина ширины кружка в этой строке: уравнение эллипса.
-		dy := (2*float64(y) - float64(h-1)) / float64(h)
-		half := float64(w) / 2 * math.Sqrt(max(0, 1-dy*dy))
-		var b strings.Builder
-		for x := 0; x < w; x++ {
-			if math.Abs(float64(x)-(float64(w)-1)/2) <= half {
-				b.WriteString("█")
-			} else {
-				b.WriteString(" ")
-			}
+// seraphimRows — строк в левом блоке: ровно столько же, сколько строк
+// центрального столбика — серафим встаёт в рост сводки.
+func (m model) seraphimRows() int {
+	n := 0
+	for _, r := range m.rows {
+		if !r.right {
+			n += len(r.vals)
 		}
-		rows[y] = strings.TrimRight(b.String(), " ")
 	}
-	return rows
+	return n
+}
+
+// seraphimSpec — картинка серафима под нынешний блок: cols клеток в
+// ширину (без растяжения: холст серафима пропорционален блоку), rows
+// строк. ok — блок ненулевой и терминал умеет картинки.
+func (m model) seraphimSpec() (theme.PicSpec, bool) {
+	rows := m.seraphimRows()
+	if rows <= 0 || !theme.GraphicsOK() {
+		return theme.PicSpec{}, false
+	}
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2 // клетка примерно вдвое выше ширины
+	}
+	cols := logo.SeraphimCols(rows, cw, ch)
+	key := fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch)
+	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
+		var b bytes.Buffer
+		png.Encode(&b, logo.Seraphim(cols, cw, rows, ch))
+		return b.Bytes()
+	}}, true
+}
+
+// seraphimLines — левый блок: строки ячеек-заполнителей картинки (kitty)
+// или пустые строки (картинок нет). Ширина aw резервируется всегда, когда
+// терминал умеет картинки: центральный столбик стоит на месте.
+func (m model) seraphimLines() ([]string, int) {
+	rows := m.seraphimRows()
+	if rows <= 0 || !theme.GraphicsOK() {
+		return nil, 0
+	}
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2
+	}
+	cols := logo.SeraphimCols(rows, cw, ch)
+	id := m.pics.View(fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch))
+	lines := make([]string, rows)
+	for r := range lines {
+		if id != 0 {
+			lines[r] = theme.PlaceholderRow(id, r, cols)
+		}
+	}
+	return lines, cols
 }
