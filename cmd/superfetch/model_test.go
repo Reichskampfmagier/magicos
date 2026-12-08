@@ -39,7 +39,7 @@ func TestModelView(t *testing.T) {
 	m = mm.(model)
 
 	v = m.View().Content
-	for _, key := range []string{"uptime:", "memory:", "dimm:"} {
+	for _, key := range []string{"uptime:"} {
 		if !strings.Contains(v, key) {
 			t.Errorf("после тика нет %q", key)
 		}

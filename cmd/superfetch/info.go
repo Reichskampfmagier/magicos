@@ -29,17 +29,15 @@ import (
 // collector — один ключ сводки и способ получить его значение. static —
 // значение не меняется за время сеанса (дистрибутив, ядро, плата):
 // собирается один раз при старте; остальное обновляется каждый тик.
-// right — строка конфигурации пк: рисуется в правом столбике (временная
-// форма будущего миниатюра, этап 3).
 type collector struct {
 	key    string
 	static bool
-	right  bool
 	fn     func() []string
 }
 
-// collectors — порядок строк: сначала всё, что касается системы, потом
-// железо (оно уезжает в правый столбик).
+// collectors — порядок строк сводки. Железо (board, bios, cpu, gpu,
+// memory, dimm, drives) здесь не участвует: его данные поедут в миниатюру
+// конфигурации пк и её иконки (этап 3 спецификации) — см. раздел «Железо».
 func collectors() []collector {
 	return []collector{
 		{key: "user", static: true, fn: userName},
@@ -56,15 +54,6 @@ func collectors() []collector {
 		{key: "packages", fn: packages},
 		{key: "disk", fn: diskUsage},
 		{key: "network", fn: network},
-		{key: "board", static: true, right: true, fn: board},
-		{key: "bios", static: true, right: true, fn: bios},
-		{key: "cpu", static: true, right: true, fn: cpuModel},
-		{key: "cpu freq", right: true, fn: cpuFreq},
-		{key: "cpu temp", right: true, fn: cpuTemp},
-		{key: "gpu", static: true, right: true, fn: gpus},
-		{key: "memory", right: true, fn: memory},
-		{key: "dimm", right: true, fn: dimm},
-		{key: "drives", static: true, right: true, fn: drives},
 		{key: "display", fn: display},
 		{key: "battery", fn: battery},
 		{key: "net", fn: nets},
@@ -443,6 +432,9 @@ func ssid() string {
 }
 
 // ── Железо ───────────────────────────────────────────────────────────────
+// Функции этого раздела пока не в списке collectors(): строки конфигурации
+// пк не рисуются столбиком, их данные поедут в миниатюру и её иконки
+// (этап 3 спецификации). Не удалять.
 
 func board() []string {
 	var parts []string

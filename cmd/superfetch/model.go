@@ -1,7 +1,6 @@
 package main
 
 // model.go — модель сводки superfetch: столбик «ключ: значение» по центру,
-// справа временный столбик конфигурации пк (потом — миниатюра, этап 3),
 // слева серафим (internal/logo — картинка как есть; без картинок терминала
 // блок пуст). Данные собираются из системы (info.go):
 // статические значения — один раз при старте, динамические обновляются
@@ -33,15 +32,6 @@ const Refresh = time.Second
 // своём процессе, но номера не пересекаются и здесь.
 const seraphimID = 0x10C400
 
-// colGap — просвет между центральным и правым столбиками, в клетках.
-const colGap = 4
-
-// rightAt — с какой колонки начинается правый столбик: фиксированный
-// отступ (решение автора). Длинные строки левого столбика обрезаются,
-// чтобы освободить место: правый столбик стоит на одном месте при любом
-// размере терминала.
-const rightAt = 75
-
 type (
 	tickMsg time.Time // пора обновить динамические значения
 	dataMsg struct {
@@ -53,12 +43,10 @@ type (
 
 // row — одна строка сводки: ключ и значения. Значений несколько — когда
 // вещь их несколько (диски, мониторы, сетевые интерфейсы): у каждой
-// значения своя строка с тем же ключом. right — строка конфигурации пк:
-// она рисуется в правом столбике.
+// значения своя строка с тем же ключом.
 type row struct {
-	key   string
-	vals  []string
-	right bool
+	key  string
+	vals []string
 }
 
 type model struct {
@@ -77,7 +65,7 @@ func newModel() model {
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
 	for i, c := range m.cols {
-		m.rows[i] = row{key: c.key, right: c.right}
+		m.rows[i] = row{key: c.key}
 		if c.static {
 			m.rows[i].vals = collapse(c.fn()) // не меняется за сеанс — один раз
 		}
@@ -195,18 +183,11 @@ func (m model) View() tea.View {
 	}
 	st := m.st
 
-	// Два столбика: система — по центру, конфигурация пк — справа.
-	// Строки обоих строятся одинаково: «ключ: значение», ключ тусклый,
-	// значение ярче.
-	var center, right []string
+	// Столбик системы: «ключ: значение», ключ тусклый, значение ярче.
+	var center []string
 	for _, r := range m.rows {
 		for _, v := range r.vals {
-			line := st.Dim.Render(r.key+":") + " " + st.Row.Render(v)
-			if r.right {
-				right = append(right, line)
-			} else {
-				center = append(center, line)
-			}
+			center = append(center, st.Dim.Render(r.key+":")+" "+st.Row.Render(v))
 		}
 	}
 
@@ -228,13 +209,6 @@ func (m model) View() tea.View {
 			left = strings.Repeat(" ", aw)
 		}
 		s := left + "  " + line
-		if i < len(right) {
-			// Правый столбик — с фиксированной колонки rightAt: строку
-			// левого столбика обрезаем до rightAt-colGap, потом просвет
-			// colGap и строка правого.
-			head := ansi.Truncate(s, rightAt-colGap, "…")
-			s = head + strings.Repeat(" ", rightAt-lipgloss.Width(head)) + strings.Repeat(" ", colGap) + right[i]
-		}
 		if m.width > 0 {
 			s = ansi.Truncate(s, m.width, "…")
 		}
@@ -259,9 +233,7 @@ func (m model) View() tea.View {
 func (m model) seraphimRows() int {
 	n := 0
 	for _, r := range m.rows {
-		if !r.right {
-			n += len(r.vals)
-		}
+		n += len(r.vals)
 	}
 	return n
 }
