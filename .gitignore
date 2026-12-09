@@ -20,3 +20,6 @@ bin/
 *.pkg.tar.*
 /keyring/src/
 /keyring/pkg/
+/yay/src/
+/yay/pkg/
+/yay/*.tar.gz

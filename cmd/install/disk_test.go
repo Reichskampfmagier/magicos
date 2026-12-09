@@ -244,3 +244,27 @@ func TestBIOS(t *testing.T) {
 
 // uefiOff — тест без UEFI: diskModel не включает его обратно.
 var uefiOff bool
+
+// Удалённый раздел до самого конца диска (размер диска не кратен МиБ): место
+// под Linux не заходит в последний МиБ — там запасная таблица GPT, archinstall
+// туда не пишет.
+func TestRegionGPTTail(t *testing.T) {
+	m := diskModel(t)
+	d := &m.space.disks[1]           // sda, пустой
+	d.size = 1000204886016 + 512*700 // не кратно МиБ
+	last := d.size - 34*512          // раздел до последнего сектора, как у parted 100%
+	d.segs = []segment{{kind: segPart, name: "sda1", path: "/dev/sda1", fs: "ext4", start: mib, end: last}}
+	d.refree()
+	m = press(press(to(t, m, "sda1"), "x"), "enter")
+	m = press(press(to(t, m, "sda1"), "f"), "enter")
+	m = press(m, "right")
+	if m.space.linux.end > d.size-mib {
+		t.Fatalf("region ends at %d, disk %d", m.space.linux.end, d.size)
+	}
+	cfg, _ := m.installConfig()
+	_, create, _ := parts(t, cfg)
+	p := create[len(create)-1]
+	if end := uint64(mibOf(p, "start")+mibOf(p, "size")) * mib; end > d.size-mib {
+		t.Errorf("last partition ends at %d, gpt end %d", end, d.size-mib)
+	}
+}

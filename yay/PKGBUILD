@@ -1,0 +1,41 @@
+# yay — помощник AUR (пакеты, которых нет в репозиториях Arch). В Arch его нет, поэтому он лежит в репозитории
+# MagicOS: установщик ставит его вместе с системой, обновления приходят через pacman -Syu.
+# Это PKGBUILD yay-bin из AUR (https://aur.archlinux.org/packages/yay-bin, автор yay — Jguer): готовая
+# программа с GitHub yay, только x86_64. Новая версия yay — pkgver и sha256sums из AUR, потом выпуск.
+# Собирается из этой папки: makepkg
+pkgname=yay-bin
+pkgver=13.1.0
+pkgrel=1
+pkgdesc="Yet another yogurt. Pacman wrapper and AUR helper written in go. Pre-compiled."
+arch=('x86_64')
+url="https://github.com/Jguer/yay"
+license=('GPL-3.0-or-later')
+depends=(
+  'pacman>6.1'
+  'git'
+)
+optdepends=(
+  'sudo: privilege elevation'
+  'doas: privilege elevation'
+)
+provides=('yay')
+conflicts=('yay')
+
+source=("https://github.com/Jguer/yay/releases/download/v${pkgver}/yay_${pkgver}_x86_64.tar.gz")
+sha256sums=('18acab0ff3aa3927eba21cd774bac52cfd6dd366dc68b0d1a12b10120190cd3c')
+
+package() {
+  _output="${srcdir}/yay_${pkgver}_${CARCH}"
+  install -Dm755 "${_output}/yay" "${pkgdir}/usr/bin/yay"
+  install -Dm644 "${_output}/yay.8" "${pkgdir}/usr/share/man/man8/yay.8"
+
+  # Дополнение команд в оболочках
+  install -Dm644 "${_output}/bash" "${pkgdir}/usr/share/bash-completion/completions/yay"
+  install -Dm644 "${_output}/zsh" "${pkgdir}/usr/share/zsh/site-functions/_yay"
+  install -Dm644 "${_output}/fish" "${pkgdir}/usr/share/fish/vendor_completions.d/yay.fish"
+
+  for locale in "${_output}"/*.mo; do
+    lang="${locale##*/}"
+    install -Dm644 "${locale}" "${pkgdir}/usr/share/locale/${lang%.mo}/LC_MESSAGES/yay.mo"
+  done
+}

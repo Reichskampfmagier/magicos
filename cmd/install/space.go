@@ -159,8 +159,11 @@ func (f *spaceForm) around(di, si int) region {
 	for b < len(f.disks[di].segs)-1 && f.usable(di, b+1) {
 		b++
 	}
-	segs := f.disks[di].segs
-	return region{ok: true, disk: di, start: segs[a].start, end: segs[b].end}
+	d := f.disks[di]
+	// Удалённый раздел мог доходить до самого конца диска, а последний МиБ —
+	// запасная таблица GPT: archinstall туда не пишет («Partition overlaps
+	// backup GPT header»). Свободное место refree и так обрезает.
+	return region{ok: true, disk: di, start: d.segs[a].start, end: min(d.segs[b].end, d.usableEnd())}
 }
 
 // syncDisk — пункт disk настроен, когда выбрано место под Linux (шаг

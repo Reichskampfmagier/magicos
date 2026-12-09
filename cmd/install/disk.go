@@ -237,7 +237,7 @@ func (d *disk) refree() {
 	sort.Slice(parts, func(i, j int) bool { return parts[i].start < parts[j].start })
 	d.segs = nil
 	pos := uint64(alignStart)
-	end := d.size - min(gptTail, d.size)
+	end := d.usableEnd()
 	free := func(to uint64) {
 		if to > pos && to-pos >= minFree {
 			d.segs = append(d.segs, segment{kind: segFree, start: pos, end: to})
@@ -250,6 +250,10 @@ func (d *disk) refree() {
 	}
 	free(end)
 }
+
+// usableEnd — докуда можно размечать: последний МиБ диска — запасная
+// таблица GPT (и выравнивание у MBR).
+func (d disk) usableEnd() uint64 { return d.size - min(gptTail, d.size) }
 
 // seg — номер куска с устройством path; -1 — нет.
 func (d disk) seg(path string) int {
