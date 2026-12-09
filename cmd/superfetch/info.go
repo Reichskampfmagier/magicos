@@ -729,6 +729,44 @@ func virtualDisk(name string) bool {
 	return false
 }
 
+// driveKinds — тип каждого накопителя для миниатюры: «nvme», «ssd», «hdd».
+// Считаются только физические диски внутренних шин: usb — внешний, прочие
+// (mmc, virtio…) не конфигурация платы. sata делится по rotational: 1 —
+// вращающийся диск, 0 — твердотельный.
+func driveKinds() []string {
+	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,TRAN").Output()
+	if err != nil {
+		return nil
+	}
+	var data struct {
+		BlockDevices []struct {
+			Name string  `json:"name"`
+			Type string  `json:"type"`
+			Tran *string `json:"tran"`
+		} `json:"blockdevices"`
+	}
+	if err := json.Unmarshal(out, &data); err != nil {
+		return nil
+	}
+	var kinds []string
+	for _, d := range data.BlockDevices {
+		if d.Type != "disk" || virtualDisk(d.Name) || d.Tran == nil {
+			continue
+		}
+		switch *d.Tran {
+		case "nvme":
+			kinds = append(kinds, "nvme")
+		case "sata":
+			if strings.TrimSpace(readFile("/sys/block/"+d.Name+"/queue/rotational")) == "1" {
+				kinds = append(kinds, "hdd")
+			} else {
+				kinds = append(kinds, "ssd")
+			}
+		}
+	}
+	return kinds
+}
+
 // display — мониторы: имя выхода, текущее разрешение и частота (их называет
 // композитор). Без композитора строки нет.
 func display() []string {

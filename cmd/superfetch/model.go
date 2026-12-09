@@ -32,6 +32,10 @@ const Refresh = time.Second
 // своём процессе, но номера не пересекаются и здесь.
 const seraphimID = 0x10C400
 
+// miniID — база номеров миниатюры конфигурации: своя, дальше seraphimID.
+// Ключ картинки — размер в клетках и клетки, как у серафима.
+const miniID = 0x10C500
+
 type (
 	tickMsg time.Time // пора обновить динамические значения
 	dataMsg struct {
@@ -50,18 +54,28 @@ type row struct {
 }
 
 type model struct {
-	cols  []collector
-	rows  []row
-	width int
-	st    theme.Styles
-	pics  *theme.Pics // серафим у терминала (kitty-заполнители)
-	quit  bool
-	err   string    // ошибка помощника под сводкой
-	errAt time.Time // когда она появилась (показ errFor секунд)
+	cols      []collector
+	rows      []row
+	width     int
+	st        theme.Styles
+	pics      *theme.Pics // серафим у терминала (kitty-заполнители)
+	miniPics  *theme.Pics // миниатюра конфигурации у терминала
+	quit      bool
+	err       string     // ошибка помощника под сводкой
+	errAt     time.Time  // когда она появилась (показ errFor секунд)
+	mini      MiniConfig // конфигурация миниатюры: флаг -md или кэш помощника
+	miniGiven bool       // флаг задан: сводка кэша её не перекрывает
 }
 
-func newModel() model {
-	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID)}
+func newModel(mini MiniConfig, miniGiven bool) model {
+	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID), miniPics: theme.NewPics(miniID), mini: mini, miniGiven: miniGiven}
+	// Железо миниатюры — из системы: видеокарты и накопители. Сокёты, слоты
+	// и планки — из флага -md, а без флага — из кэша помощника (на сокет).
+	m.mini.GPUs = len(gpus())
+	m.mini.Drives = driveKinds()
+	if !miniGiven {
+		m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
+	}
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
 	for i, c := range m.cols {
@@ -133,6 +147,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if spec, ok := m.seraphimSpec(); ok {
 		cmd = tea.Batch(cmd, m.pics.Sync([]theme.PicSpec{spec}))
 	}
+	if spec, ok := m.miniSpec(); ok {
+		cmd = tea.Batch(cmd, m.miniPics.Sync([]theme.PicSpec{spec}))
+	}
 	return m, cmd
 }
 
@@ -158,18 +175,23 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dimmMsg:
 		if msg.err == nil {
 			m.err, m.errAt = "", time.Time{} // вышло — старая ошибка уходит
-			return m, m.collect()            // строку планок обновляем сразу
+			if !m.miniGiven {
+				m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
+			}
+			return m, m.collect() // строку планок обновляем сразу
 		}
 		m.err, m.errAt = msg.err.Error(), time.Now()
 
 	case tea.RawMsg:
-		m.pics.Delivered(msg) // картинка серафима у терминала
+		m.pics.Delivered(msg)     // картинка серафима у терминала
+		m.miniPics.Delivered(msg) // миниатюра у терминала
 
 	case tea.KeyPressMsg:
 		switch theme.Key(msg) {
 		case "q", "esc", "backspace", "ctrl+c":
 			m.quit = true
-			return m, tea.Quit
+			// картинки — из памяти терминала (как в install и wifi).
+			return m, tea.Sequence(tea.Raw(m.pics.Forget()+m.miniPics.Forget()), tea.Quit)
 		}
 	}
 	return m, nil
@@ -197,8 +219,21 @@ func (m model) View() tea.View {
 	art, aw := m.seraphimLines()
 	pad := max((len(center)-len(art))/2, 0)
 
+	// Правый блок — миниатюра: miniCols клеток заполнителей справа у каждой
+	// строки. Столбик сводки обрезается до avail, чтобы не залезть под
+	// миниатюру; миниатюра может быть выше сводки — лишние строки пустые
+	// слева. В узком окне миниатюра бок о бок с серафимом и сводкой не
+	// помещается: miniBlock прячет её и вся ширина достаётся сводке (решение
+	// автора). Иначе область заполнителей выходит рваной и kitty рисует
+	// картинку распадком.
+	miniLines, miniCols := m.miniBlock()
+	avail := 0
+	if m.width > 0 && miniCols > 0 {
+		avail = max(m.width-aw-2-miniCols-2, 0)
+	}
+
 	var b strings.Builder
-	for i, line := range center {
+	for i := 0; i < max(len(center), len(miniLines)); i++ {
 		// Одинаковый отступ у всех строк: ключи столбика — в одной
 		// колонке. Серафим занимает часть отступа, остальные строки
 		// просто пустеют на его ширину.
@@ -208,7 +243,20 @@ func (m model) View() tea.View {
 		} else {
 			left = strings.Repeat(" ", aw)
 		}
+		line := ""
+		if i < len(center) {
+			line = center[i]
+		}
+		if avail > 0 {
+			line = ansi.Truncate(line, avail, "…")
+			if w := lipgloss.Width(line); w < avail {
+				line += strings.Repeat(" ", avail-w)
+			}
+		}
 		s := left + "  " + line
+		if miniCols > 0 && i < len(miniLines) {
+			s += "  " + miniLines[i]
+		}
 		if m.width > 0 {
 			s = ansi.Truncate(s, m.width, "…")
 		}
@@ -273,6 +321,71 @@ func (m model) seraphimLines() ([]string, int) {
 	}
 	cols := logo.SeraphimCols(rows, cw, ch)
 	id := m.pics.View(fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch))
+	lines := make([]string, rows)
+	for r := range lines {
+		if id != 0 {
+			lines[r] = theme.PlaceholderRow(id, r, cols)
+		}
+	}
+	return lines, cols
+}
+
+// miniSpec — картинка миниатюры под нынешнюю конфигурацию: холст ровно
+// cols*cw × rows*ch (масштаб 1:1 с областью заполнителей). ok — терминал
+// умеет картинки.
+func (m model) miniSpec() (theme.PicSpec, bool) {
+	if !theme.GraphicsOK() {
+		return theme.PicSpec{}, false
+	}
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2
+	}
+	W, H := miniSize(m.mini)
+	if W <= 0 || H <= 0 {
+		return theme.PicSpec{}, false
+	}
+	cols := (W + cw - 1) / cw
+	rows := (H + ch - 1) / ch
+	key := fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch)
+	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
+		return miniPNG(m.mini, m.st.Palette, cols*cw, rows*ch)
+	}}, true
+}
+
+// miniBlock — правый блок с учётом ширины окна: в узком окне миниатюра
+// бок о бок с серафимом и столбиком сводки не помещается и прячется, вся
+// ширина достаётся сводке. Иначе область заполнителей миниатюры выходит
+// рваной (строки сводки разной длины обрезают её по-разному) и kitty рисует
+// картинку распадком.
+func (m model) miniBlock() ([]string, int) {
+	lines, cols := m.miniLines()
+	if m.width > 0 && cols > 0 {
+		_, aw := m.seraphimLines()
+		if m.width-aw-2-cols-2 <= 0 {
+			return nil, 0
+		}
+	}
+	return lines, cols
+}
+
+// miniLines — правый блок: строки ячеек-заполнителей картинки миниатюры
+// (kitty) или пусто. miniCols — ширина в клетках; 0 — блока нет.
+func (m model) miniLines() ([]string, int) {
+	if !theme.GraphicsOK() {
+		return nil, 0
+	}
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2
+	}
+	W, H := miniSize(m.mini)
+	if W <= 0 || H <= 0 {
+		return nil, 0
+	}
+	cols := (W + cw - 1) / cw
+	rows := (H + ch - 1) / ch
+	id := m.miniPics.View(fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch))
 	lines := make([]string, rows)
 	for r := range lines {
 		if id != 0 {

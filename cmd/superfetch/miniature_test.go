@@ -1,0 +1,214 @@
+package main
+
+import (
+	"bytes"
+	"image/color"
+	"image/png"
+	"testing"
+
+	"magicos/internal/theme"
+)
+
+// TestMiniatureSize — размеры холста: ширина задаётся верхом или низом,
+// высота — минимумом, видеокартами или накопителями (строки 136–137 макета).
+func TestMiniatureSize(t *testing.T) {
+	pal := theme.New(true).Palette
+	for _, tc := range []struct {
+		name         string
+		c            MiniConfig
+		wantW, wantH int
+	}{
+		{"1-4-2", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, 366, 284},
+		{"1-2-0", MiniConfig{Sockets: 1, Slots: 2, Sticks: 0}, 366, 284},
+		{"2-8-4", MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, 550, 284},
+		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 550, 436},
+		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 550, 436},
+		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 4}, 366, 330},
+		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 366, 325},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img, err := png.Decode(bytes.NewReader(drawMiniature(tc.c, pal)))
+			if err != nil {
+				t.Fatalf("PNG не читается: %v", err)
+			}
+			b := img.Bounds()
+			if b.Dx() != tc.wantW || b.Dy() != tc.wantH {
+				t.Errorf("размер %dx%d, надо %dx%d", b.Dx(), b.Dy(), tc.wantW, tc.wantH)
+			}
+		})
+	}
+}
+
+// TestMiniPNGSize — миниатюра под область заполнителя: PNG ровно
+// cols*cw × rows*ch пикселей (kitty тянет картинку на всю область, точный
+// размер — масштаб 1:1).
+func TestMiniPNGSize(t *testing.T) {
+	pal := theme.New(true).Palette
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2 // клетка примерно вдвое выше ширины, как в модели
+	}
+	for _, c := range []MiniConfig{
+		{Sockets: 1, Slots: 4, Sticks: 2},
+		{Sockets: 4, Slots: 12, Sticks: 8},
+		{Sockets: 2, Slots: 8, Sticks: 4, GPUs: 2, Drives: []string{"nvme", "hdd"}},
+	} {
+		W, H := miniSize(c)
+		cols := (W + cw - 1) / cw
+		rows := (H + ch - 1) / ch
+		img, err := png.Decode(bytes.NewReader(miniPNG(c, pal, cols*cw, rows*ch)))
+		if err != nil {
+			t.Fatalf("%+v: PNG не читается: %v", c, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != cols*cw || b.Dy() != rows*ch {
+			t.Errorf("%+v: PNG %dx%d, надо %dx%d", c, b.Dx(), b.Dy(), cols*cw, rows*ch)
+		}
+	}
+}
+
+func TestMiniFillOrder(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want []int
+	}{
+		{0, []int{}},
+		{2, []int{1, 0}},
+		{4, []int{1, 3, 0, 2}},
+		{8, []int{1, 3, 5, 7, 0, 2, 4, 6}},
+		{12, []int{1, 3, 5, 7, 9, 11, 0, 2, 4, 6, 8, 10}},
+		{5, []int{1, 3, 5, 0, 2, 4}}, // нечётных на один больше — как в макете
+	} {
+		got := miniFillOrder(tc.n)
+		if len(got) != len(tc.want) {
+			t.Fatalf("fillOrder(%d) = %v, надо %v", tc.n, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("fillOrder(%d) = %v, надо %v", tc.n, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestMiniaturePixels — пиксели на месте: рамка платы, сокет с кристаллом,
+// планки (пустые и занятые), пунктирные зоны, прозрачный фон.
+func TestMiniaturePixels(t *testing.T) {
+	pal := theme.New(true).Palette
+	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, pal)))
+	if err != nil {
+		t.Fatalf("PNG не читается: %v", err)
+	}
+	quiet, lit, bright := rgba(pal.Gray[0]), rgba(pal.Gray[2]), rgba(pal.Gray[3])
+	clear := color.RGBA{}
+
+	at := func(x, y int) color.RGBA { return rgba(img.At(x, y)) }
+	for _, tc := range []struct {
+		x, y int
+		want color.RGBA
+	}{
+		// Рамка платы.
+		{0, 0, quiet}, {365, 0, quiet}, {0, 283, quiet}, {365, 283, quiet},
+		// Сокет: рамка яркая, кристалл залит, внутри рамки — пусто.
+		{16, 70, bright}, {75, 70, bright}, {40, 42, bright},
+		{40, 70, lit}, {29, 55, lit}, {62, 88, lit},
+		{28, 70, clear},
+		// Планки: s=0 пустая (рамка), s=1 занята (заливка), между ними — пусто.
+		{100, 70, quiet}, {104, 70, quiet}, {108, 70, lit}, {106, 70, clear},
+		// Повёрнутые планки: j=0 (s=2) пустая, j=1 (s=3) занята.
+		{133, 115, quiet}, {200, 115, quiet}, {200, 123, lit}, {200, 121, clear},
+		// Зона сокетов: пунктир — через один трёх пикселей гаснет.
+		{16, 16, quiet}, {19, 16, clear}, {22, 16, quiet},
+		// Низ платы пуст: видеокарт и накопителей нет.
+		{200, 200, clear}, {300, 250, clear},
+	} {
+		if got := at(tc.x, tc.y); got != tc.want {
+			t.Errorf("пиксель (%d,%d) = %v, надо %v", tc.x, tc.y, got, tc.want)
+		}
+	}
+}
+
+// TestMiniatureEmptySocket — при трёх сокетах на двух колонках четвёртый
+// (i=3) пустой: пунктирная рамка вместо рамки сокета.
+func TestMiniatureEmptySocket(t *testing.T) {
+	pal := theme.New(true).Palette
+	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, pal)))
+	if err != nil {
+		t.Fatalf("PNG не читается: %v", err)
+	}
+	quiet, bright := rgba(pal.Gray[0]), rgba(pal.Gray[3])
+	clear := color.RGBA{}
+	at := func(x, y int) color.RGBA { return rgba(img.At(x, y)) }
+
+	// Пустой сокет i=3 — справа внизу (x=305, строки 194..253).
+	if got := at(305, 194); got != quiet {
+		t.Errorf("угол пустого сокета = %v, надо %v", got, quiet)
+	}
+	if got := at(308, 194); got != clear {
+		t.Errorf("пропуск пунктира пустого сокета = %v, надо %v", got, clear)
+	}
+	// Занятый сокет i=0 — слева вверху: рамка яркая.
+	if got := at(16, 42); got != bright {
+		t.Errorf("угол занятого сокета = %v, надо %v", got, bright)
+	}
+	// Пустое гнездо планок справа внизу: рамка тусклая.
+	if got := at(389, 200); got != quiet {
+		t.Errorf("пустая планка = %v, надо %v", got, quiet)
+	}
+}
+
+// TestMiniatureOddConfigs — странные конфигурации не роняют рисование.
+func TestMiniatureOddConfigs(t *testing.T) {
+	pal := theme.New(true).Palette
+	for _, c := range []MiniConfig{
+		{},
+		{Sockets: 1},
+		{Sockets: 2, Sticks: -1},
+		{Sockets: 4, Slots: 20, Sticks: 30},
+		{Sockets: 2, Slots: 2, Sticks: 5, GPUs: 3, Drives: []string{"nvme", "ssd", "hdd", "unknown"}},
+	} {
+		if _, err := png.Decode(bytes.NewReader(drawMiniature(c, pal))); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+func rgba(c color.Color) color.RGBA {
+	r, g, b, a := c.RGBA()
+	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
+}
+
+// TestParseMD — флаг -md: цифр ровно столько, сколько параметров, каждая —
+// одна. Неправильное значение — ошибка со строкой использования.
+func TestParseMD(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		s       string
+		want    [3]int // сокёты, слоты, планки
+		wantErr bool
+	}{
+		{"флага нет", "", [3]int{}, false},
+		{"1-4-2", "1-4-2", [3]int{1, 4, 2}, false},
+		{"0-0-0", "0-0-0", [3]int{}, false},
+		{"9-9-9", "9-9-9", [3]int{9, 9, 9}, false},
+		{"цифр мало", "1-4", [3]int{}, true},
+		{"цифр много", "1-4-2-3", [3]int{}, true},
+		{"не цифра", "1-4-x", [3]int{}, true},
+		{"две цифры в месте одной", "1-4-12", [3]int{}, true},
+		{"пустая часть", "1--2", [3]int{}, true},
+		{"пробел", "1- 4-2", [3]int{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got MiniConfig
+			err := parseMD(tc.s, &got)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("parseMD(%q): err = %v, wantErr = %v", tc.s, err, tc.wantErr)
+			}
+			if !tc.wantErr {
+				if vals := [3]int{got.Sockets, got.Slots, got.Sticks}; vals != tc.want {
+					t.Errorf("parseMD(%q) = %v, надо %v", tc.s, vals, tc.want)
+				}
+			}
+		})
+	}
+}

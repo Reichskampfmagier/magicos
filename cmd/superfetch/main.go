@@ -4,6 +4,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 
@@ -13,8 +14,14 @@ import (
 )
 
 func main() {
+	md := flag.String("md", "", "miniature config: sockets-slots-sticks, one digit per parameter")
+	flag.Parse()
+	var mini MiniConfig
+	if err := parseMD(*md, &mini); err != nil {
+		fail(err)
+	}
 	// Без alt-screen: сводка рисуется прямо под командой.
-	if _, err := tea.NewProgram(newModel()).Run(); err != nil {
+	if _, err := tea.NewProgram(newModel(mini, *md != "")).Run(); err != nil {
 		fail(err)
 	}
 }

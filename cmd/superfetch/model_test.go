@@ -11,7 +11,7 @@ import (
 // TestModelView — модель должна показывать все строки, включая distro,
 // uptime и load.
 func TestModelView(t *testing.T) {
-	m := newModel()
+	m := newModel(MiniConfig{}, false)
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120})
 	m = mm.(model)
 
@@ -45,6 +45,62 @@ func TestModelView(t *testing.T) {
 		}
 	}
 	t.Logf("кадр:\n%s", strip(v))
+}
+
+// TestMiniBlockNarrow — миниатюра прячется, когда бок о бок с серафимом
+// и сводкой не помещается (вся ширина достаётся сводке), и видна, когда
+// помещается. Иначе область заполнителей миниатюры рваная и kitty рисует
+// распадком. Порог считается из самой модели, так тест не зависит ни от
+// размера клетки терминала, ни от железа.
+func TestMiniBlockNarrow(t *testing.T) {
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
+
+	_, aw := m.seraphimLines()
+	_, cols := m.miniLines()
+	if cols <= 0 {
+		t.Fatal("в kitty миниатюра должна быть")
+	}
+
+	// Ровно впритык: сводке не остаётся ни клетки — миниатюра прячется.
+	mm, cmd := m.Update(tea.WindowSizeMsg{Width: aw + cols + 4})
+	m = drain(mm.(model), cmd)
+	if lines, c := m.miniBlock(); c != 0 || lines != nil {
+		t.Errorf("впритык: миниатюра должна прятаться, получено %d клеток", c)
+	}
+
+	// На клетку шире: миниатюра видна, строки заполнителей одинаковые.
+	mm, cmd = m.Update(tea.WindowSizeMsg{Width: aw + cols + 5})
+	m = drain(mm.(model), cmd)
+	lines, c := m.miniBlock()
+	if c != cols {
+		t.Fatalf("широкое окно: ждали %d клеток миниатюры, получено %d", cols, c)
+	}
+	ph := string(rune('\U0010EEEE'))
+	for i, s := range lines {
+		if n := strings.Count(s, ph); n != cols {
+			t.Errorf("строка %d: %d заполнителей, ждали %d", i, n, cols)
+		}
+	}
+}
+
+// drain проигрывает команды доставки: tea.RawMsg уходит обратно в модель —
+// значит, картинки уже у терминала и заполнители в кадре настоящие.
+func drain(m model, cmd tea.Cmd) model {
+	for cmd != nil {
+		msg := cmd()
+		cmd = nil
+		switch v := msg.(type) {
+		case tea.BatchMsg:
+			for _, c := range v {
+				m = drain(m, c)
+			}
+		case tea.RawMsg:
+			mm, c := m.Update(v)
+			m, cmd = mm.(model), c
+		}
+	}
+	return m
 }
 
 func strip(s string) string {
