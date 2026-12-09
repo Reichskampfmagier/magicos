@@ -196,7 +196,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case copiedMsg:
 		if msg.err != nil {
 			m.err = "copy · " + msg.err.Error()
-			return m, nil // окно остаётся: видно, что не вышло
+			return m, load() // окно остаётся: видно, что не вышло; список — свежий
 		}
 		m.reset()
 		return m, menu.Hide()
@@ -329,12 +329,41 @@ func (m model) copySelected() (tea.Model, tea.Cmd) {
 	}
 	e := m.hist[r.hist]
 	return m, func() tea.Msg {
-		data, err := decode(e.ID)
+		data, err := decodeEntry(e)
 		if err == nil {
 			err = copyData(data, e.Mime)
 		}
 		return copiedMsg{err}
 	}
+}
+
+// decodeEntry — содержимое записи e. Список в окне мог устареть: служба
+// снова скопировала то же самое, и cliphist перенёс запись наверх под
+// новым номером («id … not found»). Тогда — та же запись (то же превью)
+// в свежем списке.
+func decodeEntry(e entry) ([]byte, error) {
+	data, err := decode(e.ID)
+	if err == nil {
+		return data, nil
+	}
+	hist, lerr := listHistory()
+	if lerr != nil {
+		return nil, err
+	}
+	if f, ok := findSame(hist, e); ok {
+		return decode(f.ID)
+	}
+	return nil, err
+}
+
+// findSame — запись в hist с тем же превью и типом, что у e.
+func findSame(hist []entry, e entry) (entry, bool) {
+	for _, h := range hist {
+		if h.Preview == e.Preview && h.Mime == e.Mime && h.Image == e.Image {
+			return h, true
+		}
+	}
+	return entry{}, false
 }
 
 // togglePin — alt+f: запись истории — закрепить (в конец закрепов),

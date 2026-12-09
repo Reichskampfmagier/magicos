@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -137,6 +138,11 @@ func current() []byte {
 // данные, пока буфер не займёт кто-то другой. Своя сессия — чтобы его не
 // задело закрытие терминала. Служба magicos-clipboard тут же положит
 // запись в историю — она станет первой.
+//
+// Ошибки wl-copy — в файл, а не в канал: фоновый wl-copy держит свой
+// stderr открытым, и ожидание канала длилось бы до следующего копирования
+// (первый Enter «не срабатывал», второй находил запись уже под другим
+// номером).
 func copyData(data []byte, mime string) error {
 	args := []string{}
 	if mime != "" {
@@ -146,14 +152,19 @@ func copyData(data []byte, mime string) error {
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = os.Environ()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr, err := os.CreateTemp("", "clip-wl-copy-*")
+	if err != nil {
+		return err
+	}
+	os.Remove(stderr.Name()) // файл живёт, пока открыт
+	defer stderr.Close()
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return errors.New("no wl-copy")
 		}
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return errors.New(msg)
+		if msg, _ := io.ReadAll(io.NewSectionReader(stderr, 0, 4096)); len(bytes.TrimSpace(msg)) > 0 {
+			return errors.New(strings.TrimSpace(string(msg)))
 		}
 		return err
 	}

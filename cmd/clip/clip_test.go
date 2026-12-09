@@ -117,3 +117,18 @@ func TestPreview(t *testing.T) {
 	fmt.Println(strings.Repeat("-", 30))
 	show(m)
 }
+
+// Устаревший номер: та же запись ищется в свежем списке по превью и типу.
+func TestFindSame(t *testing.T) {
+	hist := parseList([]byte("5575\t[[ binary data 18 KiB png 506x226 ]]\n5574\tgit clone\n5570\tls\n"))
+	if f, ok := findSame(hist, entry{ID: "5568", Preview: "git clone"}); !ok || f.ID != "5574" {
+		t.Errorf("text: %+v %v", f, ok)
+	}
+	img := parseList([]byte("5568\t[[ binary data 18 KiB png 506x226 ]]\n"))[0]
+	if f, ok := findSame(hist, img); !ok || f.ID != "5575" {
+		t.Errorf("image: %+v %v", f, ok)
+	}
+	if _, ok := findSame(hist, entry{ID: "1", Preview: "gone"}); ok {
+		t.Error("gone found")
+	}
+}
