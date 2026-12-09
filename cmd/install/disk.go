@@ -42,8 +42,9 @@ type blockDev struct {
 	FSType      *string    `json:"fstype"`
 	Label       *string    `json:"label"`
 	PartType    *string    `json:"parttypename"`
-	PTType      *string    `json:"pttype"`  // таблица разделов: gpt, dos
-	LogSec      uint64     `json:"log-sec"` // логический сектор диска, байт
+	PartTypeID  *string    `json:"parttype"` // тип раздела кодом: GUID у GPT, 0xef у MBR
+	PTType      *string    `json:"pttype"`   // таблица разделов: gpt, dos
+	LogSec      uint64     `json:"log-sec"`  // логический сектор диска, байт
 	MountPoints []*string  `json:"mountpoints"`
 	RO          bool       `json:"ro"`
 	Children    []blockDev `json:"children"`
@@ -98,7 +99,23 @@ type segment struct {
 	ptype      string // тип раздела словами: «EFI System», «Linux filesystem»
 	start, end uint64
 	busy       bool // смонтирован: удалять нельзя
+	esp        bool // раздел EFI (ESP): загрузчики систем, в том числе Windows
 }
+
+// Коды раздела EFI (ESP): в GPT и в старой таблице MBR.
+const (
+	espGUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+	espMBR  = "0xef"
+)
+
+// isESP — код типа раздела — раздел EFI.
+func isESP(code string) bool {
+	code = strings.ToLower(code)
+	return code == espGUID || code == espMBR
+}
+
+// bitlocker — раздел зашифрован BitLocker: изменить его размер может только Windows.
+func (s segment) bitlocker() bool { return strings.EqualFold(s.fs, "BitLocker") }
 
 func (s segment) size() uint64 { return s.end - s.start }
 
@@ -140,7 +157,7 @@ const liveMedium = "/run/archiso"
 // loadDisks — диски из lsblk.
 func loadDisks() ([]disk, error) {
 	out, err := exec.Command("lsblk", "-J", "-b", "-o",
-		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PTTYPE,LOG-SEC,MOUNTPOINTS,RO").Output()
+		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PARTTYPE,PTTYPE,LOG-SEC,MOUNTPOINTS,RO").Output()
 	if err != nil {
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
@@ -194,6 +211,7 @@ func newDisk(b blockDev) disk {
 			kind: segPart, name: c.Name, path: c.Path,
 			fs: str(c.FSType), label: str(c.Label), ptype: str(c.PartType),
 			start: start, end: start + c.Size, busy: len(c.mounts()) > 0,
+			esp: isESP(str(c.PartTypeID)),
 		})
 	}
 	sort.Slice(parts, func(i, j int) bool { return parts[i].start < parts[j].start })
@@ -229,4 +247,18 @@ func humanSize(b uint64) string {
 		return fmt.Sprintf("%.1f%c", v, units[i])
 	}
 	return fmt.Sprintf("%.0f%c", v, units[i])
+}
+
+// espRows — разделы EFI на всех дисках (диск и кусок), по порядку дисков.
+// Есть такой — MagicOS ставит свой загрузчик рядом с чужими (dual boot).
+func espRows(disks []disk) []rowRef {
+	var out []rowRef
+	for i, d := range disks {
+		for j, s := range d.segs {
+			if s.kind == segPart && s.esp {
+				out = append(out, rowRef{i, j})
+			}
+		}
+	}
+	return out
 }

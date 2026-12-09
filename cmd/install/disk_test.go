@@ -12,7 +12,7 @@ import (
 const lsblkJSON = `{"blockdevices":[
  {"name":"nvme0n1","path":"/dev/nvme0n1","type":"disk","start":null,"size":512110190592,"rota":false,"tran":"nvme","model":"Fast SSD","ro":false,"mountpoints":[null],
   "children":[
-   {"name":"nvme0n1p1","path":"/dev/nvme0n1p1","type":"part","start":2048,"size":536870912,"fstype":"vfat","parttypename":"EFI System","mountpoints":[null]},
+   {"name":"nvme0n1p1","path":"/dev/nvme0n1p1","type":"part","start":2048,"size":536870912,"fstype":"vfat","parttypename":"EFI System","parttype":"C12A7328-F81F-11D2-BA4B-00A0C93EC93B","mountpoints":[null]},
    {"name":"nvme0n1p2","path":"/dev/nvme0n1p2","type":"part","start":1050624,"size":214748364800,"fstype":"ntfs","label":"Windows","parttypename":"Microsoft basic data","mountpoints":[null]},
    {"name":"nvme0n1p3","path":"/dev/nvme0n1p3","type":"part","start":524288000,"size":161061273600,"fstype":"ext4","parttypename":"Linux filesystem","mountpoints":["/"]}
   ]},
