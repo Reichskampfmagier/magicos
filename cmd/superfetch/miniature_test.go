@@ -20,14 +20,14 @@ func TestMiniatureSize(t *testing.T) {
 		c            MiniConfig
 		wantW, wantH int
 	}{
-		{"1-4-2", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, 284, 284},
-		{"1-2-0", MiniConfig{Sockets: 1, Slots: 2, Sticks: 0}, 284, 284},
-		{"2-8-4", MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, 382, 284},
-		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 436, 436},
-		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 446, 436},
-		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 4}, 330, 330},
-		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 852, 284},
-		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 1, Drives: []string{"nvme", "hdd"}}, 412, 302},
+		{"1-4-2", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, 171, 171},
+		{"1-2-0", MiniConfig{Sockets: 1, Slots: 2, Sticks: 0}, 171, 171},
+		{"2-8-4", MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, 232, 171},
+		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 262, 262},
+		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 272, 262},
+		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 4}, 197, 197},
+		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 513, 171},
+		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 1, Drives: []string{"nvme", "hdd"}}, 247, 182},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img, err := png.Decode(bytes.NewReader(drawMiniature(tc.c, pal)))
@@ -110,21 +110,22 @@ func TestMiniaturePixels(t *testing.T) {
 		x, y int
 		want color.RGBA
 	}{
-		// Рамка платы: квадрат 1:1, 284×284.
-		{0, 0, quiet}, {283, 0, quiet}, {0, 283, quiet}, {283, 283, quiet},
+		// Рамка платы: квадрат 1:1, 171×171.
+		{0, 0, quiet}, {170, 0, quiet}, {0, 170, quiet}, {170, 170, quiet},
 		// Сокет: рамка яркая, кристалл залит, внутри рамки — пусто.
 		// Одиночный сокет опущен на miniSOFF ниже центра планок.
-		{16, 70, bright}, {75, 70, bright}, {40, 50, bright},
-		{40, 70, lit}, {29, 70, lit}, {62, 88, lit},
-		{28, 70, clear},
+		{10, 40, bright}, {45, 40, bright}, {20, 31, bright},
+		{20, 45, lit}, {18, 40, lit}, {35, 55, lit},
+		{12, 40, clear},
 		// Планки: все вертикальные. s=0 пустая (рамка), s=1 занята
 		// (заливка), s=2 пустая, s=3 занята; между ними — пусто.
-		{100, 70, quiet}, {104, 70, quiet}, {108, 70, lit}, {106, 70, clear},
-		{116, 70, quiet}, {124, 70, lit}, {122, 70, clear},
+		{60, 40, quiet}, {62, 40, quiet}, {61, 40, clear},
+		{65, 40, lit}, {63, 40, clear},
+		{70, 40, quiet}, {75, 40, lit}, {73, 40, clear},
 		// Зона сокетов: пунктир — через один трёх пикселей гаснет.
-		{16, 16, quiet}, {19, 16, clear}, {22, 16, quiet},
+		{10, 10, quiet}, {13, 10, clear}, {16, 10, quiet},
 		// Низ платы пуст: видеокарт и накопителей нет.
-		{72, 200, clear}, {100, 270, clear},
+		{50, 120, clear}, {100, 168, clear},
 	} {
 		if got := at(tc.x, tc.y); got != tc.want {
 			t.Errorf("пиксель (%d,%d) = %v, надо %v", tc.x, tc.y, got, tc.want)
@@ -144,26 +145,26 @@ func TestMiniatureEmptySocket(t *testing.T) {
 	clear := color.RGBA{}
 	at := func(x, y int) color.RGBA { return rgba(img.At(x, y)) }
 
-	// Пустой сокет i=3 — правая колонка, нижний ряд (x=275, строки 194..253).
-	if got := at(275, 194); got != quiet {
+	// Пустой сокет i=3 — правая колонка, нижний ряд (x=164, строки 117..152).
+	if got := at(164, 117); got != quiet {
 		t.Errorf("угол пустого сокета = %v, надо %v", got, quiet)
 	}
-	if got := at(278, 194); got != clear {
+	if got := at(167, 117); got != clear {
 		t.Errorf("пропуск пунктира пустого сокета = %v, надо %v", got, clear)
 	}
 	// Занятый сокет i=0 — слева вверху: рамка яркая.
-	if got := at(16, 42); got != bright {
+	if got := at(10, 26); got != bright {
 		t.Errorf("угол занятого сокета = %v, надо %v", got, bright)
 	}
 	// Гнёзда планок пустого сокета (i=3) справа внизу: все рамки тусклые.
-	if got := at(359, 200); got != quiet {
+	if got := at(214, 130); got != quiet {
 		t.Errorf("пустое гнездо планок = %v, надо %v", got, quiet)
 	}
-	if got := at(415, 200); got != quiet {
+	if got := at(249, 130); got != quiet {
 		t.Errorf("пустое гнездо планок = %v, надо %v", got, quiet)
 	}
 	// Гнёзда занятого сокета (i=0) слева вверху: s=1 занята (заливка).
-	if got := at(108, 42); got != lit {
+	if got := at(65, 26); got != lit {
 		t.Errorf("занятая планка = %v, надо %v", got, lit)
 	}
 }

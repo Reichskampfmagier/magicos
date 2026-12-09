@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // TestModelView — модель должна показывать все строки, включая os,
@@ -94,7 +95,7 @@ func TestMiniBlockNarrow(t *testing.T) {
 }
 
 // TestTabs — ←→ переключает вкладки: system — сводка, hardware —
-// миниатюра. Верхняя строка одинакова на обеих.
+// миниатюра и столбик железа. Верхняя строка одинакова на обеих.
 func TestTabs(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "1")
 	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
@@ -105,16 +106,17 @@ func TestTabs(t *testing.T) {
 	mm, cmd := m.Update(tea.WindowSizeMsg{Width: cols + 10})
 	m = drain(mm.(model), cmd)
 
-	// system: сводка на месте.
-	if v := m.View().Content; !strings.Contains(v, "os:") {
-		t.Errorf("на вкладке system должна быть сводка")
+	// system: сводка на месте, железа нет. Проверяем kernel: — у железа
+	// такого ключа нет (а «os:» есть внутри «bios:»).
+	if v := m.View().Content; !strings.Contains(v, "kernel:") || strings.Contains(v, "dimm:") {
+		t.Errorf("на вкладке system должна быть сводка и не должно быть dimm:")
 	}
 
 	// → hardware: сводки нет, миниатюра есть.
 	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = drain(mm.(model), cmd)
 	v := m.View().Content
-	if strings.Contains(v, "os:") {
+	if strings.Contains(v, "kernel:") {
 		t.Errorf("на вкладке hardware сводки быть не должно")
 	}
 	if !strings.Contains(v, string(rune('\U0010EEEE'))) {
@@ -124,8 +126,59 @@ func TestTabs(t *testing.T) {
 	// → возвращается на system.
 	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = drain(mm.(model), cmd)
-	if v := m.View().Content; !strings.Contains(v, "os:") {
+	if v := m.View().Content; !strings.Contains(v, "kernel:") {
 		t.Errorf("←→ должен возвращать на вкладку system")
+	}
+}
+
+// TestHardwareColumn — столбик железа на том же отступе, что и строки
+// сводки (решение автора): миниатюры нет (картинок терминала нет), отступ
+// aw=0 — ключи обеих вкладок с колонки 2 (aw + два пробела).
+func TestHardwareColumn(t *testing.T) {
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("TERM", "xterm") // тесты внутри kitty: картинки выключены
+	m := newModel(MiniConfig{}, false)
+	mm, _ := m.Update(tea.WindowSizeMsg{Width: 200})
+	m = mm.(model)
+
+	// Тик → динамические строки, в том числе dimm: (она есть всегда:
+	// нет кэша — строка «—»).
+	mm, cmd := m.Update(tickMsg(time.Now()))
+	msg := cmd()
+	dm, ok := msg.(dataMsg)
+	if !ok {
+		t.Fatalf("команда вернула %T, а не dataMsg", msg)
+	}
+	mm, _ = m.Update(dm)
+	m = mm.(model)
+
+	// Отступ строк system: ключи столбика сводки.
+	sysIndent := -1
+	for _, line := range strings.Split(m.View().Content, "\n") {
+		if i := strings.Index(ansi.Strip(line), "kernel:"); i >= 0 {
+			sysIndent = i
+			break
+		}
+	}
+	if sysIndent < 0 {
+		t.Fatal("на вкладке system нет строки kernel:")
+	}
+
+	// → hardware: dimm: — на том же отступе, что и сводка.
+	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = drain(mm.(model), cmd)
+
+	found := false
+	for _, line := range strings.Split(m.View().Content, "\n") {
+		if i := strings.Index(ansi.Strip(line), "dimm:"); i >= 0 {
+			found = true
+			if i != sysIndent {
+				t.Errorf("dimm: с колонки %d, ждали отступ system=%d: %q", i, sysIndent, line)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("на вкладке hardware нет строки dimm:")
 	}
 }
 

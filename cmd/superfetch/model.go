@@ -2,8 +2,10 @@ package main
 
 // model.go — модель сводки superfetch. Две вкладки (←→): system — серафим
 // (internal/logo — картинка как есть; без картинок терминала блок пуст) и
-// столбик «ключ: значение», hardware — миниатюра конфигурации. Сверху —
-// строка «superfetch · system hardware», выбранная вкладка — инверсией.
+// столбик «ключ: значение», hardware — миниатюра конфигурации по центру
+// пустого места слева и столбик железа на том же отступе, что и сводка.
+// Сверху — строка «superfetch · system hardware», выбранная вкладка —
+// инверсией.
 // Данные собираются из системы (info.go):
 // статические значения — один раз при старте, динамические обновляются
 // каждый Refresh. Пустые строки отсекаются: нет данных — нет строки.
@@ -51,10 +53,12 @@ type (
 // вещь их несколько (диски, мониторы, сетевые интерфейсы): у каждой
 // значения своя строка с тем же ключом. keys — подпись каждой строки
 // значения: display1, display2 при нескольких значениях, disk(/),
-// disk(/home) у диска (см. rowKeys).
+// disk(/home) у диска (см. rowKeys). tab — вкладка: 0 — system,
+// 1 — hardware (столбик конфигурации пк).
 type row struct {
 	keys []string
 	vals []string
+	tab  int
 }
 
 type model struct {
@@ -66,7 +70,7 @@ type model struct {
 	miniPics  *theme.Pics // миниатюра конфигурации у терминала
 	tab       int         // вкладка: 0 — system, 1 — hardware
 	quit      bool
-	err       string     // ошибка помощника под сводкой
+	err       string     // ошибка помощника под сводкой (обе вкладки)
 	errAt     time.Time  // когда она появилась (показ errFor секунд)
 	mini      MiniConfig // конфигурация миниатюры: флаг -md или кэш помощника
 	miniGiven bool       // флаг задан: сводка кэша её не перекрывает
@@ -84,7 +88,7 @@ func newModel(mini MiniConfig, miniGiven bool) model {
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
 	for i, c := range m.cols {
-		m.rows[i] = row{keys: rowKeys(c, 0)}
+		m.rows[i] = row{keys: rowKeys(c, 0), tab: c.tab}
 		if c.static {
 			vals := collapse(c.fn()) // не меняется за сеанс — один раз
 			m.rows[i].vals = vals
@@ -246,12 +250,17 @@ func (m model) View() tea.View {
 	var b strings.Builder
 	b.WriteString(top + "\n")
 
-	aw := 0 // ширина серафима: левый отступ столбика сводки и подсказки
+	// Ключ столбика — акцентом, значение ярче: одинаково на обеих
+	// вкладках (system — сводка, hardware — конфигурация пк).
+	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
+	// Левый блок (серафим) и его ширина aw — отступ столбиков обеих
+	// вкладок: строки железа встают на тот же отступ, что и строки
+	// сводки (aw + два пробела).
+	art, aw := m.seraphimLines()
 	if m.tab == 0 {
 		// Вкладка system: серафим слева, столбик «ключ: значение».
 		// Сверху — заголовок «кто и где» (pzgr@MWM-2, первый акцент
 		// кроме @) и черта под ним: всё остальное — снизу (решение автора).
-		keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
 		var center []string
 		if who := whoami(); who != "" {
 			user, host, _ := strings.Cut(who, "@")
@@ -261,6 +270,9 @@ func (m model) View() tea.View {
 			)
 		}
 		for _, r := range m.rows {
+			if r.tab != 0 {
+				continue // железо — на вкладке hardware
+			}
 			for i, v := range r.vals {
 				key := r.keys[min(i, len(r.keys)-1)]
 				center = append(center, keyStyle.Render(key+":")+" "+st.Row.Render(v))
@@ -270,8 +282,6 @@ func (m model) View() tea.View {
 		// Левый блок — серафим: в kitty картинка (kitty-заполнители), без
 		// поддержки картинок пусто (решение автора). Ширина блока резервируется
 		// и до того, как картинка пришла: центральный столбик не сдвигается.
-		art, aw0 := m.seraphimLines()
-		aw = aw0
 		pad := max((len(center)-len(art))/2, 0)
 		for i := 0; i < len(center); i++ {
 			// Одинаковый отступ у всех строк: ключи столбика — в одной
@@ -290,23 +300,50 @@ func (m model) View() tea.View {
 			b.WriteString(s + "\n")
 		}
 	} else {
-		// Вкладка hardware: только миниатюра, прижата влево. Узкое окно —
-		// прячется (то же правило, что у сводки: область заполнителей не
-		// должна выходить рваной, иначе kitty рисует картинку распадком).
-		lines, _ := m.miniBlock()
-		for _, s := range lines {
+		// Вкладка hardware: миниатюра по центру пустого места слева
+		// (место [0, aw) — ширина серафима первой вкладки), столбик
+		// конфигурации пк — на том же отступе, что и строки сводки
+		// (aw + два пробела). Узкое окно — миниатюра прячется (то же
+		// правило, что у сводки: область заполнителей не должна выходить
+		// рваной, иначе kitty рисует картинку распадком).
+		lines, cols := m.miniBlock()
+		pad := max((aw-cols)/2, 0) // миниатюра в центре места [0, aw)
+		var right []string
+		for _, r := range m.rows {
+			if r.tab != 1 {
+				continue
+			}
+			for i, v := range r.vals {
+				key := r.keys[min(i, len(r.keys)-1)]
+				right = append(right, keyStyle.Render(key+":")+" "+st.Row.Render(v))
+			}
+		}
+		for i := 0; i < max(len(lines), len(right)); i++ {
+			// Левый отступ — как у строк system: место [0, aw) занимает
+			// миниатюра (если она есть), ключи столбика начинаются с
+			// aw+2 на обеих вкладках.
+			var left string
+			if i < len(lines) {
+				left = strings.Repeat(" ", pad) + lines[i]
+				left += strings.Repeat(" ", max(aw-lipgloss.Width(left), 0))
+			} else {
+				left = strings.Repeat(" ", aw)
+			}
+			s := left + "  "
+			if i < len(right) {
+				s += right[i]
+			}
+			if m.width > 0 {
+				s = ansi.Truncate(s, m.width, "…")
+			}
 			b.WriteString(s + "\n")
 		}
 	}
 
-	// Ошибка помощника и подсказка клавиш — под сводкой, на ширине
-	// левого отступа (как строки сводки). На hardware серафима нет —
-	// всё у левого края.
-	indent := ""
-	if m.tab == 0 {
-		indent = strings.Repeat(" ", aw) + "  "
-	}
-	if m.tab == 0 && m.err != "" && time.Since(m.errAt) < errFor {
+	// Ошибка помощника и подсказка клавиш — под сводкой, на одном
+	// отступе с ключами столбика обеих вкладок (aw + два пробела).
+	indent := strings.Repeat(" ", aw) + "  "
+	if m.err != "" && time.Since(m.errAt) < errFor {
 		b.WriteString(indent + st.Error.Render(theme.GlyphError+" "+m.err) + "\n")
 	}
 	hints := []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
@@ -319,10 +356,14 @@ func (m model) View() tea.View {
 }
 
 // seraphimRows — строк в левом блоке: ровно столько же, сколько строк
-// центрального столбика — серафим встаёт в рост сводки.
+// столбика system — серафим встаёт в рост сводки. Железо (tab: 1) не
+// считается: оно на вкладке hardware.
 func (m model) seraphimRows() int {
 	n := 0
 	for _, r := range m.rows {
+		if r.tab != 0 {
+			continue
+		}
 		n += len(r.vals)
 	}
 	return n

@@ -29,9 +29,12 @@ import (
 // collector — один ключ сводки и способ получить его значение. static —
 // значение не меняется за время сеанса (дистрибутив, ядро, плата):
 // собирается один раз при старте; остальное обновляется каждый тик.
+// tab — вкладка: 0 — system (столбик сводки), 1 — hardware (столбик
+// конфигурации пк справа от миниатюры).
 type collector struct {
 	key    string
 	static bool
+	tab    int
 	fn     func() []string
 	// keysFn — подписи строк значения, если они не «ключ» да ключа:
 	// у диска подпись своя у каждой точки монтирования (disk(/),
@@ -41,10 +44,9 @@ type collector struct {
 }
 
 // collectors — порядок строк сводки. Сверху — заголовок «кто и где»
-// (whoami), он рисуется отдельно, не коллектором. Железо (board, bios,
-// cpu, gpu, memory, dimm, drives) здесь не участвует: его данные поедут
-// в миниатюру конфигурации пк и её иконки (этап 3 спецификации) — см.
-// раздел «Железо».
+// (whoami), он рисуется отдельно, не коллектором. Железо (tab: 1) —
+// вкладка hardware: столбик справа от миниатюры; порядок строк столбика
+// — как в старом правом столбике конфигурации.
 func collectors() []collector {
 	return []collector{
 		{key: "os", static: true, fn: distro},
@@ -62,6 +64,16 @@ func collectors() []collector {
 		{key: "battery", fn: battery},
 		{key: "net", fn: nets},
 		{key: "locale", static: true, fn: locale},
+		// Железо — вкладка hardware.
+		{key: "board", static: true, tab: 1, fn: board},
+		{key: "bios", static: true, tab: 1, fn: bios},
+		{key: "cpu", static: true, tab: 1, fn: cpuModel},
+		{key: "cpu freq", tab: 1, fn: cpuFreq},
+		{key: "cpu temp", tab: 1, fn: cpuTemp},
+		{key: "gpu", static: true, tab: 1, fn: gpus},
+		{key: "memory", tab: 1, fn: memory},
+		{key: "dimm", tab: 1, fn: dimm},
+		{key: "drives", static: true, tab: 1, fn: drives},
 	}
 }
 
@@ -506,9 +518,9 @@ func ssid() string {
 }
 
 // ── Железо ───────────────────────────────────────────────────────────────
-// Функции этого раздела пока не в списке collectors(): строки конфигурации
-// пк не рисуются столбиком, их данные поедут в миниатюру и её иконки
-// (этап 3 спецификации). Не удалять.
+// Функции этого раздела — вкладка hardware: столбик конфигурации пк
+// справа от миниатюры (tab: 1 в collectors()). Данные же миниатюры
+// (видеокарты, накопители, планки) читаются теми же функциями.
 
 func board() []string {
 	var parts []string
