@@ -23,7 +23,7 @@ var imageryNames = []string{"esri", "sentinel"}
 type picker struct {
 	on  bool
 	sec section // secMode или secEmph
-	row int     // строка секции: 0 — значение, 1 — источник (mode)
+	row int     // номер строки выбора (pickLines): 0 — значение, 1 — источник (mode) или clouds (image)
 }
 
 // pickRows — сколько строк выбора у секции.
@@ -153,8 +153,8 @@ func (m model) pickBox(st theme.Styles) []string {
 }
 
 // pickLines — на каких строках секции стоят строки выбора: у mode —
-// кнопки режима и source; у image — дата и порог облачности, только у
-// Sentinel.
+// кнопки режима и source; у image — дата и порог облачности (строка
+// clouds, третья), только у Sentinel.
 func (m model) pickLines(s section) []int {
 	switch s {
 	case secMode:
@@ -163,7 +163,7 @@ func (m model) pickLines(s section) []int {
 		return []int{0}
 	case secImage:
 		if m.sentinelOn() {
-			return []int{0, 1}
+			return []int{0, 2}
 		}
 	}
 	return nil

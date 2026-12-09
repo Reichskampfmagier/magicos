@@ -30,7 +30,7 @@ type settings struct {
 	Canvas      string `json:"canvas,omitempty"`     // открытый холст (C); "" — нет
 	ObjSort     string `json:"objectSort,omitempty"` // сортировка панели objects (S); "" — custom
 	CloudMax    int    `json:"cloudMax,omitempty"`   // порог облачности Sentinel, %; 0 — CloudMaxDef
-	Mode        string `json:"mode,omitempty"`       // режим карты (R, modeNames); "" — hybrid
+	Mode        string `json:"mode,omitempty"`       // режим карты (R, modeNames); "" — map
 	Imagery     string `json:"imagery,omitempty"`    // источник снимков (R, imageryNames); "" — первый
 
 	HideNames []string `json:"hideNames,omitempty"` // выключенные группы подписей (меню N, nameGroups)

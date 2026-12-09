@@ -152,10 +152,10 @@ func TestEmphPick(t *testing.T) {
 // R — режим и источник: ←→ — режим, ↓ — строка source; другая клавиша закрывает выбор и работает; выбор запоминается.
 func TestModePick(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	m := sized(settings{}, 120, 35)
-	if m.mode != modeHybrid {
-		t.Fatalf("default mode %d", m.mode)
+	if n := sized(settings{}, 120, 35); n.mode != modeMap { // впервые — просто карта
+		t.Fatalf("default mode %d", n.mode)
 	}
+	m := sized(settings{Mode: "hybrid"}, 120, 35)
 	m = press(t, m, key('r'), right)
 	if m.mode != modeMap {
 		t.Errorf("map mode: %d", m.mode)

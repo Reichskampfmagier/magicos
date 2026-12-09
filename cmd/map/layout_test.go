@@ -99,10 +99,10 @@ func TestTopSectionsEqual(t *testing.T) {
 		want string
 	}{
 		{200, "socket api image mode emphasis"},
-		{179, "socket api image mode emphasis"},
-		{178, "api image mode emphasis"},
-		{146, "api image mode emphasis"},
-		{145, "api mode emphasis"},
+		{181, "socket api image mode emphasis"},
+		{180, "api image mode emphasis"},
+		{148, "api image mode emphasis"},
+		{147, "api mode emphasis"},
 	} {
 		l := newLayoutMin(c.w, 40, all, s2)
 		var got []string

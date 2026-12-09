@@ -86,7 +86,7 @@ func TestServiceError(t *testing.T) {
 func TestSentinelState(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	m := kittyModel(160, 35) // блок image виден
-	m = press(t, m, key('r'), down, right, esc)
+	m = press(t, m, key('r'), left, down, right, esc)
 	if !m.sentinelOn() {
 		t.Fatal("not sentinel")
 	}
@@ -124,7 +124,7 @@ func TestS2Pick(t *testing.T) {
 	if m = press(t, m, key('s')); m.pick.on {
 		t.Error("esri: nothing to pick")
 	}
-	m = press(t, m, key('r'), down, right, esc)
+	m = press(t, m, key('r'), left, down, right, esc)
 	m.keys.Sentinel = "id"
 	m.s2.scenes = []scene{{"2026-11-26", 56}, {"2026-11-08", 12}, {"2026-11-01", 0.2}, {"2026-10-20", 25}}
 	m = m.pickS2Date()
@@ -143,7 +143,11 @@ func TestS2Pick(t *testing.T) {
 	if m.s2.date != "2026-11-01" {
 		t.Errorf("newer: %q", m.s2.date)
 	}
-	m = press(t, m, down, right, right, right) // порог 60 — новее подходящий
+	m = press(t, m, down) // курсор — у строки clouds, а не source
+	if m.pickLead(secImage, 2) == " " || m.pickLead(secImage, 1) != " " {
+		t.Error("cursor not on clouds")
+	}
+	m = press(t, m, right, right, right) // порог 60 — новее подходящий
 	if m.cloudMax() != 60 || m.s2.date != "2026-11-26" {
 		t.Errorf("threshold 60: %d %q", m.cloudMax(), m.s2.date)
 	}

@@ -58,9 +58,13 @@ var sectionNames = [nSections]string{"api", "image", "mode", "emphasis", "socket
 // (ImageMinS2).
 var sectionMinW = [nSections]int{24, 31, 28, 25, 32}
 
-// ImageMinS2 — самая узкая секция image у Sentinel: строка clouds со
-// шкалой и облачностью снимка (41) и спутник.
-const ImageMinS2 = 53
+// ImageMinS2 — самая узкая секция image у Sentinel: курсор выбора, строка
+// clouds в самом длинном виде («≤100%  100% scene», cloudRowW) и спутник
+// за пробелом (10 знаков).
+const ImageMinS2 = 1 + cloudRowW + 1 + 10
+
+// cloudRowW — строка clouds самая длинная: подпись, шкала, порог, облачность.
+const cloudRowW = 9 + cloudBarCols + 6 + 12 // «clouds:», шкала, « ≤100%», «  100% scene»
 
 // span — секция и её ширина в знаках.
 type span struct {

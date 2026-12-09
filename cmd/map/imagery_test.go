@@ -108,6 +108,7 @@ func TestImageryFetch(t *testing.T) {
 func TestSatelliteNoKey(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	m := kittyModel(120, 35)
+	m.mode = modeHybrid
 	if s, n := m.imageryState(); s != theme.Paused || n != "no key" { // гибрид — тоже со снимком
 		t.Errorf("hybrid: state %v %q", s, n)
 	}
