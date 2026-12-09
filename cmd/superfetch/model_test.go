@@ -9,7 +9,8 @@ import (
 )
 
 // TestModelView — модель должна показывать все строки, включая os,
-// uptime и load. Сверху — заголовок «кто и где» и черта.
+// uptime и load. Сверху — строка вкладок, потом заголовок «кто и где»
+// и черта.
 func TestModelView(t *testing.T) {
 	m := newModel(MiniConfig{}, false)
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120})
@@ -19,11 +20,14 @@ func TestModelView(t *testing.T) {
 	// display) здесь не проверяются: они появляются только под композитором.
 	v := m.View().Content
 	lines := strings.Split(v, "\n")
-	if !strings.Contains(lines[0], "@") {
-		t.Errorf("первая строка — не «кто и где»: %q", lines[0])
+	if !strings.Contains(lines[0], "superfetch") || !strings.Contains(lines[0], "system") || !strings.Contains(lines[0], "hardware") {
+		t.Errorf("первая строка — не имя и вкладки: %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "----") {
-		t.Errorf("вторая строка — не черта: %q", lines[1])
+	if !strings.Contains(lines[1], "@") {
+		t.Errorf("вторая строка — не «кто и где»: %q", lines[1])
+	}
+	if !strings.Contains(lines[2], "----") {
+		t.Errorf("третья строка — не черта: %q", lines[2])
 	}
 	for _, key := range []string{"os:", "kernel:", "arch:", "shell:"} {
 		if !strings.Contains(v, key) {
@@ -54,30 +58,28 @@ func TestModelView(t *testing.T) {
 	t.Logf("кадр:\n%s", strip(v))
 }
 
-// TestMiniBlockNarrow — миниатюра прячется, когда бок о бок с серафимом
-// и сводкой не помещается (вся ширина достаётся сводке), и видна, когда
-// помещается. Иначе область заполнителей миниатюры рваная и kitty рисует
-// распадком. Порог считается из самой модели, так тест не зависит ни от
+// TestMiniBlockNarrow — миниатюра прячется, когда окно уже её (иначе
+// область заполнителей рваная и kitty рисует распадком), и видна, когда
+// помещается. Порог считается из самой модели, так тест не зависит ни от
 // размера клетки терминала, ни от железа.
 func TestMiniBlockNarrow(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "1")
 	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
 
-	_, aw := m.seraphimLines()
 	_, cols := m.miniLines()
 	if cols <= 0 {
 		t.Fatal("в kitty миниатюра должна быть")
 	}
 
-	// Ровно впритык: сводке не остаётся ни клетки — миниатюра прячется.
-	mm, cmd := m.Update(tea.WindowSizeMsg{Width: aw + cols + 4})
+	// Узкое окно: уже миниатюры — прячется.
+	mm, cmd := m.Update(tea.WindowSizeMsg{Width: cols - 1})
 	m = drain(mm.(model), cmd)
 	if lines, c := m.miniBlock(); c != 0 || lines != nil {
-		t.Errorf("впритык: миниатюра должна прятаться, получено %d клеток", c)
+		t.Errorf("узкое окно: миниатюра должна прятаться, получено %d клеток", c)
 	}
 
-	// На клетку шире: миниатюра видна, строки заполнителей одинаковые.
-	mm, cmd = m.Update(tea.WindowSizeMsg{Width: aw + cols + 5})
+	// Ровно в размер: видна, строки — одинаковые заполнители.
+	mm, cmd = m.Update(tea.WindowSizeMsg{Width: cols})
 	m = drain(mm.(model), cmd)
 	lines, c := m.miniBlock()
 	if c != cols {
@@ -88,6 +90,42 @@ func TestMiniBlockNarrow(t *testing.T) {
 		if n := strings.Count(s, ph); n != cols {
 			t.Errorf("строка %d: %d заполнителей, ждали %d", i, n, cols)
 		}
+	}
+}
+
+// TestTabs — ←→ переключает вкладки: system — сводка, hardware —
+// миниатюра. Верхняя строка одинакова на обеих.
+func TestTabs(t *testing.T) {
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
+	_, cols := m.miniLines()
+	if cols <= 0 {
+		t.Fatal("в kitty миниатюра должна быть")
+	}
+	mm, cmd := m.Update(tea.WindowSizeMsg{Width: cols + 10})
+	m = drain(mm.(model), cmd)
+
+	// system: сводка на месте.
+	if v := m.View().Content; !strings.Contains(v, "os:") {
+		t.Errorf("на вкладке system должна быть сводка")
+	}
+
+	// → hardware: сводки нет, миниатюра есть.
+	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = drain(mm.(model), cmd)
+	v := m.View().Content
+	if strings.Contains(v, "os:") {
+		t.Errorf("на вкладке hardware сводки быть не должно")
+	}
+	if !strings.Contains(v, string(rune('\U0010EEEE'))) {
+		t.Errorf("на вкладке hardware должна быть миниатюра")
+	}
+
+	// → возвращается на system.
+	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = drain(mm.(model), cmd)
+	if v := m.View().Content; !strings.Contains(v, "os:") {
+		t.Errorf("←→ должен возвращать на вкладку system")
 	}
 }
 

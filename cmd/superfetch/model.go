@@ -1,8 +1,10 @@
 package main
 
-// model.go — модель сводки superfetch: столбик «ключ: значение» по центру,
-// слева серафим (internal/logo — картинка как есть; без картинок терминала
-// блок пуст). Данные собираются из системы (info.go):
+// model.go — модель сводки superfetch. Две вкладки (←→): system — серафим
+// (internal/logo — картинка как есть; без картинок терминала блок пуст) и
+// столбик «ключ: значение», hardware — миниатюра конфигурации. Сверху —
+// строка «superfetch · system hardware», выбранная вкладка — инверсией.
+// Данные собираются из системы (info.go):
 // статические значения — один раз при старте, динамические обновляются
 // каждый Refresh. Пустые строки отсекаются: нет данных — нет строки.
 // Планки памяти читаются автоматически при старте (dimm.go): pkexec
@@ -62,6 +64,7 @@ type model struct {
 	st        theme.Styles
 	pics      *theme.Pics // серафим у терминала (kitty-заполнители)
 	miniPics  *theme.Pics // миниатюра конфигурации у терминала
+	tab       int         // вкладка: 0 — system, 1 — hardware
 	quit      bool
 	err       string     // ошибка помощника под сводкой
 	errAt     time.Time  // когда она появилась (показ errFor секунд)
@@ -217,6 +220,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quit = true
 			// картинки — из памяти терминала (как в install и wifi).
 			return m, tea.Sequence(tea.Raw(m.pics.Forget()+m.miniPics.Forget()), tea.Quit)
+		case "left", "right":
+			m.tab = (m.tab + 1) % 2 // ←→ — вкладки, по кругу
 		}
 	}
 	return m, nil
@@ -230,81 +235,82 @@ func (m model) View() tea.View {
 	}
 	st := m.st
 
-	// Столбик системы: «ключ: значение», ключ — первый акцент, значение
-	// ярче. Сверху — заголовок «кто и где» (pzgr@MWM-2, первый акцент
-	// кроме @) и черта под ним: всё остальное — снизу (решение автора).
-	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
-	var center []string
-	if who := whoami(); who != "" {
-		user, host, _ := strings.Cut(who, "@")
-		center = append(center,
-			keyStyle.Render(user)+st.Row.Render("@")+keyStyle.Render(host),
-			st.Dim.Render(strings.Repeat("-", lipgloss.Width(who))),
-		)
-	}
-	for _, r := range m.rows {
-		for i, v := range r.vals {
-			key := r.keys[min(i, len(r.keys)-1)]
-			center = append(center, keyStyle.Render(key+":")+" "+st.Row.Render(v))
-		}
-	}
-
-	// Левый блок — серафим: в kitty картинка (kitty-заполнители), без
-	// поддержки картинок пусто (решение автора). Ширина блока резервируется
-	// и до того, как картинка пришла: центральный столбик не сдвигается.
-	art, aw := m.seraphimLines()
-	pad := max((len(center)-len(art))/2, 0)
-
-	// Правый блок — миниатюра: miniCols клеток заполнителей справа у каждой
-	// строки. Столбик сводки обрезается до avail, чтобы не залезть под
-	// миниатюру; миниатюра может быть выше сводки — лишние строки пустые
-	// слева. В узком окне миниатюра бок о бок с серафимом и сводкой не
-	// помещается: miniBlock прячет её и вся ширина достаётся сводке (решение
-	// автора). Иначе область заполнителей выходит рваной и kitty рисует
-	// картинку распадком.
-	miniLines, miniCols := m.miniBlock()
-	avail := 0
-	if m.width > 0 && miniCols > 0 {
-		avail = max(m.width-aw-2-miniCols-2, 0)
+	// Верхняя строка: имя утилиты и вкладки, выбранная — инверсией.
+	// Одинакова на обеих вкладках: переключение видно там, где стоишь.
+	top := st.Dim.Render("superfetch · ") +
+		st.TabName("system", m.tab == 0) + " " + st.TabName("hardware", m.tab == 1)
+	if m.width > 0 {
+		top = ansi.Truncate(top, m.width, "…")
 	}
 
 	var b strings.Builder
-	for i := 0; i < max(len(center), len(miniLines)); i++ {
-		// Одинаковый отступ у всех строк: ключи столбика — в одной
-		// колонке. Серафим занимает часть отступа, остальные строки
-		// просто пустеют на его ширину.
-		var left string
-		if j := i - pad; j >= 0 && j < len(art) {
-			left = art[j] + strings.Repeat(" ", aw-lipgloss.Width(art[j]))
-		} else {
-			left = strings.Repeat(" ", aw)
+	b.WriteString(top + "\n")
+
+	aw := 0 // ширина серафима: левый отступ столбика сводки и подсказки
+	if m.tab == 0 {
+		// Вкладка system: серафим слева, столбик «ключ: значение».
+		// Сверху — заголовок «кто и где» (pzgr@MWM-2, первый акцент
+		// кроме @) и черта под ним: всё остальное — снизу (решение автора).
+		keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
+		var center []string
+		if who := whoami(); who != "" {
+			user, host, _ := strings.Cut(who, "@")
+			center = append(center,
+				keyStyle.Render(user)+st.Row.Render("@")+keyStyle.Render(host),
+				st.Dim.Render(strings.Repeat("-", lipgloss.Width(who))),
+			)
 		}
-		line := ""
-		if i < len(center) {
-			line = center[i]
-		}
-		if avail > 0 {
-			line = ansi.Truncate(line, avail, "…")
-			if w := lipgloss.Width(line); w < avail {
-				line += strings.Repeat(" ", avail-w)
+		for _, r := range m.rows {
+			for i, v := range r.vals {
+				key := r.keys[min(i, len(r.keys)-1)]
+				center = append(center, keyStyle.Render(key+":")+" "+st.Row.Render(v))
 			}
 		}
-		s := left + "  " + line
-		if miniCols > 0 && i < len(miniLines) {
-			s += "  " + miniLines[i]
+
+		// Левый блок — серафим: в kitty картинка (kitty-заполнители), без
+		// поддержки картинок пусто (решение автора). Ширина блока резервируется
+		// и до того, как картинка пришла: центральный столбик не сдвигается.
+		art, aw0 := m.seraphimLines()
+		aw = aw0
+		pad := max((len(center)-len(art))/2, 0)
+		for i := 0; i < len(center); i++ {
+			// Одинаковый отступ у всех строк: ключи столбика — в одной
+			// колонке. Серафим занимает часть отступа, остальные строки
+			// просто пустеют на его ширину.
+			var left string
+			if j := i - pad; j >= 0 && j < len(art) {
+				left = art[j] + strings.Repeat(" ", aw-lipgloss.Width(art[j]))
+			} else {
+				left = strings.Repeat(" ", aw)
+			}
+			s := left + "  " + center[i]
+			if m.width > 0 {
+				s = ansi.Truncate(s, m.width, "…")
+			}
+			b.WriteString(s + "\n")
 		}
-		if m.width > 0 {
-			s = ansi.Truncate(s, m.width, "…")
+	} else {
+		// Вкладка hardware: только миниатюра, прижата влево. Узкое окно —
+		// прячется (то же правило, что у сводки: область заполнителей не
+		// должна выходить рваной, иначе kitty рисует картинку распадком).
+		lines, _ := m.miniBlock()
+		for _, s := range lines {
+			b.WriteString(s + "\n")
 		}
-		b.WriteString(s + "\n")
 	}
 
 	// Ошибка помощника и подсказка клавиш — под сводкой, на ширине
-	// левого отступа (как строки сводки).
-	if m.err != "" && time.Since(m.errAt) < errFor {
-		b.WriteString(strings.Repeat(" ", aw) + "  " + st.Error.Render(theme.GlyphError+" "+m.err) + "\n")
+	// левого отступа (как строки сводки). На hardware серафима нет —
+	// всё у левого края.
+	indent := ""
+	if m.tab == 0 {
+		indent = strings.Repeat(" ", aw) + "  "
 	}
-	b.WriteString(strings.Repeat(" ", aw) + "  " + st.Hint.Render("q quit"))
+	if m.tab == 0 && m.err != "" && time.Since(m.errAt) < errFor {
+		b.WriteString(indent + st.Error.Render(theme.GlyphError+" "+m.err) + "\n")
+	}
+	hints := []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
+	b.WriteString(indent + st.Hint.Render(theme.HintLine(hints)))
 	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
 
 	v := tea.NewView(b.String())
@@ -389,23 +395,18 @@ func (m model) miniSpec() (theme.PicSpec, bool) {
 	}}, true
 }
 
-// miniBlock — правый блок с учётом ширины окна: в узком окне миниатюра
-// бок о бок с серафимом и столбиком сводки не помещается и прячется, вся
-// ширина достаётся сводке. Иначе область заполнителей миниатюры выходит
-// рваной (строки сводки разной длины обрезают её по-разному) и kitty рисует
-// картинку распадком.
+// miniBlock — блок миниатюры с учётом ширины окна: в узком окне она
+// прячется. Иначе область заполнителей миниатюры выходит рваной (строки
+// обрезаются по-разному) и kitty рисует картинку распадком.
 func (m model) miniBlock() ([]string, int) {
 	lines, cols := m.miniLines()
-	if m.width > 0 && cols > 0 {
-		_, aw := m.seraphimLines()
-		if m.width-aw-2-cols-2 <= 0 {
-			return nil, 0
-		}
+	if m.width > 0 && cols > 0 && m.width < cols {
+		return nil, 0
 	}
 	return lines, cols
 }
 
-// miniLines — правый блок: строки ячеек-заполнителей картинки миниатюры
+// miniLines — блок миниатюры: строки ячеек-заполнителей картинки миниатюры
 // (kitty) или пусто. miniCols — ширина в клетках; 0 — блока нет.
 func (m model) miniLines() ([]string, int) {
 	if !theme.GraphicsOK() {

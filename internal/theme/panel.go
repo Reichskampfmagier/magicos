@@ -78,6 +78,16 @@ func (s Styles) TabRow(tabs []Tab, cur int) string {
 	return b
 }
 
+// TabName — имя вкладки для строк без рамки: текущая — тёмным по
+// светлому, остальные — серым. Без полей: пробелы вокруг ставит тот,
+// кто строит строку (superfetch).
+func (s Styles) TabName(name string, current bool) string {
+	if current {
+		return lipgloss.NewStyle().Foreground(s.Bg).Background(s.Gray[3]).Render(name)
+	}
+	return lipgloss.NewStyle().Foreground(s.Gray[1]).Render(name)
+}
+
 // tab — одна вкладка: текущая — тёмным по светлому, клавиша — самым
 // тусклым серым, имя — серым или цветом состояния.
 func (s Styles) tab(t Tab, current bool) string {
