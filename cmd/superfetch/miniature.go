@@ -29,26 +29,30 @@ import (
 	"magicos/internal/theme"
 )
 
-// Геометрия платы — константы макета (строка 120 HTML).
+// Геометрия платы — константы макета (строка 120 HTML), плюс раскладка
+// решения автора: сокет в верхнем левом углу (сетка как в макете), планки —
+// вертикальные штрихи справа от сокета, видеокарты столбиком слева под
+// верхней зоной, M.2 полосой между верхней зоной и столбиком видеокарт,
+// SATA за правой границей.
 const (
 	miniP     = 16   // P: отступ содержимого от края платы
 	miniROW   = 112  // ROW: длина планки памяти
 	miniS     = 60   // S: сторона сокета
 	miniSG    = 24   // SG: зазор между сокетом и планками
-	miniRG2   = 20   // RG2: зазор между планками вертикальными и повёрнутыми
 	miniNG    = 60   // NG: зазор между сокетами в ряду
 	miniRG    = 40   // RG: зазор между рядами сокетов
 	miniBG    = 20   // BG: зазор между верхом и низом платы
 	miniBW    = 5    // BW: толщина планки
 	miniPITCH = 8    // PITCH: шаг планок
-	miniCH    = 6    // CH: надбавка высоты каждые две повёрнутые планки
 	miniGL    = 224  // GL: длина видеокарты
 	miniGT    = 34   // GT: высота видеокарты
 	miniGG    = 10   // GG: зазор между видеокартами
-	miniDZ    = 86   // DZ: ширина зоны накопителей
-	miniZG    = 24   // ZG: зазор между зонами низа
-	miniHMIN  = 120  // HMIN: минимальная высота нижних зон
-	miniDG    = 6    // DG: зазор между накопителями
+	miniBR    = 3    // BR: толщина кронштейна видеокарты (слева)
+	miniZG    = 24   // ZG: зазор между зонами
+	miniMG    = 10   // MG: зазор вокруг полосы M.2 (меньше BG — полоса ближе к зонам)
+	miniSOFF  = 8    // одиночный сокет чуть ниже центра гнёзд планок
+	miniHMIN  = 120  // HMIN: минимальная высота нижней зоны
+	miniDG    = 6    // DG: зазор между накопителями в ряду
 	miniK     = 0.84 // K: масштаб накопителей
 )
 
@@ -102,14 +106,16 @@ func mdNames() string {
 	return strings.Join(names, "-")
 }
 
-// miniLayout — раскладка миниатюры: все промежуточные размеры (строки
-// 126–137 макета). Ею пользуются и рисование, и расчёт клеток.
+// miniLayout — раскладка миниатюры: все промежуточные размеры. Ею
+// пользуются и рисование, и расчёт клеток.
 type miniLayout struct {
-	cols, rows, W, H, topH, inner, rowH, nv, rot, rotH, vertW, nodeW int
-	botH                                                             float64
+	cols, rows, W, H, topH, inner, rowH, vertW, nodeW int
+	botH, m2W, m2H, sataW, sataH                      float64
 }
 
-// miniLayoutOf — раскладка для конфигурации.
+// miniLayoutOf — раскладка для конфигурации. Плата: верхняя зона с сеткой
+// сокетов и планок, полоса M.2 под ней, столбик видеокарт под полосой;
+// ряд SATA — за правой границей платы, холст шире на него.
 func miniLayoutOf(c MiniConfig) miniLayout {
 	var L miniLayout
 	L.cols, L.rows = 1, 1
@@ -119,41 +125,100 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	if c.Sockets > 2 {
 		L.rows = 2
 	}
-	L.nv = min(2, c.Slots) // вертикальных планок в гнезде не больше двух
-	L.vertW = L.nv*miniPITCH - (miniPITCH - miniBW)
-	L.rot = max(0, c.Slots-2) // повёрнутых планок
-	if L.rot > 0 {
-		L.rotH = L.rot*miniPITCH - (miniPITCH - miniBW) + ((L.rot+1)/2-1)*miniCH
-	}
-	L.rowH = max(miniROW, L.rotH)
+	// Все планки вертикальные: по Slots штрихов на сокет.
+	L.vertW = max(0, c.Slots*miniPITCH-(miniPITCH-miniBW))
+	L.rowH = miniROW
 	L.nodeW = miniS + miniSG + L.vertW
-	if L.rot > 0 {
-		L.nodeW += miniRG2 + miniROW
-	}
-	topMinW := L.nodeW
+	topMinW := float64(L.nodeW)
 	if c.Sockets > 1 {
-		topMinW = 2*L.nodeW + miniNG
+		topMinW = 2*float64(L.nodeW) + miniNG
 	}
 	L.topH = L.rows*L.rowH + (L.rows-1)*miniRG
 
-	gpuH := 0
+	// Столбик видеокарт: у левого края, под верхней зоной.
+	gpuColW := 0.0
+	gpuH := 0.0
 	if c.GPUs > 0 {
-		gpuH = c.GPUs*miniGT + (c.GPUs-1)*miniGG
+		gpuColW = miniGL
+		gpuH = float64(c.GPUs*miniGT + (c.GPUs-1)*miniGG)
 	}
-	dH := 0.0
-	if n := len(c.Drives); n > 0 {
-		for _, kind := range c.Drives {
-			_, h := driveSize(kind)
-			dH += h
-		}
-		dH += float64(n-1) * miniDG
-	}
-	L.botH = max(float64(miniHMIN), float64(gpuH), dH)
 
-	L.inner = max(topMinW, miniDZ+miniZG+miniGL)
-	L.W = L.inner + 2*miniP
-	L.H = round(float64(miniP) + float64(L.topH) + miniBG + L.botH + float64(miniP))
+	// Ряд M.2: nvme бок о бок полосой между верхней зоной и столбиком
+	// видеокарт.
+	nvme := 0
+	m2H := 0.0
+	for _, kind := range c.Drives {
+		if kind == "nvme" {
+			nvme++
+			if _, h := driveSize(kind); h > m2H {
+				m2H = h
+			}
+		}
+	}
+	if nvme > 0 {
+		w, _ := driveSize("nvme")
+		L.m2W = float64(nvme)*w + float64(nvme-1)*miniDG
+	}
+	L.m2H = m2H
+
+	// Ряд SATA и прочих: за правой границей платы, бок о бок.
+	sataW, sataH := 0.0, 0.0
+	nSata := 0
+	for _, kind := range c.Drives {
+		w, h := driveSize(kind)
+		if kind == "nvme" || h <= 0 {
+			continue
+		}
+		nSata++
+		sataW += w
+		if h > sataH {
+			sataH = h
+		}
+	}
+	if nSata > 0 {
+		sataW += float64(nSata-1) * miniDG
+	}
+	L.sataW, L.sataH = sataW, sataH
+
+	L.botH = max(float64(miniHMIN), gpuH)
+
+	// Высота платы: верхняя зона, полоса M.2 (с зазорами MG до и после),
+	// низ. Ширина платы — максимум из верхней зоны, столбика видеокарт и
+	// полосы M.2; когда содержимого мало, плата квадратом (1:1): ширина не
+	// уже высоты, иначе без дисков она неестественно узкая.
+	gapTop, gapBot := float64(miniBG), 0.0
+	if L.m2H > 0 {
+		gapTop, gapBot = miniMG, miniMG
+	}
+	L.H = round(float64(miniP) + float64(L.topH) + gapTop + L.m2H + gapBot + L.botH + float64(miniP))
+
+	inner := topMinW
+	if gpuColW > inner {
+		inner = gpuColW
+	}
+	if L.m2W > inner {
+		inner = L.m2W
+	}
+	if float64(L.H)-2*miniP > inner {
+		inner = float64(L.H) - 2*miniP
+	}
+	L.inner = round(inner)
+
+	boardW := L.inner + 2*miniP
+	L.W = boardW
+	if sataW > 0 {
+		L.W = boardW + miniZG + round(sataW)
+	}
 	return L
+}
+
+// gaps — зазор над полосой M.2 и под ней: когда полосы нет, зазор один —
+// BG между верхней зоной и низом платы.
+func (L miniLayout) gaps() (top, bot float64) {
+	if L.m2H > 0 {
+		return miniMG, miniMG
+	}
+	return miniBG, 0
 }
 
 // miniSize — размер холста миниатюры в пикселях. По нему считается,
@@ -170,19 +235,30 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 	cv := miniCanvas{img: img}
 	quiet, detail, lit, bright := pal.Gray[0], pal.Gray[1], pal.Gray[2], pal.Gray[3]
 
-	yB := float64(miniP + L.topH + miniBG) // низ платы: видеокарты и накопители
-	xG := float64(miniP + L.inner - miniGL)
+	boardW := L.inner + 2*miniP
+	// Полоса M.2 — между верхней зоной и столбиком видеокарт: свой разрыв
+	// с каждой из соседних зон.
+	gapTop, gapBot := L.gaps()
+	yM2 := float64(miniP+L.topH) + gapTop
+	yB := yM2 + L.m2H + gapBot
 
-	// Плата: фон прозрачный, рамка тусклая (строка 144).
-	cv.frame(0, 0, float64(L.W), float64(L.H), quiet)
+	// Плата: фон прозрачный, рамка тусклая. Ряд SATA — за рамкой, холст
+	// шире платы, поэтому рамка платы не на всю ширину холста.
+	cv.frame(0, 0, float64(boardW), float64(L.H), quiet)
 
-	// Зоны: пунктирные рамки (строка 146). Подписей зон нет — текст
-	// придёт этапом иконок.
+	// Зоны: пунктирные рамки. Подписей зон нет — текст придёт этапом
+	// иконок. Рамка столбика видеокарт и полосы M.2 — только когда там
+	// есть что рисовать: иначе при пустой зоне рамки накладывались бы.
 	cv.dashed(miniP, miniP, float64(L.inner), float64(L.topH), quiet)
-	cv.dashed(miniP, yB, miniDZ, L.botH, quiet)
-	cv.dashed(xG, yB, miniGL, L.botH, quiet)
+	if L.m2W > 0 {
+		cv.dashed(miniP, yM2, float64(L.inner), L.m2H, quiet)
+	}
+	if c.GPUs > 0 {
+		cv.dashed(miniP, yB, miniGL, L.botH, quiet)
+	}
 
-	// Сокёты и планки (строки 147–154).
+	// Сокёты и планки: сетка как в макете, все планки — вертикальные
+	// штрихи справа от сокета.
 	order := miniFillOrder(c.Slots) // сначала нечётные гнёзда, потом чётные
 	sticks := max(0, min(c.Sticks, len(order)))
 
@@ -203,7 +279,7 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 			}
 		}
 		vy := y + float64(L.rowH-miniROW)/2
-		for s := 0; s < L.nv; s++ {
+		for s := 0; s < c.Slots; s++ {
 			xx := bx + float64(s)*miniPITCH
 			if set[s] {
 				cv.fill(xx, vy, miniBW, miniROW, lit)
@@ -211,23 +287,11 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 				cv.frame(xx, vy, miniBW, miniROW, quiet)
 			}
 		}
-		if L.rot > 0 {
-			rx := bx + float64(L.vertW) + miniRG2
-			ry := vy + miniROW - float64(L.rotH)
-			for j := 0; j < L.rot; j++ {
-				s := j + 2
-				yy := ry + float64(j)*miniPITCH + float64(j/2)*miniCH
-				if set[s] {
-					cv.fill(rx, yy, miniROW, miniBW, lit)
-				} else {
-					cv.frame(rx, yy, miniROW, miniBW, quiet)
-				}
-			}
-		}
 	}
 
 	if c.Sockets == 1 {
-		sock(miniP, miniP, true)
+		// Одиночный сокет — чуть ниже центра гнёзд планок.
+		sock(miniP, miniP+miniSOFF, true)
 		bank(miniP+miniS+miniSG, miniP, true)
 	} else {
 		for i := 0; i < L.cols*L.rows; i++ {
@@ -243,44 +307,61 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 		}
 	}
 
-	// Видеокарты (строка 155): полоса GL×GT, кронштейн слева, рёбра
-	// каждые 5px.
+	// Столбик видеокарт: у левого края, под верхней зоной. Полоса GL×GT,
+	// кронштейн слева, рёбра каждые 5px.
 	for i := 0; i < c.GPUs; i++ {
 		yy := yB + float64(i)*(miniGT+miniGG)
-		cv.frame(xG, yy, miniGL, miniGT, bright)
-		cv.fill(xG-3, yy-2, 3, miniGT+4, bright)
-		for fx := xG + 8; fx < xG+miniGL-6; fx += 5 {
+		cv.frame(miniP, yy, miniGL, miniGT, bright)
+		cv.fill(miniP-miniBR, yy-2, miniBR, miniGT+4, bright)
+		for fx := float64(miniP + 8); fx < float64(miniP+miniGL-6); fx += 5 {
 			cv.vline(fx, yy+4, yy+miniGT-4, detail)
 		}
 	}
 
-	// Накопители (строки 156–160).
-	y := yB
+	// Полоса M.2: nvme бок о бок, у левого края, между верхней зоной и
+	// столбиком видеокарт.
+	x := float64(miniP)
 	for _, kind := range c.Drives {
+		if kind != "nvme" {
+			continue
+		}
 		w, h := driveSize(kind)
 		if h <= 0 {
 			continue // неизвестный тип — пропускаем
 		}
-		cv.frame(miniP, y, w, h, bright)
-		switch kind {
-		case "nvme":
-			cv.fill(miniP, y+h*.2, max(2, w*.05), h*.6, detail)
-			for q := 0; q < 3; q++ {
-				cv.fill(miniP+w*(.22+float64(q)*.24), y+h*.25, w*.16, h*.5, detail)
+		cv.frame(x, yM2, w, h, bright)
+		cv.fill(x, yM2+h*.2, max(2, w*.05), h*.6, detail)
+		for q := 0; q < 3; q++ {
+			cv.fill(x+w*(.22+float64(q)*.24), yM2+h*.25, w*.16, h*.5, detail)
+		}
+		x += w + miniDG
+	}
+
+	// Ряд SATA и прочих: за правой границей платы, по вертикали — по
+	// центру холста.
+	if L.sataW > 0 {
+		sataX := float64(boardW + miniZG)
+		sataY := (float64(L.H) - L.sataH) / 2
+		x := sataX
+		for _, kind := range c.Drives {
+			w, h := driveSize(kind)
+			if kind == "nvme" || h <= 0 {
+				continue
 			}
-		case "ssd", "hdd":
+			yy := sataY + (L.sataH-h)/2 // разной высоты — по центру ряда
+			cv.frame(x, yy, w, h, bright)
 			ch, cy := 0.0, 0.0
 			if kind == "ssd" {
 				ch = max(2, h*.45)
-				cy = y + (h-ch)/2
+				cy = yy + (h-ch)/2
 			} else {
 				ch = miniK * 5
-				cy = y + h - ch - miniK*3
+				cy = yy + h - ch - miniK*3
 			}
-			cv.fill(miniP+miniK*8, cy, miniK*21, ch, detail)
-			cv.fill(miniP+miniK*33, cy, miniK*12.5, ch, detail)
+			cv.fill(x+miniK*8, cy, miniK*21, ch, detail)
+			cv.fill(x+miniK*33, cy, miniK*12.5, ch, detail)
+			x += w + miniDG
 		}
-		y += h + miniDG
 	}
 
 	var b bytes.Buffer
