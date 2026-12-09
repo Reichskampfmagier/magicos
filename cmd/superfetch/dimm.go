@@ -1,15 +1,16 @@
 package main
 
-// dimm.go — планки памяти: данные читаются автоматически при старте.
+// dimm.go — кэш помощника: планки памяти и сводка конфигурации читаются
+// автоматически при старте.
 //
-// SMBIOS (dmidecode -t memory) без root не читается. При старте утилита
-// запускает помощника /usr/lib/magicos/superfetch-helper через pkexec —
-// без пароля: действие org.magicos.superfetch.memory разрешено в активной
-// сессии (allow_active=yes, как у списка VPN в wifi). Помощник читает
-// SMBIOS и печатает планки. Утилита пишет вывод помощника как есть в
-// файл кэша ~/.cache/superfetch; повторный запуск полностью перезаписывает
-// файл — никакой дельты, только свежий снимок. При запуске кэш читается;
-// нет файла — строка планок «—».
+// SMBIOS (dmidecode -t memory -t processor) без root не читается. При старте
+// утилита запускает помощника /usr/lib/magicos/superfetch-helper через
+// pkexec — без пароля: действие org.magicos.superfetch.memory разрешено в
+// активной сессии (allow_active=yes, как у списка VPN в wifi). Помощник
+// печатает сводку конфигурации первой строкой, ниже — планки. Утилита пишет
+// вывод помощника как есть в файл кэша ~/.cache/superfetch; повторный запуск
+// полностью перезаписывает файл — никакой дельты, только свежий снимок. При
+// запуске кэш читается; нет файла — строка планок «—».
 
 import (
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +37,10 @@ const (
 
 	// pkexecDenied — не разрешено: например, неактивная сессия (SSH).
 	pkexecDenied = 127
+
+	// summaryKey — первая строка кэша: сводка конфигурации (сокёты, слоты,
+	// планки). Её пропускает dimm() и читает cacheSummary().
+	summaryKey = "summary"
 )
 
 // errNoHelper — помощник не установлен (пакет старый).
@@ -87,8 +93,8 @@ func writeCache(data []byte) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-// dimm — строка планок: читает кэш. Нет файла — «—» (строка видна всегда:
-// исключение из правила «пусто — строки нет»).
+// dimm — строка планок: читает кэш, пропуская строку-сводку. Нет файла —
+// «—» (строка видна всегда: исключение из правила «пусто — строки нет»).
 func dimm() []string {
 	data, err := os.ReadFile(cachePath())
 	if err != nil {
@@ -102,7 +108,7 @@ func dimm() []string {
 				parts = append(parts, f)
 			}
 		}
-		if len(parts) > 0 {
+		if len(parts) > 0 && parts[0] != summaryKey {
 			rows = append(rows, strings.Join(parts, " · "))
 		}
 	}
@@ -110,4 +116,37 @@ func dimm() []string {
 		return []string{dash}
 	}
 	return rows
+}
+
+// perSocket — итоги сводки помощника в числа на сокет: миниатюра трактует
+// слоты и планки как «на сокет», и цифры флага -md тоже на сокет. Сводки
+// нет (кэша нет) — дефолт 1-4-0: одна сокёт-зона, четыре гнёзда.
+func perSocket(sockets, slots, sticks int) (int, int, int) {
+	if sockets <= 0 && slots <= 0 && sticks <= 0 {
+		return 1, 4, 0
+	}
+	if sockets <= 0 {
+		sockets = 1
+	}
+	return sockets, slots / sockets, sticks / sockets
+}
+
+// cacheSummary — сводка конфигурации из кэша помощника: сокёты, слоты,
+// планки. Нет файла или строки-сводки — нули.
+func cacheSummary() (sockets, slots, sticks int) {
+	data, err := os.ReadFile(cachePath())
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 4 || strings.TrimSpace(fields[0]) != summaryKey {
+			continue
+		}
+		sockets, _ = strconv.Atoi(strings.TrimSpace(fields[1]))
+		slots, _ = strconv.Atoi(strings.TrimSpace(fields[2]))
+		sticks, _ = strconv.Atoi(strings.TrimSpace(fields[3]))
+		break
+	}
+	return sockets, slots, sticks
 }
