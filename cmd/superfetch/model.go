@@ -2,7 +2,8 @@ package main
 
 // model.go — модель сводки superfetch. Две вкладки (←→): system — серафим
 // (internal/logo — картинка как есть; без картинок терминала блок пуст) и
-// столбик «ключ: значение», hardware — миниатюра конфигурации по центру
+// столбик сводки блоками через черту (адресная строка, блок пар, остальные
+// строки — systemLines), hardware — миниатюра конфигурации по центру
 // пустого места слева и столбик железа на том же отступе, что и сводка.
 // Сверху — строка «superfetch · system hardware», выбранная вкладка —
 // инверсией.
@@ -16,6 +17,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/png"
+	"strconv"
 	"strings"
 	"time"
 
@@ -258,26 +260,10 @@ func (m model) View() tea.View {
 	// сводки (aw + два пробела).
 	art, aw := m.seraphimLines()
 	if m.tab == 0 {
-		// Вкладка system: серафим слева, столбик «ключ: значение».
-		// Сверху — заголовок «кто и где» (pzgr@MWM-2, первый акцент
-		// кроме @) и черта под ним: всё остальное — снизу (решение автора).
-		var center []string
-		if who := whoami(); who != "" {
-			user, host, _ := strings.Cut(who, "@")
-			center = append(center,
-				keyStyle.Render(user)+st.Row.Render("@")+keyStyle.Render(host),
-				st.Dim.Render(strings.Repeat("-", lipgloss.Width(who))),
-			)
-		}
-		for _, r := range m.rows {
-			if r.tab != 0 {
-				continue // железо — на вкладке hardware
-			}
-			for i, v := range r.vals {
-				key := r.keys[min(i, len(r.keys)-1)]
-				center = append(center, keyStyle.Render(key+":")+" "+st.Row.Render(v))
-			}
-		}
+		// Вкладка system: серафим слева, столбик сводки справа.
+		// Столбик — блоками через черту (systemLines): адрес
+		// «кто и где», блок пар, остальные строки.
+		center := m.systemLines(aw)
 
 		// Левый блок — серафим: в kitty картинка (kitty-заполнители), без
 		// поддержки картинок пусто (решение автора). Ширина блока резервируется
@@ -355,18 +341,229 @@ func (m model) View() tea.View {
 	return v
 }
 
+// systemLines — столбик первой вкладки, блоками через черту (решение
+// автора): адресная строка («кто и где» слева, система · архитектура
+// справа), черта, блок пар (две пары в строке, колонки выровнены),
+// черта, остальные строки («ключ: значение»), разделённые чертами на
+// блоки: диски, сеть (wifi и ethernet), остальное (display, battery).
+// И черта, и правый текст ограничены шириной блока пар — до края
+// терминала не уходят. aw — отступ серафима; на содержимое не влияет,
+// серафим встаёт в рост столбика.
+func (m model) systemLines(aw int) []string {
+	st := m.st
+	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
+
+	// Первое значение каждого ряда — для адресной строки и блока пар.
+	first := map[string]string{}
+	for _, r := range m.rows {
+		if r.tab == 0 && len(r.vals) > 0 {
+			first[r.keys[0]] = r.vals[0]
+		}
+	}
+	var out []string
+
+	// Блок пар: две пары в строке. Левая ячейка («ключ: значение»)
+	// выровнена целиком по самой широкой — правая колонка встала в
+	// одну линию (как показания wifi, только значение тоже в колонке).
+	// Пары без значения нет.
+	pad := func(s string, n int) string {
+		return s + strings.Repeat(" ", max(n-lipgloss.Width(s), 0))
+	}
+	cell := func(k string) string {
+		v := first[k]
+		if v == "" {
+			return ""
+		}
+		return keyStyle.Render(k+":") + " " + st.Row.Render(v)
+	}
+	pairs := [][2]string{
+		{"kernel", "shell"},
+		{"uptime", "terminal"},
+		{"packages", "wm"},
+		{"layout", "timezone"},
+	}
+	var pairLines [][2]string
+	lw := 0
+	for _, p := range pairs {
+		l, r := cell(p[0]), cell(p[1])
+		if l == "" && r == "" {
+			continue // нет данных — нет строки
+		}
+		lw = max(lw, lipgloss.Width(l))
+		pairLines = append(pairLines, [2]string{l, r})
+	}
+	// Черта — по ширине блока пар, а не терминала: она ограничивает
+	// содержимое, а не уходит до правого края окна. Правый текст
+	// адресной строки («система · архитектура») заканчивается там же.
+	// Ширина строки блока — lw+2+правая ячейка: левая ячейка в строке
+	// добита до lw, а не своей настоящей ширины.
+	ruleW := 0
+	for _, p := range pairLines {
+		ruleW = max(ruleW, lw+2+lipgloss.Width(p[1]))
+	}
+	if who := whoami(); who != "" {
+		user, host, _ := strings.Cut(who, "@")
+		left := keyStyle.Render(user) + st.Row.Render("@") + keyStyle.Render(host)
+		var where []string
+		for _, k := range []string{"os", "arch"} {
+			if v := first[k]; v != "" {
+				where = append(where, v)
+			}
+		}
+		right := st.Row.Render(strings.Join(where, " · "))
+		switch {
+		case right == "":
+			out = append(out, left)
+		case ruleW > 0:
+			gap := max(ruleW-lipgloss.Width(left)-lipgloss.Width(right), 0)
+			out = append(out, left+strings.Repeat(" ", gap)+right)
+		default:
+			out = append(out, left+"  "+right)
+		}
+	}
+	rule := st.FrameLine(ruleW)
+	if len(pairLines) > 0 {
+		out = append(out, rule)
+		for _, p := range pairLines {
+			out = append(out, pad(p[0], lw)+"  "+p[1])
+		}
+		out = append(out, rule)
+	}
+
+	// Остальные строки: «ключ: значение», как раньше. os и arch ушли
+	// в адресную строку, парные ключи — в блок пар. Блоки разделены
+	// чертами: диски, сеть (wifi, ethernet), остальное (display,
+	// battery). Черта ставится на смене блока, но не в самом начале —
+	// её роль уже играет черта под блоком пар.
+	inPair := map[string]bool{
+		"os": true, "arch": true,
+		"kernel": true, "shell": true,
+		"uptime": true, "terminal": true,
+		"packages": true, "wm": true,
+		"layout": true, "timezone": true,
+	}
+	blockOf := func(key string) int {
+		switch {
+		case strings.HasPrefix(key, "disk("):
+			return 0 // диски
+		case key == "wifi", key == "ethernet":
+			return 1 // сеть
+		default:
+			return 2 // display, battery
+		}
+	}
+	prevBlock := -1
+	for _, r := range m.rows {
+		if r.tab != 0 || len(r.vals) == 0 || inPair[r.keys[0]] {
+			continue
+		}
+		if b := blockOf(r.keys[0]); b != prevBlock {
+			if prevBlock >= 0 {
+				out = append(out, rule)
+			}
+			prevBlock = b
+		}
+		for i, v := range r.vals {
+			key := r.keys[min(i, len(r.keys)-1)]
+			val := st.Row.Render(v)
+			switch {
+			case strings.HasPrefix(key, "disk("):
+				val = diskValue(st, v)
+			case key == "wifi", key == "ethernet":
+				val = netValue(st, v)
+			}
+			out = append(out, keyStyle.Render(key+":")+" "+val)
+		}
+	}
+	if prevBlock >= 0 {
+		out = append(out, rule)
+	}
+	return out
+}
+
+// netState — состояние сети по слову-состоянию в значении: подключено
+// или есть носитель — зелёный (Active), выключено осознанно — красный
+// (Off), остальное (idle, down, неизвестное) — неактивно (Inactive).
+func netState(word string) theme.State {
+	switch word {
+	case "connected", "up":
+		return theme.Active
+	case "off":
+		return theme.Off
+	default:
+		return theme.Inactive
+	}
+}
+
+// netValue — значение строки сети: «слово-состояние остаток» превращается
+// в глиф состояния цветом плюс остаток текстом («● MyWiFi», «×», «○»).
+// Слов-состояния из info.go: connected/idle/off (Wi-Fi через iwd),
+// up/down (проводные интерфейсы).
+func netValue(st theme.Styles, v string) string {
+	word, rest, _ := strings.Cut(v, " ")
+	s := netState(word)
+	glyph := lipgloss.NewStyle().Foreground(st.Color(s)).Render(theme.Glyph(s))
+	if rest == "" {
+		return glyph
+	}
+	return glyph + " " + st.Row.Render(rest)
+}
+
+// diskValue — значение диска «61G / 76G»: текст объёма плюс шкала — 10
+// ячеек 🬋 (GlyphMeter): полоса посередине высоты знака, kitty рисует её
+// сама, поэтому шкала стоит ровно по центру строки. Заполнено по проценту
+// (meterLit), цвет — по порогам занятого (diskZone: зелёный ниже 75 %,
+// оранжевый от 75, красный от 90). Пустые ячейки — MeterOff. Значение
+// без «(NN%)» — как было, просто текст.
+func diskValue(st theme.Styles, v string) string {
+	i := strings.LastIndex(v, "(")
+	if i < 0 || !strings.HasSuffix(v, "%)") {
+		return st.Row.Render(v)
+	}
+	pct, err := strconv.Atoi(v[i+1 : len(v)-2])
+	if err != nil || pct < 0 || pct > 100 {
+		return st.Row.Render(v)
+	}
+	lit := meterLit(pct)
+	on := lipgloss.NewStyle().Foreground(st.Color(diskZone(pct)))
+	off := lipgloss.NewStyle().Foreground(st.MeterOff)
+	meter := on.Render(strings.Repeat(theme.GlyphMeter, lit)) +
+		off.Render(strings.Repeat(theme.GlyphMeter, meterDiv-lit))
+	return st.Row.Render(v[:i]) + " " + meter
+}
+
+// meterLit — сколько ячеек шкалы занято при pct процентах: по одной за
+// каждые 100/meterDiv процентов, начатая ячейка уже считается занятой
+// (как cloudCells в map). Округление вверх, в целых.
+func meterLit(pct int) int {
+	if pct <= 0 {
+		return 0
+	}
+	return min((pct*meterDiv+99)/100, meterDiv)
+}
+
+// diskZone — состояние диска по занятому месту: пороги 75/90 — зелёный
+// (Active) ниже 75 %, оранжевый (Paused) от 75, красный (Alert) от 90.
+// Свои пороги, не Level: у диска «много» — от 75 %.
+func diskZone(pct int) theme.State {
+	switch {
+	case pct >= 90:
+		return theme.Alert
+	case pct >= 75:
+		return theme.Paused
+	default:
+		return theme.Active
+	}
+}
+
+// meterDiv — делений в шкале занятого места.
+const meterDiv = 10
+
 // seraphimRows — строк в левом блоке: ровно столько же, сколько строк
 // столбика system — серафим встаёт в рост сводки. Железо (tab: 1) не
 // считается: оно на вкладке hardware.
 func (m model) seraphimRows() int {
-	n := 0
-	for _, r := range m.rows {
-		if r.tab != 0 {
-			continue
-		}
-		n += len(r.vals)
-	}
-	return n
+	return len(m.systemLines(0))
 }
 
 // seraphimSpec — картинка серафима под нынешний блок: cols клеток в

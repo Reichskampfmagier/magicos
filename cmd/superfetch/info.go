@@ -59,11 +59,11 @@ func collectors() []collector {
 		{key: "layout", fn: layout},
 		{key: "packages", fn: packages},
 		{key: "disk", fn: diskUsage, keysFn: diskMountKeys},
-		{key: "network", fn: network},
+		{key: "wifi", fn: wifiNet},
+		{key: "ethernet", fn: ethNet},
 		{key: "display", fn: display},
 		{key: "battery", fn: battery},
-		{key: "net", fn: nets},
-		{key: "locale", static: true, fn: locale},
+		{key: "timezone", static: true, fn: tzValue},
 		// Железо — вкладка hardware.
 		{key: "board", static: true, tab: 1, fn: board},
 		{key: "bios", static: true, tab: 1, fn: bios},
@@ -270,15 +270,28 @@ func layout() []string {
 	return nil
 }
 
-func locale() []string {
-	var parts []string
-	if lang := os.Getenv("LANG"); lang != "" {
-		parts = append(parts, lang)
+// tzValue — часовой пояс: имя зоны и сдвиг от UTC («Europe/Moscow · UTC+3»).
+// Имя — из /etc/localtime (timezone), сдвиг — сейчас, с учётом DST.
+func tzValue() []string {
+	z := timezone()
+	if z == "" {
+		return nil
 	}
-	if z := timezone(); z != "" {
-		parts = append(parts, z)
+	_, off := time.Now().Zone()
+	return []string{z + " · " + tzOffset(off)}
+}
+
+// tzOffset — сдвиг от UTC: «UTC+3», «UTC-3», «UTC+5:30» (как в clock).
+func tzOffset(sec int) string {
+	sign := "+"
+	if sec < 0 {
+		sign, sec = "-", -sec
 	}
-	return join(parts)
+	s := fmt.Sprintf("UTC%s%d", sign, sec/3600)
+	if m := sec % 3600 / 60; m != 0 {
+		s += fmt.Sprintf(":%02d", m)
+	}
+	return s
 }
 
 // timezone — имя зоны из /etc/localtime (ссылка на zoneinfo), иначе —
@@ -449,72 +462,100 @@ func meminfoKB(key string) (uint64, bool) {
 	return 0, false
 }
 
-// network — есть ли выход в сеть: первый глобальный IPv4 и имя сети Wi-Fi.
-func network() []string {
-	var parts []string
-	if ip := localIP(); ip != "" {
-		parts = append(parts, ip)
-	}
-	if s := ssid(); s != "" {
-		parts = append(parts, s)
-	}
-	return join(parts)
-}
+const iwdName = "net.connman.iwd"
 
-// localIP — первый глобальный IPv4 включённого интерфейса (не loopback).
-func localIP() string {
-	ifaces, err := net.Interfaces()
+// ipv4Of — первый глобальный IPv4 интерфейса (не loopback). Нет
+// интерфейса или адреса — пустая строка.
+func ipv4Of(ifname string) string {
+	iface, err := net.InterfaceByName(ifname)
 	if err != nil {
 		return ""
 	}
-	for _, i := range ifaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := i.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			if ip, ok := a.(*net.IPNet); ok && !ip.IP.IsLoopback() && ip.IP.To4() != nil {
-				return ip.IP.String()
-			}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		if ip, ok := a.(*net.IPNet); ok && !ip.IP.IsLoopback() && ip.IP.To4() != nil {
+			return ip.IP.String()
 		}
 	}
 	return ""
 }
 
-const iwdName = "net.connman.iwd"
-
-// ssid — имя подключённой Wi-Fi сети через iwd (системная шина, как в
-// internal/wifi). iwd не работает — пустое значение, строка отсеется.
-func ssid() string {
+// wifiNet — состояние Wi-Fi через iwd (системная шина, как в
+// internal/wifi): «connected <адаптер> <IPv4> <SSID> <модель>» — есть
+// подключённая сеть, «off» — адаптер выключен, «idle» — включён, но сети
+// нет. iwd не работает — nil, строки нет. Модель рисует глиф по
+// слову-состоянию (netValue).
+func wifiNet() []string {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer conn.Close()
 	var has bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, iwdName, dbus.FlagNoAutoStart).Store(&has); err != nil || !has {
-		return ""
+	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, iwdName).Store(&has); err != nil || !has {
+		return nil
 	}
 	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
 	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
-		return ""
+		return nil
 	}
-	// Подключённая сеть — объект сети со свойством Connected.
-	for _, ifs := range objs {
-		p, ok := ifs[iwdName+".Network"]
-		if !ok {
-			continue
+	// Адаптер: хоть один включён (Powered), и модель самого адаптера
+	// (Model — в конец значения). Станция: подключена ли
+	// (Station.State — как в internal/wifi; у Network.Connected может
+	// врать), к какой сети (ConnectedNetwork → имя) и на каком
+	// интерфейсе (Device.Name — для IPv4).
+	powered, name, dev, model := false, "", "", ""
+	for _, props := range objs {
+		if a, ok := props[iwdName+".Adapter"]; ok {
+			if b, _ := a["Powered"].Value().(bool); b {
+				powered = true
+			}
+			if s, _ := a["Model"].Value().(string); s != "" && model == "" {
+				model = s
+			}
 		}
-		if b, _ := p["Connected"].Value().(bool); b {
-			if s, _ := p["Name"].Value().(string); s != "" {
-				return s
+		if st, ok := props[iwdName+".Station"]; ok {
+			s, _ := st["State"].Value().(string)
+			if s == "connected" || s == "roaming" {
+				if d, ok := props[iwdName+".Device"]; ok {
+					if dn, _ := d["Name"].Value().(string); dn != "" && dev == "" {
+						dev = dn
+					}
+				}
+				if p, ok := st["ConnectedNetwork"].Value().(dbus.ObjectPath); ok {
+					if n, ok := objs[dbus.ObjectPath(p)][iwdName+".Network"]; ok {
+						if ss, _ := n["Name"].Value().(string); ss != "" && name == "" {
+							name = ss
+						}
+					}
+				}
 			}
 		}
 	}
-	return ""
+	switch {
+	case name != "":
+		// Имя сети (SSID) в значение не попадает — решение автора; нужно
+		// только для состояния «connected».
+		parts := []string{"connected"}
+		if dev != "" {
+			parts = append(parts, dev)
+		}
+		if ip := ipv4Of(dev); ip != "" {
+			parts = append(parts, ip)
+		}
+		if model != "" {
+			parts = append(parts, model)
+		}
+		return []string{strings.Join(parts, " ")}
+	case powered:
+		return []string{"idle"}
+	case len(objs) > 0:
+		return []string{"off"}
+	}
+	return nil
 }
 
 // ── Железо ───────────────────────────────────────────────────────────────
@@ -923,15 +964,18 @@ func battery() []string {
 	return rows
 }
 
-// nets — физические сетевые интерфейсы: «wlan1 · up · MAC» (имя,
-// состояние, MAC-адрес). Виртуальные (docker0, virbr0, br-*, lo)
-// отсеиваются: у них нет каталога device в sysfs.
-func nets() []string {
+// ethNet — состояние проводных интерфейсов: «up <имя> <IPv4> <модель> …» —
+// у любого есть носитель (linked), «down <имя> …» — ни у одного. Имя, адрес
+// и модель чипа (pci.ids) каждого интерфейса; виртуальные (docker0, virbr0,
+// br-*, lo) и Wi-Fi отсеиваются: у виртуальных нет каталога device в sysfs,
+// у Wi-Fi нет каталога wireless. Словарь состояния рисует модель (netValue).
+func ethNet() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var rows []string
+	var names []string
+	up := false
 	for _, i := range ifaces {
 		if i.Flags&net.FlagLoopback != 0 {
 			continue
@@ -939,18 +983,29 @@ func nets() []string {
 		if _, err := os.Stat("/sys/class/net/" + i.Name + "/device"); err != nil {
 			continue
 		}
-		parts := []string{i.Name}
-		state := "down"
-		if i.Flags&net.FlagUp != 0 {
-			state = "up"
+		if _, err := os.Stat("/sys/class/net/" + i.Name + "/wireless"); err == nil {
+			continue
 		}
-		parts = append(parts, state)
-		if mac := i.HardwareAddr.String(); mac != "" {
-			parts = append(parts, mac)
+		entry := i.Name
+		if ip := ipv4Of(i.Name); ip != "" {
+			entry += " " + ip
 		}
-		rows = append(rows, strings.Join(parts, " · "))
+		if chip := netChip(i.Name); chip != "" {
+			entry += " " + chip
+		}
+		names = append(names, entry)
+		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagRunning != 0 {
+			up = true
+		}
 	}
-	return rows
+	if len(names) == 0 {
+		return nil
+	}
+	state := "down"
+	if up {
+		state = "up"
+	}
+	return []string{state + " " + strings.Join(names, " · ")}
 }
 
 // netChip — чип сетевого интерфейса: vendor/device из sysfs → pci.ids.

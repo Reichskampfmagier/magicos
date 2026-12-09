@@ -1,17 +1,74 @@
 package main
 
 import (
+	"net"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/godbus/dbus/v5"
+
+	"magicos/internal/theme"
 )
 
-// TestModelView — модель должна показывать все строки, включая os,
-// uptime и load. Сверху — строка вкладок, потом заголовок «кто и где»
-// и черта.
+// adapterModel — модель Wi-Fi-адаптера из iwd (пусто, если iwd не работает
+// или модель неизвестна). Нужна тесту сверить, что модель попала в значение.
+func adapterModel() string {
+	conn, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
+		return ""
+	}
+	for _, props := range objs {
+		if a, ok := props[iwdName+".Adapter"]; ok {
+			if s, _ := a["Model"].Value().(string); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// connectedSSID — имя подключённой Wi-Fi сети из iwd (пусто, если сети нет
+// или iwd не работает). Нужна тесту сверить, что имя сети НЕ попало в
+// значение строки (автор просил его убрать).
+func connectedSSID() string {
+	conn, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	var objs map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	if err := conn.Object(iwdName, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", dbus.FlagNoAutoStart).Store(&objs); err != nil {
+		return ""
+	}
+	for _, props := range objs {
+		if st, ok := props[iwdName+".Station"]; ok {
+			s, _ := st["State"].Value().(string)
+			if s != "connected" && s != "roaming" {
+				continue
+			}
+			if p, ok := st["ConnectedNetwork"].Value().(dbus.ObjectPath); ok {
+				if n, ok := objs[dbus.ObjectPath(p)][iwdName+".Network"]; ok {
+					if ss, _ := n["Name"].Value().(string); ss != "" {
+						return ss
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// TestModelView — модель должна показывать все строки, включая uptime.
+// Сверху — строка вкладок, потом адресная строка «кто и где» (система
+// и архитектура — в ней же, справа) и черта блока пар.
 func TestModelView(t *testing.T) {
 	m := newModel(MiniConfig{}, false)
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120})
@@ -25,14 +82,21 @@ func TestModelView(t *testing.T) {
 		t.Errorf("первая строка — не имя и вкладки: %q", lines[0])
 	}
 	if !strings.Contains(lines[1], "@") {
-		t.Errorf("вторая строка — не «кто и где»: %q", lines[1])
+		t.Errorf("вторая строка — не адресная: %q", lines[1])
 	}
-	if !strings.Contains(lines[2], "----") {
+	if !strings.Contains(lines[2], "─") {
 		t.Errorf("третья строка — не черта: %q", lines[2])
 	}
-	for _, key := range []string{"os:", "kernel:", "arch:", "shell:"} {
+	// Блок пар: ядро и консоль — на месте; os: и arch: как отдельные
+	// строки исчезли (они в адресной строке).
+	for _, key := range []string{"kernel:", "shell:"} {
 		if !strings.Contains(v, key) {
 			t.Errorf("в первом кадре нет %q", key)
+		}
+	}
+	for _, gone := range []string{"os:", "arch:"} {
+		if strings.Contains(v, gone) {
+			t.Errorf("в первом кадре есть %q — она должна быть в адресной строке", gone)
 		}
 	}
 
@@ -254,5 +318,150 @@ func TestCollapse(t *testing.T) {
 	}
 	if got = collapse([]string{"A"}); len(got) != 1 || got[0] != "A" {
 		t.Errorf("один элемент изменился: %q", got)
+	}
+}
+
+// TestDiskMeters — строки диска показывают шкалу занятого: 10 ячеек 🬋
+// (GlyphMeter — полоса посередине высоты знака, kitty рисует её сама,
+// поэтому она ровно по центру строки); текст «(79%)» в подписи больше нет —
+// процент живёт в шкале.
+func TestDiskMeters(t *testing.T) {
+	m := newModel(MiniConfig{}, false)
+	mm, _ := m.Update(tea.WindowSizeMsg{Width: 200})
+	m = mm.(model)
+	// Тик → сбор динамических значений (disk — среди них).
+	mm, cmd := m.Update(tickMsg(time.Now()))
+	m = mm.(model)
+	if cmd == nil {
+		t.Fatal("на тик должна быть команда сбора")
+	}
+	dm, ok := cmd().(dataMsg)
+	if !ok {
+		t.Fatalf("команда вернула %T, а не dataMsg", cmd())
+	}
+	mm, _ = m.Update(dm)
+	m = mm.(model)
+	v := m.View().Content
+	found := false
+	for _, line := range strings.Split(v, "\n") {
+		plain := ansi.Strip(line)
+		if !strings.Contains(plain, "disk(") {
+			continue
+		}
+		found = true
+		if n := strings.Count(plain, theme.GlyphMeter); n != 10 {
+			t.Errorf("шкала диска: %d ячеек, нужно 10: %q", n, plain)
+		}
+		if strings.Contains(plain, "%") {
+			t.Errorf("в строке диска остался процент — он теперь в шкале: %q", plain)
+		}
+	}
+	if !found {
+		t.Fatal("в кадре нет ни одной строки диска")
+	}
+}
+
+// TestNetValueFormat — формат значения строки сети: слово-состояние в
+// начале; у подключённого Wi-Fi дальше имя адаптера и IPv4 («connected
+// wlan0 192.168.0.2 RT-BE50»), у проводного «up» — имя и IPv4 каждого
+// интерфейса. Тест терпим к машине: проверяет формат только когда данные
+// есть (Wi-Fi может быть выключен, проводного может не быть).
+func TestNetValueFormat(t *testing.T) {
+	ipv4 := func(s string) bool {
+		ip := net.ParseIP(s)
+		return ip != nil && ip.To4() != nil
+	}
+	if v := wifiNet(); len(v) == 1 {
+		word, rest, _ := strings.Cut(v[0], " ")
+		switch word {
+		case "connected":
+			f := strings.Fields(rest)
+			if len(f) < 2 || f[0] == "" || !ipv4(f[1]) {
+				t.Errorf("connected: нужно «<адаптер> <IPv4> …», получено %q", v[0])
+			}
+			// Модель адаптера — в конце значения (если iwd её знает).
+			if model := adapterModel(); model != "" && !strings.Contains(v[0], model) {
+				t.Errorf("в %q нет модели адаптера %q", v[0], model)
+			}
+			// Имени подключённой сети в значении нет (решение автора).
+			if ssid := connectedSSID(); ssid != "" && strings.Contains(v[0], ssid) {
+				t.Errorf("в %q осталось имя сети %q — его надо убрать", v[0], ssid)
+			}
+		case "idle", "off":
+		default:
+			t.Errorf("wifi: неизвестное слово-состояние %q", word)
+		}
+	}
+	if v := ethNet(); len(v) == 1 {
+		word, rest, _ := strings.Cut(v[0], " ")
+		switch word {
+		case "up":
+			// «<имя> <IPv4> <модель>» через « · »: у любого up-интерфейса
+			// имя есть, а модель чипа (pci.ids) — в значении, если известна.
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				t.Errorf("up: нет имён интерфейсов: %q", v[0])
+			} else if model := netChip(f[0]); model != "" && !strings.Contains(v[0], model) {
+				t.Errorf("в %q нет модели чипа %q", v[0], model)
+			}
+		case "down":
+		default:
+			t.Errorf("ethernet: неизвестное слово-состояние %q", word)
+		}
+	}
+}
+
+// TestNetValue — значение строки сети: слово-состояние в начале превращается
+// в глиф: connected/up — ● (подключено, носитель есть), off — × (осознанно
+// выключено), остальное (idle, down и неизвестное) — ○ (неактивно).
+func TestNetValue(t *testing.T) {
+	m := newModel(MiniConfig{}, false)
+	st := m.st
+	for _, tc := range []struct{ val, glyph, rest string }{
+		{"connected MyWiFi", theme.GlyphActive, "MyWiFi"},
+		{"up enp3s0", theme.GlyphActive, "enp3s0"},
+		{"off", theme.GlyphOff, ""},
+		{"idle", theme.GlyphInactive, ""},
+		{"down", theme.GlyphInactive, ""},
+		{"", theme.GlyphInactive, ""},
+	} {
+		plain := ansi.Strip(netValue(st, tc.val))
+		if !strings.HasPrefix(plain, tc.glyph) {
+			t.Errorf("netValue(%q) = %q, должно начинаться с %q", tc.val, plain, tc.glyph)
+		}
+		if tc.rest != "" && !strings.Contains(plain, tc.rest) {
+			t.Errorf("netValue(%q) = %q, нет остатка %q", tc.val, plain, tc.rest)
+		}
+	}
+}
+
+// TestMeterLit — ячеек шкалы занятого при pct процентах: по одной за
+// каждые 100/meterDiv процентов, начатая ячейка уже считается занятой
+// (как cloudCells в map).
+func TestMeterLit(t *testing.T) {
+	for _, tc := range []struct{ pct, want int }{
+		{0, 0}, {1, 1}, {9, 1}, {10, 1}, {11, 2},
+		{64, 7}, {65, 7}, {79, 8}, {90, 9}, {100, 10},
+	} {
+		if got := meterLit(tc.pct); got != tc.want {
+			t.Errorf("meterLit(%d) = %d, нужно %d", tc.pct, got, tc.want)
+		}
+	}
+}
+
+// TestDiskZone — состояние диска по занятому месту: пороги 75/90 —
+// зелёный ниже 75 %, оранжевый от 75, красный от 90.
+func TestDiskZone(t *testing.T) {
+	for _, tc := range []struct {
+		pct  int
+		want theme.State
+	}{
+		{0, theme.Active}, {74, theme.Active},
+		{75, theme.Paused}, {89, theme.Paused},
+		{90, theme.Alert}, {100, theme.Alert},
+	} {
+		if got := diskZone(tc.pct); got != tc.want {
+			t.Errorf("diskZone(%d) = %v, нужно %v", tc.pct, got, tc.want)
+		}
 	}
 }
