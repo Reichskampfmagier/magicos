@@ -25,6 +25,7 @@ depends=(
 	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
 	'dmidecode'                                                     # superfetch: планки памяти (R — только с root, через pkexec)
+	'yay'                                                         # помощник AUR: yay-bin из репозитория MagicOS (собранный из AUR yay тоже подходит)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
 makedepends=('go' 'git')
