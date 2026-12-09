@@ -88,6 +88,9 @@ func (m model) cryptKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch {
+	case f.row == rowCrypt && k == "enter" && f.bootless && !f.crypt:
+		// /boot внутри /: GRUB не откроет зашифрованный /.
+		f.msg = "msdos table has one free slot: no room for /boot to encrypt"
 	case f.row == rowCrypt && k == "enter":
 		f.crypt = !f.crypt
 		if !f.crypt {

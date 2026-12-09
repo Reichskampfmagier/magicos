@@ -50,7 +50,7 @@ const rowFS = int(nParts)
 // minOf — наименьший размер строки i: у btrfs / отдельного места нет, а
 // /home держит и его.
 func (f *layoutForm) minOf(i part) int64 {
-	if f.fs == fsBtrfs {
+	if f.oneRoot() {
 		switch i {
 		case partRoot:
 			return 0
@@ -68,7 +68,7 @@ func (f *layoutForm) setFS(k fsKind) {
 		return
 	}
 	f.fs = k
-	if k == fsBtrfs {
+	if f.oneRoot() {
 		f.size[partHome] += f.size[partRoot]
 		f.size[partRoot] = 0
 		return

@@ -56,6 +56,7 @@ type installRun struct {
 	end   time.Time
 	lines []string // последние строки вывода
 	err   string   // почему не вышло
+	log   string   // где подробности
 	ch    chan tea.Msg
 }
 
@@ -65,6 +66,7 @@ type (
 	installDoneMsg struct {
 		ok  bool
 		err string
+		log string // где подробности
 	}
 )
 
@@ -95,25 +97,28 @@ func (m model) writeRunFiles(dir string) (cfgPath, credsPath, extraPath string, 
 	return
 }
 
-// startInstall — записать файлы и запустить archinstall.
+// startInstall — записать файлы, подготовить диск (prep.go: изменение
+// размера разделов) и запустить archinstall.
 func (m model) startInstall() (model, tea.Cmd) {
+	steps, err := m.prepSteps()
+	if err != nil {
+		m.saveErr = err.Error()
+		return m, nil
+	}
 	cfg, creds, extra, err := m.writeRunFiles(runDir)
 	if err != nil {
 		os.Remove(creds)
 		m.saveErr = err.Error()
 		return m, nil
 	}
-	cmd := exec.Command(installCmd, "--config", cfg, "--creds", creds, "--silent")
-	cmd.Env = append(os.Environ(), "MAGICOS_EXTRA="+extra)
-	r, w := io.Pipe()
-	cmd.Stdout, cmd.Stderr = w, w
-	if err := cmd.Start(); err != nil {
+	if _, err := exec.LookPath(installCmd); err != nil {
 		os.Remove(creds)
 		m.saveErr = err.Error()
 		return m, nil
 	}
 	ch := make(chan tea.Msg, 64)
 	go func() { // вывод — строками; конец — ok, если archinstall так и сказал
+		r, w := io.Pipe()
 		ok := false
 		done := make(chan struct{})
 		go func() {
@@ -126,18 +131,36 @@ func (m model) startInstall() (model, tea.Cmd) {
 			}
 			close(done)
 		}()
-		werr := cmd.Wait()
+		finish := func(msg installDoneMsg) {
+			w.Close()
+			<-done           // все строки прочитаны: ok — окончательный
+			os.Remove(creds) // пароли — с диска сразу
+			ch <- msg
+		}
+		// Подготовка диска — ещё и в свой лог: archinstall её не видит.
+		plog, _ := os.Create(filepath.Join(runDir, prepLogName))
+		perr := runPrep(steps, multiWriter(w, plog))
+		if plog != nil {
+			plog.Close()
+		}
+		if perr != nil {
+			finish(installDoneMsg{err: "preparing the disk failed: " + perr.Error(), log: filepath.Join(runDir, prepLogName)})
+			return
+		}
+		cmd := exec.Command(installCmd, "--config", cfg, "--creds", creds, "--silent")
+		cmd.Env = append(os.Environ(), "MAGICOS_EXTRA="+extra)
+		cmd.Stdout, cmd.Stderr = w, w
+		werr := cmd.Run()
 		w.Close()
 		<-done
-		os.Remove(creds) // пароли — с диска сразу
-		msg := installDoneMsg{ok: werr == nil && ok}
+		msg := installDoneMsg{ok: werr == nil && ok, log: installLog}
 		if !msg.ok {
 			msg.err = "installation failed"
 			if werr != nil {
 				msg.err += ": " + werr.Error()
 			}
 		}
-		ch <- msg
+		finish(msg)
 	}()
 	m.inst = installRun{on: true, start: time.Now(), ch: ch}
 	m.cursor, m.inside, m.ask = itemInstall, false, false
@@ -162,7 +185,7 @@ func (m model) installMsg(msg tea.Msg) (model, tea.Cmd) {
 		}
 		return m, waitInstall(m.inst.ch)
 	case installDoneMsg:
-		m.inst.done, m.inst.ok, m.inst.err, m.inst.end = true, msg.ok, msg.err, time.Now()
+		m.inst.done, m.inst.ok, m.inst.err, m.inst.end, m.inst.log = true, msg.ok, msg.err, time.Now(), msg.log
 	}
 	return m, nil
 }
@@ -221,9 +244,12 @@ func (m model) runLines(w int) []string {
 	switch {
 	case r.done && r.ok:
 		out = append(out, "", " "+st.Row.Render(trunc("take out the install drive, then reboot", w-2)))
+		if note := m.bootNote(); note != "" {
+			out = append(out, " "+st.Dim.Render(trunc(note, w-2)))
+		}
 	case r.done:
 		out = append(out, "", " "+st.Error.Render(trunc(theme.GlyphError+" "+r.err, w-2)),
-			" "+st.Dim.Render(trunc("log: "+installLog, w-2)))
+			" "+st.Dim.Render(trunc("log: "+r.log, w-2)))
 	}
 	return out
 }
@@ -237,4 +263,15 @@ func (m model) runHints() []theme.KeyHint {
 		return []theme.KeyHint{{Key: "enter", Do: "reboot"}, {Key: "q", Do: "console"}}
 	}
 	return []theme.KeyHint{{Key: "q", Do: "quit"}}
+}
+
+// prepLogName — лог подготовки диска в runDir.
+const prepLogName = "prep.log"
+
+// multiWriter — w и, если есть, файл f.
+func multiWriter(w io.Writer, f *os.File) io.Writer {
+	if f == nil {
+		return w
+	}
+	return io.MultiWriter(w, f)
 }

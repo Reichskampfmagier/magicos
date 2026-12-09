@@ -206,17 +206,17 @@ func TestDiskKindReal(t *testing.T) {
 	}
 }
 
-// Без UEFI — GRUB и таблица MBR: только весь диск, swap — zram, у /boot
-// подпись «bios · grub». На UEFI диск со старой таблицей MBR — тоже только
-// целиком.
+// Без UEFI — GRUB: рядом с другими разделами можно (dual boot), swap —
+// zram, у /boot подпись «bios · grub». На UEFI диск со старой таблицей MBR —
+// только целиком.
 func TestBIOS(t *testing.T) {
 	uefi, uefiOff = func() bool { return false }, true
 	defer func() { uefiOff = false }()
 	ramMiB = func() int64 { return 16 * gib }
 	m := diskModel(t)
-	m = press(to(t, m, "free 49G"), "f")
-	if m.space.linux.ok || !strings.Contains(m.space.msg, "without uefi") {
-		t.Fatalf("bios, part of a disk: linux %v, msg %q", m.space.linux.ok, m.space.msg)
+	m = press(press(to(t, m, "free 49G"), "f"), "enter")
+	if !m.space.linux.ok {
+		t.Fatalf("bios, part of a disk: msg %q", m.space.msg)
 	}
 	m = press(press(to(t, m, "sda"), "f"), "enter")
 	m = press(m, "right")

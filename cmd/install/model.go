@@ -93,6 +93,8 @@ type model struct {
 func newModel() model {
 	m := model{st: theme.New(true), logo: theme.NewPics(logo.ID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
 	m.space.deleted = map[string]bool{}
+	m.space.resized = map[string]resizeOp{}
+	m.space.probes = map[string]probeMsg{}
 	// Значения по умолчанию — заглушки до этапа 8.
 	m.kbd.ls = defaultLayouts()
 	m.done[itemKeyboard], m.value[itemKeyboard] = true, kbdValue(m.kbd.ls)
@@ -220,6 +222,8 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m, cmd = m.toWifi(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 		}
 		return m, tea.Batch(cmd, wiredAfter())
+	case probeMsg:
+		m.probeDone(msg)
 	case disksMsg:
 		f := &m.space
 		f.loaded, f.disks = true, msg.disks
@@ -273,6 +277,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.inside && m.cursor == itemDisk && m.layout.on && (m.layout.edit || m.layout.typing) {
 		return m.layoutEdit(msg) // цифры — в поле
+	}
+	if m.inside && m.cursor == itemDisk && !m.layout.on && m.space.size.on {
+		return m.sizeKey(msg) // цифры — в поле размера раздела
 	}
 	if k == "backspace" {
 		k = "esc" // вне полей ввода Backspace — то же, что Esc

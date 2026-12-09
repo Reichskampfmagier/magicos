@@ -27,6 +27,7 @@ import (
 //   - X на разделе — «delete?», Enter — раздел помечен к удалению (×,
 //     красный): удалит его только установка. X на помеченном —
 //     «restore?». X на месте под Linux — «reset?»: место снова не выбрано.
+//   - F на разделе — поле размера: сжать или расширить (partsize.go).
 //   - F на свободном месте или помеченном разделе — «use for linux?»,
 //     Enter — под Linux (●, зелёный) идёт всё непрерывное место вокруг:
 //     свободное и помеченное к удалению подряд. Место под Linux одно.
@@ -85,6 +86,11 @@ type spaceForm struct {
 	msg     string          // почему не вышло (коралловым); "" — нет
 	deleted map[string]bool // разделы к удалению (по пути)
 	linux   region
+
+	resized map[string]resizeOp // разделы, которым изменить размер (partsize.go)
+	probes  map[string]probeMsg // до какого размера можно сжать — уже узнали
+	probing string              // узнаём сейчас (путь); "" — нет
+	size    sizeField           // открыто поле размера
 }
 
 // kindOf — тип диска di: от него зависит картинка.
@@ -199,14 +205,19 @@ func (m model) diskKey(k string) (tea.Model, tea.Cmd) {
 		f.row = min(f.row+1, max(len(rows)-1, 0))
 	case "enter", "right":
 		if f.linux.ok { // место выбрано — дальше, к размерам
-			m.layout.open(f.linux)
+			p := f.bootPlan()
+			m.layout.open(f.linux, p, p.how(f))
 		} else {
 			f.msg = "pick free space for linux first: f"
 		}
 	case "x", "f":
-		if len(rows) > 0 {
-			f.ask, f.msg = f.question(rows[f.row], k)
+		if len(rows) == 0 {
+			break
 		}
+		if r := rows[f.row]; k == "f" && r.seg >= 0 && f.segState(r.disk, r.seg) == stPart {
+			return m.resizeKey(r)
+		}
+		f.ask, f.msg = f.question(rows[f.row], k)
 	}
 	return m, nil
 }
@@ -235,12 +246,12 @@ func (f *spaceForm) question(r rowRef, k string) (askKind, string) {
 		return askRestore, ""
 	case k == "x" && st == stPart:
 		return askDelete, ""
-	case k == "f" && st == stPart:
-		return askNone, "delete " + s.name + " first: x"
-	case k == "f" && (st == stFree || st == stDeleted) && !uefi():
-		// Без UEFI archinstall размечает диск заново, старой таблицей MBR.
-		return askNone, "without uefi: use the whole disk: f on " + d.name
-	case k == "f" && (st == stFree || st == stDeleted) && d.table == "dos":
+	case k == "f" && (st == stFree || st == stDeleted) && !uefi() && d.table == "dos" && d.logical():
+		// Логические разделы MBR archinstall не умеет: рядом с ними — никак.
+		return askNone, "msdos table with logical partitions: use the whole disk: f on " + d.name
+	case k == "f" && (st == stFree || st == stDeleted) && !uefi() && d.table == "dos" && f.mbrFree(r.disk) < 1:
+		return askNone, "msdos table is full (4 partitions): delete one or use the whole disk"
+	case k == "f" && (st == stFree || st == stDeleted) && uefi() && d.table == "dos":
 		// В старой таблице MBR — не больше четырёх разделов: рядом с чужими
 		// не поместиться. Весь диск — новая таблица GPT.
 		return askNone, "old msdos table: use the whole disk: f on " + d.name
@@ -259,7 +270,10 @@ func (f *spaceForm) apply() {
 	d := f.disks[r.disk]
 	switch f.ask {
 	case askDelete:
-		f.deleted[d.segs[r.seg].path] = true
+		path := d.segs[r.seg].path
+		f.unsize(path) // удалённому размер не нужен
+		f.deleted[path] = true
+		f.cursorTo(path)
 	case askRestore:
 		delete(f.deleted, d.segs[r.seg].path)
 	case askReset:
@@ -269,11 +283,23 @@ func (f *spaceForm) apply() {
 	case askWipe, askWhole:
 		for _, s := range d.segs {
 			if s.kind == segPart {
+				f.unsize(s.path)
+			}
+		}
+		d = f.disks[r.disk]
+		for _, s := range d.segs {
+			if s.kind == segPart {
 				f.deleted[s.path] = true
 			}
 		}
 		if f.ask == askWhole && len(d.segs) > 0 {
 			f.linux = f.around(r.disk, 0)
+		}
+		f.row = 0
+		for i, rr := range f.rows() {
+			if rr == (rowRef{r.disk, -1}) {
+				f.row = i
+			}
 		}
 	}
 }
@@ -375,6 +401,14 @@ func (m model) segLook(r rowRef) (theme.State, string) {
 	if desc == "" {
 		desc = s.ptype
 	}
+	switch {
+	case f.size.on && f.size.path == s.path:
+		desc = sizeGB(f.size.low) + "–" + sizeGB(f.size.top)
+	case f.probing == s.path:
+		desc = "checking…"
+	case f.resized[s.path] != resizeOp{} && f.segState(r.disk, r.seg) == stPart:
+		desc = "was " + humanSize(f.resized[s.path].from) + " · " + desc
+	}
 	switch f.segState(r.disk, r.seg) {
 	case stLinux:
 		return theme.Active, "linux"
@@ -438,9 +472,10 @@ func (m model) diskRow(r rowRef, cur bool, w int) string {
 		if seg.kind == segFree {
 			name = "free"
 		}
-		size := humanSize(seg.size())
-		body := pad(name, 10) + pad(seg.fs, 6) + trunc(desc, max(w-6-16-len(size)-1, 0))
-		body = pad(body, w-6-len(size)) + size
+		size := m.sizeCell(seg, cur)
+		sw := lipgloss.Width(size)
+		body := pad(name, 10) + pad(seg.fs, 6) + trunc(desc, max(w-6-16-sw-1, 0))
+		body = pad(body, w-6-sw) + size
 		style := st.Row
 		switch {
 		case cur:
@@ -474,11 +509,13 @@ func (m model) diskNote(w int) string {
 		return "" // ошибка уже в списке, выбирать нечего
 	case f.msg != "":
 		return st.Error.Render(trunc(theme.GlyphError+" "+f.msg, w))
+	case f.size.on:
+		return st.Dim.Render(trunc("smaller frees space after it · larger takes free space after it", w))
 	case f.linux.ok:
 		l := f.linux
 		return st.Glyph(theme.Active) + " " + st.Row.Render(trunc("linux: "+humanSize(l.end-l.start)+" on "+f.disks[l.disk].name, w-2))
 	}
-	return st.Dim.Render(trunc("pick free space for linux: f · delete partitions: x", w))
+	return st.Dim.Render(trunc("pick free space for linux: f · resize a partition: f · delete: x", w))
 }
 
 // diskHints — подсказки клавиш в пункте disk.
@@ -487,7 +524,10 @@ func (m model) diskHints() []theme.KeyHint {
 	if f.ask != askNone {
 		return []theme.KeyHint{{Key: "enter", Do: strings.TrimSuffix(askText[f.ask], "?")}, {Key: "esc", Do: "cancel"}}
 	}
-	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "use for linux"}, {Key: "x", Do: "delete"}}
+	if f.size.on {
+		return sizeHints()
+	}
+	h := []theme.KeyHint{{Key: "↑↓", Do: "move"}, {Key: "f", Do: "use · resize"}, {Key: "x", Do: "delete"}}
 	if f.linux.ok {
 		h = append(h, theme.KeyHint{Key: "→", Do: "layout"})
 	}

@@ -79,21 +79,27 @@ type aiBtrfsOptions struct {
 
 func ptr(s string) *string { return &s }
 
-// diskConfig — разметка: удалённые на шаге space разделы, /boot и строки
-// шага layout по порядку в месте под Linux. Весь диск под Linux — диск
-// заново (wipe): новая таблица разделов.
+// diskConfig — разметка: удалённые на шаге space разделы, общий раздел
+// EFI (boot.go), /boot и строки шага layout по порядку в месте под Linux.
+// Весь диск под Linux — диск заново (wipe): новая таблица разделов.
 func (m model) diskConfig() aiDisk {
 	f, l := &m.space, &m.layout
 	d := f.disks[f.linux.disk]
 	sz := func(v int64) aiSize { return aiSize{aiUnit{"B", d.logSec}, "MiB", v} }
+	plan := f.bootPlan()
 
-	wipe := true // все разделы диска удалены — размечаем заново
-	for _, s := range d.segs {
-		if s.kind == segPart && !f.deleted[s.path] {
-			wipe = false
-		}
-	}
+	wipe := f.wiped(f.linux.disk) // все разделы диска удалены — размечаем заново
 	var parts []aiPart
+	if plan.esp >= 0 {
+		// Общий ESP: подключается в /efi как есть, без форматирования.
+		s := d.segs[plan.esp]
+		parts = append(parts, aiPart{
+			Btrfs: []aiSubvol{}, DevPath: ptr(s.path), Flags: []string{"esp"}, FS: ptr("fat32"),
+			Size: aiSize{aiUnit{"B", d.logSec}, "B", int64(s.size())}, MountOptions: []string{},
+			Mountpoint: ptr("/efi"), ID: "esp", Start: aiSize{aiUnit{"B", d.logSec}, "B", int64(s.start)},
+			Status: "existing", Type: "primary",
+		})
+	}
 	if !wipe {
 		for _, s := range d.segs {
 			if s.kind != segPart || !f.deleted[s.path] {
@@ -113,8 +119,15 @@ func (m model) diskConfig() aiDisk {
 	// Место под Linux — целыми МиБ: начало вверх, конец вниз.
 	pos := int64((f.linux.start + mib - 1) / mib)
 	end := int64(f.linux.end / mib)
+	if plan.biosGrub {
+		pos++ // первый МиБ — bios_grub, его создаёт подготовка (prep.go)
+	}
 	size := l.size
-	if over := bootSize + size[partRoot] + size[partHome] + size[partSwap] - (end - pos); over > 0 {
+	boot := int64(bootSize)
+	if plan.bootless {
+		boot = 0
+	}
+	if over := boot + size[partRoot] + size[partHome] + size[partSwap] - (end - pos); over > 0 {
 		size[partHome] -= over // округление краёв — за счёт /home
 	}
 	add := func(id string, mb int64, fs, mount string, flags []string, opts []string, sub []aiSubvol) {
@@ -132,18 +145,30 @@ func (m model) diskConfig() aiDisk {
 		pos += mb
 	}
 
-	if uefi() {
+	// Флаг boot — по нему archinstall находит раздел загрузчика. /boot
+	// внутри / (bootless) — флаг у корня.
+	rootFlags := []string{}
+	switch {
+	case plan.bootless:
+		rootFlags = []string{"boot"}
+	case plan.esp >= 0: // ядра — рядом с общим ESP, в XBOOTLDR
+		add("boot", bootSize, "fat32", "/boot", []string{"boot", "bls_boot"}, []string{}, nil)
+	case uefi():
 		add("boot", bootSize, "fat32", "/boot", []string{"boot", "esp"}, []string{}, nil)
-	} else {
+	default:
 		add("boot", bootSize, "ext4", "/boot", []string{"boot"}, []string{}, nil)
 	}
 	var crypt []string
-	if l.fs == fsBtrfs {
-		add("root", size[partHome], "btrfs", "", []string{}, []string{"compress=zstd"}, []aiSubvol{
+	switch {
+	case l.fs == fsBtrfs:
+		add("root", size[partHome], "btrfs", "", rootFlags, []string{"compress=zstd"}, []aiSubvol{
 			{"@", "/"}, {"@home", "/home"}, {"@log", "/var/log"}, {"@pkg", "/var/cache/pacman/pkg"},
 		})
 		crypt = []string{"root"}
-	} else {
+	case plan.compact: // MBR рядом с другими: /home внутри /
+		add("root", size[partHome], "ext4", "/", rootFlags, []string{}, nil)
+		crypt = []string{"root"}
+	default:
 		add("root", size[partRoot], "ext4", "/", []string{}, []string{}, nil)
 		// Пометка linux-home есть только в GPT; без UEFI archinstall
 		// размечает старой таблицей MBR, и там её нет.
@@ -174,10 +199,7 @@ func (m model) diskConfig() aiDisk {
 
 // installConfig — файл настроек archinstall.
 func (m model) installConfig() ([]byte, error) {
-	boot := "Systemd-boot"
-	if !uefi() {
-		boot = "Grub"
-	}
+	plan := m.space.bootPlan()
 	zone := m.zone
 	if zone == "" {
 		zone = tzFallback
@@ -191,7 +213,10 @@ func (m model) installConfig() ([]byte, error) {
 		"profile_config": map[string]any{
 			"profile": map[string]any{"main": "Minimal", "details": []string{}}, "gfx_driver": nil, "greeter": nil,
 		},
-		"bootloader_config": map[string]any{"bootloader": boot, "uki": false, "removable": uefi()},
+		// GRUB на UEFI — с записью в прошивке (не removable): иначе прошивка
+		// по-прежнему запускает Windows. systemd-boot archinstall и так
+		// ставит с записью.
+		"bootloader_config": map[string]any{"bootloader": plan.loader, "uki": false, "removable": false},
 		"disk_config":       m.diskConfig(),
 		"hostname":          m.value[itemHostname],
 		// Консоль — всегда us: пароль при входе печатается латиницей.
@@ -236,6 +261,7 @@ func (m model) installExtra() ([]byte, error) {
 		"layout_conf": layouts.SwayConf(m.kbd.ls, false),
 		"layout_path": layouts.ConfDir + "/" + layouts.LayoutFile,
 		"swap_crypt":  m.layout.crypt && m.layout.size[partSwap] > 0,
+		"os_prober":   m.space.bootPlan().osProber,
 	}, "", "  ")
 }
 

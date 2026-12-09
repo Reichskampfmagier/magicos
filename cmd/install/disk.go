@@ -43,6 +43,7 @@ type blockDev struct {
 	Label       *string    `json:"label"`
 	PartType    *string    `json:"parttypename"`
 	PartTypeID  *string    `json:"parttype"` // тип раздела кодом: GUID у GPT, 0xef у MBR
+	PartN       int        `json:"partn"`    // номер раздела на диске
 	PTType      *string    `json:"pttype"`   // таблица разделов: gpt, dos
 	LogSec      uint64     `json:"log-sec"`  // логический сектор диска, байт
 	MountPoints []*string  `json:"mountpoints"`
@@ -100,12 +101,18 @@ type segment struct {
 	start, end uint64
 	busy       bool // смонтирован: удалять нельзя
 	esp        bool // раздел EFI (ESP): загрузчики систем, в том числе Windows
+	biosBoot   bool // служебный раздел GRUB на GPT без UEFI (bios_grub)
+	partn      int  // номер раздела на диске: его меняет sfdisk -N
 }
 
 // Коды раздела EFI (ESP): в GPT и в старой таблице MBR.
 const (
 	espGUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 	espMBR  = "0xef"
+
+	// biosBootGUID — служебный раздел GRUB (bios_grub): на диске GPT без
+	// UEFI в нём лежит сам GRUB.
+	biosBootGUID = "21686148-6449-6e6f-744e-656564454649"
 )
 
 // isESP — код типа раздела — раздел EFI.
@@ -157,7 +164,7 @@ const liveMedium = "/run/archiso"
 // loadDisks — диски из lsblk.
 func loadDisks() ([]disk, error) {
 	out, err := exec.Command("lsblk", "-J", "-b", "-o",
-		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PARTTYPE,PTTYPE,LOG-SEC,MOUNTPOINTS,RO").Output()
+		"NAME,PATH,TYPE,START,SIZE,ROTA,TRAN,MODEL,FSTYPE,LABEL,PARTTYPENAME,PARTTYPE,PARTN,PTTYPE,LOG-SEC,MOUNTPOINTS,RO").Output()
 	if err != nil {
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
@@ -201,22 +208,36 @@ func newDisk(b blockDev) disk {
 	case b.Rota:
 		d.kind = kindHDD
 	}
-	var parts []segment
 	for _, c := range b.Children {
 		if c.Type != "part" || c.Start == nil || c.Size < partMin {
 			continue
 		}
 		start := *c.Start * sector
-		parts = append(parts, segment{
-			kind: segPart, name: c.Name, path: c.Path,
+		code := strings.ToLower(str(c.PartTypeID))
+		d.segs = append(d.segs, segment{
+			kind: segPart, name: c.Name, path: c.Path, partn: c.PartN,
 			fs: str(c.FSType), label: str(c.Label), ptype: str(c.PartType),
 			start: start, end: start + c.Size, busy: len(c.mounts()) > 0,
-			esp: isESP(str(c.PartTypeID)),
+			esp: isESP(code), biosBoot: code == biosBootGUID,
 		})
 	}
+	d.refree()
+	return d
+}
+
+// refree — свободные места заново: между разделами по порядку. Зовётся,
+// когда размер раздела меняется (в памяти, до установки).
+func (d *disk) refree() {
+	var parts []segment
+	for _, s := range d.segs {
+		if s.kind == segPart {
+			parts = append(parts, s)
+		}
+	}
 	sort.Slice(parts, func(i, j int) bool { return parts[i].start < parts[j].start })
+	d.segs = nil
 	pos := uint64(alignStart)
-	end := b.Size - min(gptTail, b.Size)
+	end := d.size - min(gptTail, d.size)
 	free := func(to uint64) {
 		if to > pos && to-pos >= minFree {
 			d.segs = append(d.segs, segment{kind: segFree, start: pos, end: to})
@@ -228,7 +249,27 @@ func newDisk(b blockDev) disk {
 		pos = max(pos, p.end)
 	}
 	free(end)
-	return d
+}
+
+// seg — номер куска с устройством path; -1 — нет.
+func (d disk) seg(path string) int {
+	for i, s := range d.segs {
+		if s.kind == segPart && s.path == path {
+			return i
+		}
+	}
+	return -1
+}
+
+// logical — в старой таблице MBR есть логические разделы (номер 5 и
+// дальше): рядом с ними MagicOS не ставится — archinstall их не умеет.
+func (d disk) logical() bool {
+	for _, s := range d.segs {
+		if s.kind == segPart && s.partn >= 5 && d.table == "dos" {
+			return true
+		}
+	}
+	return false
 }
 
 // humanSize — размер коротко: 732M, 1.8T.

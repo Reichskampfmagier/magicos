@@ -91,6 +91,11 @@ type layoutForm struct {
 
 	visited bool // из шага layout вышли: разметку посмотрели — только тогда disk готов
 
+	// Старая таблица MBR рядом с другими разделами (boot.go): / один на всё,
+	// /home внутри; bootless — и /boot внутри / (одно свободное место).
+	compact, bootless bool
+	how               string // подпись строки /boot: загрузчик и dual boot
+
 	saved        [nParts]int64 // размеры до правки: Esc возвращает
 	savedTouched [nParts]bool
 
@@ -138,19 +143,36 @@ func (f *layoutForm) reset(total int64) {
 	}
 	root = min(root, rest-sizeMin[partHome])
 	f.size = [nParts]int64{root, rest - root, swap, 0}
-	if f.fs == fsBtrfs { // у btrfs место / — у /home
+	if f.oneRoot() { // у btrfs (и в компактной разметке) место / — у /home
 		f.size = [nParts]int64{0, rest, swap, 0}
 	}
 }
 
-// open — открыть шаг для места под Linux r: размеры — по умолчанию, если
-// место другое, чем в прошлый раз.
-func (f *layoutForm) open(r region) {
-	f.on = true
-	if r != f.region {
+// oneRoot — / и /home делят один раздел: btrfs (подтома) или компактная
+// разметка MBR (/home — просто папка в /).
+func (f *layoutForm) oneRoot() bool { return f.fs == fsBtrfs || f.compact }
+
+// bootMiB — сколько места у /boot: 0 — он внутри /.
+func (f *layoutForm) bootMiB() int64 {
+	if f.bootless {
+		return 0
+	}
+	return bootSize
+}
+
+// open — открыть шаг для места под Linux r с загрузчиком p: размеры — по
+// умолчанию, если место или разметка другие, чем в прошлый раз.
+func (f *layoutForm) open(r region, p bootPlan, how string) {
+	f.on, f.how = true, how
+	if r != f.region || p.compact != f.compact || p.bootless != f.bootless {
 		f.region, f.visited = r, false
+		f.compact, f.bootless = p.compact, p.bootless
+		if f.bootless && f.crypt { // /boot внутри / — шифровать нельзя
+			f.crypt = false
+			f.wipePass()
+		}
 		f.row = 0
-		f.reset(int64((r.end-r.start)>>20) - bootSize) // /boot — до разделов строк
+		f.reset(int64((r.end-r.start)>>20) - f.bootMiB()) // /boot — до разделов строк
 	}
 }
 
@@ -158,7 +180,7 @@ func (f *layoutForm) open(r region) {
 func (f *layoutForm) pool(i part) []part {
 	var out []part
 	for j := range nParts {
-		if j != i && mustHave[j] && !f.touched[j] && (j != partRoot || f.fs != fsBtrfs) {
+		if j != i && mustHave[j] && !f.touched[j] && (j != partRoot || !f.oneRoot()) {
 			out = append(out, j)
 		}
 	}
@@ -283,6 +305,10 @@ func (m model) layoutKey(k string) (tea.Model, tea.Cmd) {
 	case "enter":
 		if i == partRoot && f.fs == fsBtrfs {
 			f.msg = "btrfs: / shares space with /home"
+			break
+		}
+		if i == partRoot && f.compact {
+			f.msg = "msdos table: /home lives inside /"
 			break
 		}
 		if i == partSwap && !uefi() {
@@ -440,11 +466,12 @@ func (m model) layoutList(w int) []string {
 // UEFI — раздел EFI и systemd-boot, старый BIOS — GRUB.
 func (m model) bootRow(w int) string {
 	st := m.st
-	how := "efi · systemd-boot"
-	if !uefi() {
-		how = "bios · grub"
+	f := &m.layout
+	how, size := f.how, sizeText(bootSize)
+	if f.bootless {
+		how, size = "inside / · "+how, "—"
 	}
-	body := pad("/boot", 8) + strings.Repeat(" ", max(7-lipgloss.Width(sizeText(bootSize)), 0)) + sizeText(bootSize)
+	body := pad("/boot", 8) + strings.Repeat(" ", max(7-lipgloss.Width(size), 0)) + size
 	return "  " + st.Glyph(theme.Inactive) + " " + st.Header.Render(body) + "  " + st.Dim.Render(trunc(how, max(w-22, 0)))
 }
 
@@ -483,13 +510,13 @@ func (m model) partRow(i part, w int) string {
 	st, f := m.st, &m.layout
 	cur := int(i) == f.row
 	s, gc := theme.Active, st.Active
-	if f.size[i] == 0 && !(i == partRoot && f.fs == fsBtrfs) { // у btrfs / есть, просто без своего места
+	if f.size[i] == 0 && !(i == partRoot && f.oneRoot()) { // / есть, просто без своего места
 		s, gc = theme.Inactive, st.Color(theme.Inactive)
 	} else if i == partFree {
 		s, gc = theme.Paused, st.Color(theme.Paused)
 	}
 	size := sizeText(f.size[i])
-	if i == partRoot && f.fs == fsBtrfs {
+	if i == partRoot && f.oneRoot() {
 		size = "—"
 	}
 	if cur && f.edit && m.inside {
@@ -506,6 +533,8 @@ func (m model) partRow(i part, w int) string {
 	switch {
 	case i == partRoot && f.fs == fsBtrfs:
 		note = "shares /home (btrfs)"
+	case i == partRoot && f.compact:
+		note = "shares /home (msdos table)"
 	case mustHave[i] && !f.touched[i]:
 		note = "auto"
 	case i == partSwap && !uefi():
