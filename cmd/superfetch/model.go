@@ -47,9 +47,11 @@ type (
 
 // row — одна строка сводки: ключ и значения. Значений несколько — когда
 // вещь их несколько (диски, мониторы, сетевые интерфейсы): у каждой
-// значения своя строка с тем же ключом.
+// значения своя строка с тем же ключом. keys — подпись каждой строки
+// значения: display1, display2 при нескольких значениях, disk(/),
+// disk(/home) у диска (см. rowKeys).
 type row struct {
-	key  string
+	keys []string
 	vals []string
 }
 
@@ -79,12 +81,33 @@ func newModel(mini MiniConfig, miniGiven bool) model {
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
 	for i, c := range m.cols {
-		m.rows[i] = row{key: c.key}
+		m.rows[i] = row{keys: rowKeys(c, 0)}
 		if c.static {
-			m.rows[i].vals = collapse(c.fn()) // не меняется за сеанс — один раз
+			vals := collapse(c.fn()) // не меняется за сеанс — один раз
+			m.rows[i].vals = vals
+			m.rows[i].keys = rowKeys(c, len(vals))
 		}
 	}
 	return m
+}
+
+// rowKeys — подписи строк значения. Значений несколько — нумерация:
+// display1, display2 (одинаковые объекты различимы). У диска подписи
+// даёт коллектор: disk(/), disk(/home) — по точкам монтирования.
+func rowKeys(c collector, n int) []string {
+	if c.keysFn != nil {
+		if ks := c.keysFn(); len(ks) == n && n > 0 {
+			return ks
+		}
+	}
+	if n > 1 {
+		ks := make([]string, n)
+		for i := range ks {
+			ks[i] = fmt.Sprintf("%s%d", c.key, i+1)
+		}
+		return ks
+	}
+	return []string{c.key}
 }
 
 // collapse схлопывает одинаковые значения в одно с числом: несколько
@@ -167,7 +190,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dataMsg:
 		for i, vals := range msg.vals {
 			if !m.cols[i].static {
-				m.rows[i].vals = collapse(vals) // пусто — строки нет: нет данных, нет строки
+				vals = collapse(vals) // пусто — строки нет: нет данных, нет строки
+				m.rows[i].vals = vals
+				m.rows[i].keys = rowKeys(m.cols[i], len(vals))
 			}
 		}
 		return m, m.refresh()
@@ -205,11 +230,22 @@ func (m model) View() tea.View {
 	}
 	st := m.st
 
-	// Столбик системы: «ключ: значение», ключ тусклый, значение ярче.
+	// Столбик системы: «ключ: значение», ключ — первый акцент, значение
+	// ярче. Сверху — заголовок «кто и где» (pzgr@MWM-2, первый акцент
+	// кроме @) и черта под ним: всё остальное — снизу (решение автора).
+	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
 	var center []string
+	if who := whoami(); who != "" {
+		user, host, _ := strings.Cut(who, "@")
+		center = append(center,
+			keyStyle.Render(user)+st.Row.Render("@")+keyStyle.Render(host),
+			st.Dim.Render(strings.Repeat("-", lipgloss.Width(who))),
+		)
+	}
 	for _, r := range m.rows {
-		for _, v := range r.vals {
-			center = append(center, st.Dim.Render(r.key+":")+" "+st.Row.Render(v))
+		for i, v := range r.vals {
+			key := r.keys[min(i, len(r.keys)-1)]
+			center = append(center, keyStyle.Render(key+":")+" "+st.Row.Render(v))
 		}
 	}
 

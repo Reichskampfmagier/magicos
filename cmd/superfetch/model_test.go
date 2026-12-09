@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// TestModelView — модель должна показывать все строки, включая distro,
-// uptime и load.
+// TestModelView — модель должна показывать все строки, включая os,
+// uptime и load. Сверху — заголовок «кто и где» и черта.
 func TestModelView(t *testing.T) {
 	m := newModel(MiniConfig{}, false)
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: 120})
@@ -18,7 +18,14 @@ func TestModelView(t *testing.T) {
 	// Статические значения уже на месте. Средовые строки (wm, layout,
 	// display) здесь не проверяются: они появляются только под композитором.
 	v := m.View().Content
-	for _, key := range []string{"user:", "machine:", "distro:", "kernel:", "arch:", "shell:"} {
+	lines := strings.Split(v, "\n")
+	if !strings.Contains(lines[0], "@") {
+		t.Errorf("первая строка — не «кто и где»: %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "----") {
+		t.Errorf("вторая строка — не черта: %q", lines[1])
+	}
+	for _, key := range []string{"os:", "kernel:", "arch:", "shell:"} {
 		if !strings.Contains(v, key) {
 			t.Errorf("в первом кадре нет %q", key)
 		}
@@ -109,6 +116,28 @@ func strip(s string) string {
 		b.WriteString(strings.TrimSpace(line) + "\n")
 	}
 	return b.String()
+}
+
+// TestRowKeys — подписи строк значения: при нескольких значениях ключ
+// получает номер (display1, display2), у диска подписи даёт коллектор.
+func TestRowKeys(t *testing.T) {
+	c := collector{key: "display"}
+	if got := rowKeys(c, 1); len(got) != 1 || got[0] != "display" {
+		t.Errorf("одно значение: %q, ждали [display]", got)
+	}
+	got := rowKeys(c, 2)
+	if len(got) != 2 || got[0] != "display1" || got[1] != "display2" {
+		t.Errorf("два значения: %q, ждали [display1 display2]", got)
+	}
+
+	d := collector{key: "disk", keysFn: func() []string { return []string{"disk(/)", "disk(/home)"} }}
+	if got := rowKeys(d, 2); len(got) != 2 || got[0] != "disk(/)" || got[1] != "disk(/home)" {
+		t.Errorf("подписи диска: %q", got)
+	}
+	// Гонка: подписей не совпало с числом значений — нумерация.
+	if got := rowKeys(d, 3); len(got) != 3 || got[0] != "disk1" {
+		t.Errorf("несовпадение подписей: %q, ждали нумерацию", got)
+	}
 }
 
 // TestCollapse — одинаковые значения схлопываются в одно с числом «Nx»,

@@ -33,16 +33,21 @@ type collector struct {
 	key    string
 	static bool
 	fn     func() []string
+	// keysFn — подписи строк значения, если они не «ключ» да ключа:
+	// у диска подпись своя у каждой точки монтирования (disk(/),
+	// disk(/home)). nil — подписи обычные: ключ, а значений несколько —
+	// ключ с номером (display1, display2).
+	keysFn func() []string
 }
 
-// collectors — порядок строк сводки. Железо (board, bios, cpu, gpu,
-// memory, dimm, drives) здесь не участвует: его данные поедут в миниатюру
-// конфигурации пк и её иконки (этап 3 спецификации) — см. раздел «Железо».
+// collectors — порядок строк сводки. Сверху — заголовок «кто и где»
+// (whoami), он рисуется отдельно, не коллектором. Железо (board, bios,
+// cpu, gpu, memory, dimm, drives) здесь не участвует: его данные поедут
+// в миниатюру конфигурации пк и её иконки (этап 3 спецификации) — см.
+// раздел «Железо».
 func collectors() []collector {
 	return []collector{
-		{key: "user", static: true, fn: userName},
-		{key: "machine", static: true, fn: machineName},
-		{key: "distro", static: true, fn: distro},
+		{key: "os", static: true, fn: distro},
 		{key: "kernel", static: true, fn: kernel},
 		{key: "arch", static: true, fn: arch},
 		{key: "uptime", fn: uptime},
@@ -50,13 +55,13 @@ func collectors() []collector {
 		{key: "terminal", static: true, fn: terminal},
 		{key: "wm", static: true, fn: wm},
 		{key: "layout", fn: layout},
-		{key: "locale", static: true, fn: locale},
 		{key: "packages", fn: packages},
-		{key: "disk", fn: diskUsage},
+		{key: "disk", fn: diskUsage, keysFn: diskMountKeys},
 		{key: "network", fn: network},
 		{key: "display", fn: display},
 		{key: "battery", fn: battery},
 		{key: "net", fn: nets},
+		{key: "locale", static: true, fn: locale},
 	}
 }
 
@@ -79,6 +84,27 @@ func machineName() []string {
 		return nil
 	}
 	return []string{host}
+}
+
+// whoami — «pzgr@MWM-2»: кто за машиной и как она зовётся. Это заголовок
+// сводки (решение автора: вместо строк user и machine). Нет имени — только
+// хост, нет хоста — только имя.
+func whoami() string {
+	var u, h string
+	if v := userName(); len(v) > 0 {
+		u = v[0]
+	}
+	if v := machineName(); len(v) > 0 {
+		h = v[0]
+	}
+	switch {
+	case u != "" && h != "":
+		return u + "@" + h
+	case u != "":
+		return u
+	default:
+		return h
+	}
 }
 
 func distro() []string {
@@ -303,18 +329,66 @@ func ago(t time.Time) string {
 	}
 }
 
-// diskUsage — занянто на корне: объём и процент.
+// diskUsage — занято на каждом разделе: объём и процент. Разделов
+// несколько — по значению на каждый; подписи строк даёт diskMountKeys.
 func diskUsage() []string {
-	var st unix.Statfs_t
-	if err := unix.Statfs("/", &st); err != nil {
-		return nil
+	ms := mounts()
+	out := make([]string, 0, len(ms))
+	for _, mp := range ms {
+		var st unix.Statfs_t
+		if err := unix.Statfs(mp.target, &st); err != nil {
+			continue
+		}
+		total := st.Blocks * uint64(st.Frsize)
+		if total == 0 {
+			continue
+		}
+		used := total - st.Bfree*uint64(st.Frsize)
+		out = append(out, fmt.Sprintf("%s / %s(%d%%)", humanSize(used), humanSize(total), used*100/total))
 	}
-	total := st.Blocks * uint64(st.Frsize)
-	if total == 0 {
-		return nil
+	return out
+}
+
+// diskMountKeys — подписи строк диска: disk(/), disk(/home)… По одной на
+// каждый настоящий раздел (те же mounts, что и у значений).
+func diskMountKeys() []string {
+	ms := mounts()
+	ks := make([]string, len(ms))
+	for i, mp := range ms {
+		ks[i] = "disk(" + mp.target + ")"
 	}
-	used := total - st.Bfree*uint64(st.Frsize)
-	return []string{fmt.Sprintf("%s / %s · %d%%", humanSize(used), humanSize(total), used*100/total)}
+	return ks
+}
+
+// mountPoint — настоящий раздел системы: устройство и точка монтирования.
+type mountPoint struct{ source, target string }
+
+// mounts — разделы из /proc/self/mounts: только с устройством /dev/...,
+// без виртуальных (loop, zram, ram, dm-) и без повторов одной точки
+// (bind-монтирования). Порядок — как в файле: обычно от корня.
+func mounts() []mountPoint {
+	var out []mountPoint
+	seen := map[string]bool{}
+	for _, line := range strings.Split(readFile("/proc/self/mounts"), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || !strings.HasPrefix(f[0], "/dev/") {
+			continue
+		}
+		if virtualDisk(filepath.Base(f[0])) {
+			continue
+		}
+		// ESP (/boot/efi) — служебный раздел загрузчика, не место,
+		// которое занимает пользователь (решение автора).
+		if f[1] == "/boot/efi" {
+			continue
+		}
+		if seen[f[1]] {
+			continue
+		}
+		seen[f[1]] = true
+		out = append(out, mountPoint{source: f[0], target: f[1]})
+	}
+	return out
 }
 
 // humanSize — размер в коротком виде: 732M, 1.8T.
@@ -837,9 +911,9 @@ func battery() []string {
 	return rows
 }
 
-// nets — физические сетевые интерфейсы: имя, состояние, MAC и чип.
-// Виртуальные (docker0, virbr0, br-*, lo) отсеиваются: у них нет каталога
-// device в sysfs.
+// nets — физические сетевые интерфейсы: «wlan1 · up · MAC» (имя,
+// состояние, MAC-адрес). Виртуальные (docker0, virbr0, br-*, lo)
+// отсеиваются: у них нет каталога device в sysfs.
 func nets() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -853,16 +927,14 @@ func nets() []string {
 		if _, err := os.Stat("/sys/class/net/" + i.Name + "/device"); err != nil {
 			continue
 		}
+		parts := []string{i.Name}
 		state := "down"
 		if i.Flags&net.FlagUp != 0 {
 			state = "up"
 		}
-		parts := []string{i.Name, state}
+		parts = append(parts, state)
 		if mac := i.HardwareAddr.String(); mac != "" {
 			parts = append(parts, mac)
-		}
-		if chip := netChip(i.Name); chip != "" {
-			parts = append(parts, chip)
 		}
 		rows = append(rows, strings.Join(parts, " · "))
 	}
