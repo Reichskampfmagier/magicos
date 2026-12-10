@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -297,6 +299,46 @@ func TestHardwareBlocks(t *testing.T) {
 	}
 	if n >= 2 && rules < n-1 {
 		t.Errorf("на вкладке hardware %d блоков с данными, но черт в кадре %d, нужно ≥ %d", n, rules, n-1)
+	}
+}
+
+// TestIntegratedGPU — миниатюра не рисует видеокарту, встроенную в
+// процессор (решение автора): устройство прямо под host-мостом считается
+// встроенным, за PCIe-портом — нет. Пути — как в sysfs: …/pci0000:00/
+// 0000:00:02.0 (встроенная) против …/pci0000:00/0000:00:01.0/0000:01:00.0
+// (дискретная).
+func TestIntegratedGPU(t *testing.T) {
+	dir := t.TempDir()
+	bridge := filepath.Join(dir, "pci0000:00")
+
+	// Встроена: прямо под host-мостом.
+	igpu := filepath.Join(bridge, "0000:00:02.0")
+	if err := os.MkdirAll(igpu, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !integrated(igpu) {
+		t.Errorf("%q должна считаться встроенной", igpu)
+	}
+
+	// Дискретная: за PCIe-портом.
+	dgpu := filepath.Join(bridge, "0000:00:01.0", "0000:01:00.0")
+	if err := os.MkdirAll(dgpu, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if integrated(dgpu) {
+		t.Errorf("%q не должна считаться встроенной", dgpu)
+	}
+
+	// Путь не существует — не встроенная: лишняя карта в миниатюре лучше
+	// пропавшая.
+	if integrated(filepath.Join(dir, "nowhere")) {
+		t.Errorf("несуществующий путь не должен считаться встроенным")
+	}
+
+	// На настоящей машине: дискретных не больше, чем всех.
+	t.Logf("машина: всего карт %d, дискретных %d", len(gpus()), discreteGPUs())
+	if discreteGPUs() > len(gpus()) {
+		t.Errorf("дискретных %d больше, чем всех %d", discreteGPUs(), len(gpus()))
 	}
 }
 

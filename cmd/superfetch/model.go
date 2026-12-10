@@ -80,9 +80,12 @@ type model struct {
 
 func newModel(mini MiniConfig, miniGiven bool) model {
 	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID), miniPics: theme.NewPics(miniID), mini: mini, miniGiven: miniGiven}
-	// Железо миниатюры — из системы: видеокарты и накопители. Сокёты, слоты
-	// и планки — из флага -md, а без флага — из кэша помощника (на сокет).
-	m.mini.GPUs = len(gpus())
+	// Железо миниатюры — из системы: накопители и дискретные видеокарты
+	// (встроенные в процессор в миниатюре не рисуются — это не карта на
+	// плате, решение автора; в столбике gpu: строка их не теряет). Сокёты,
+	// слоты и планки — из флага -md, а без флага — из кэша помощника (на
+	// сокет).
+	m.mini.GPUs = discreteGPUs()
 	m.mini.Drives = driveKinds()
 	if !miniGiven {
 		m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
@@ -331,13 +334,21 @@ func (m model) View() tea.View {
 				right = append(right, keyStyle.Render(key+":")+" "+st.Row.Render(v))
 			}
 		}
-		for i := 0; i < max(len(lines), len(right)); i++ {
+		// Миниатюра — по центру правых строк (решение автора): столбик
+		// выше миниатюры — миниатюру опускаем на половину разницы;
+		// миниатюра выше (или её нет — узкое окно, нет картинок) —
+		// столбик с верха, как раньше.
+		top := 0
+		if len(lines) > 0 {
+			top = max((len(right)-len(lines))/2, 0)
+		}
+		for i := 0; i < max(len(right), len(lines)+top); i++ {
 			// Левый отступ — как у строк system: место [0, aw) занимает
 			// миниатюра (если она есть), ключи столбика начинаются с
 			// aw+2 на обеих вкладках.
 			var left string
-			if i < len(lines) {
-				left = strings.Repeat(" ", pad) + lines[i]
+			if j := i - top; j >= 0 && j < len(lines) {
+				left = strings.Repeat(" ", pad) + lines[j]
 				left += strings.Repeat(" ", max(aw-lipgloss.Width(left), 0))
 			} else {
 				left = strings.Repeat(" ", aw)

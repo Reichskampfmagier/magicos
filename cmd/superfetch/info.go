@@ -731,18 +731,23 @@ func cpuTemp() []string {
 
 var cardRe = regexp.MustCompile(`^card[0-9]+$`)
 
-// gpus — видеокарты: имя устройства из pci.ids и драйвер. Карт несколько —
-// по строке на каждую; одинаковые схлопываются.
-func gpus() []string {
+// gpuCard — видеокарта: имя (pci.ids, драйвер в конце) и путь устройства
+// в sysfs — по нему проверяют, встроена ли карта в процессор.
+type gpuCard struct {
+	name string
+	path string
+}
+
+// gpuCards — все видеокарты: cardN (cardN-DP-1 — это коннектор, а не карта).
+func gpuCards() []gpuCard {
 	dirs, err := filepath.Glob("/sys/class/drm/card*/device")
 	if err != nil {
 		return nil
 	}
-	var rows []string
-	seen := map[string]bool{}
+	var out []gpuCard
 	for _, d := range dirs {
 		if !cardRe.MatchString(filepath.Base(filepath.Dir(d))) {
-			continue // card1-DP-1 — это коннектор, а не карта
+			continue
 		}
 		vendor := strings.TrimPrefix(strings.TrimSpace(readFile(d+"/vendor")), "0x")
 		device := strings.TrimPrefix(strings.TrimSpace(readFile(d+"/device")), "0x")
@@ -754,17 +759,56 @@ func gpus() []string {
 			driver = filepath.Base(link)
 		}
 		name := pciName(vendor, device)
-		key := name + "|" + driver
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
 		if driver != "" {
 			name += " · " + driver
 		}
-		rows = append(rows, name)
+		out = append(out, gpuCard{name: name, path: d})
+	}
+	return out
+}
+
+// gpus — видеокарты: имя устройства из pci.ids и драйвер. Карт несколько —
+// по строке на каждую; одинаковые схлопываются.
+func gpus() []string {
+	var rows []string
+	seen := map[string]bool{}
+	for _, c := range gpuCards() {
+		if seen[c.name] {
+			continue
+		}
+		seen[c.name] = true
+		rows = append(rows, c.name)
 	}
 	return rows
+}
+
+// discreteGPUs — сколько видеокарт рисовать в миниатюре: встроенные в
+// процессор не считаются (решение автора). Одинаковые — один раз, как в
+// gpus().
+func discreteGPUs() int {
+	seen := map[string]bool{}
+	n := 0
+	for _, c := range gpuCards() {
+		if seen[c.name] || integrated(c.path) {
+			continue
+		}
+		seen[c.name] = true
+		n++
+	}
+	return n
+}
+
+// integrated — видеокарта встроена в процессор: устройство стоит прямо под
+// host-мостом (…/pci0000:00/0000:00:02.0), PCIe-порта между ним и мостом
+// нет. Дискретная висит на порту: каталог-родитель у неё PCI-адрес
+// (…/pci0000:00/0000:00:01.0/0000:01:00.0). Разрешить путь не вышло —
+// не встроена: лишняя карта в миниатюре лучше пропавшая.
+func integrated(device string) bool {
+	p, err := filepath.EvalSymlinks(device)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(filepath.Base(filepath.Dir(p)), "pci")
 }
 
 var (
