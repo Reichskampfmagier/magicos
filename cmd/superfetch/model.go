@@ -241,10 +241,32 @@ func (m model) View() tea.View {
 	}
 	st := m.st
 
-	// Верхняя строка: имя утилиты и вкладки, выбранная — инверсией.
-	// Одинакова на обеих вкладках: переключение видно там, где стоишь.
-	top := st.Dim.Render("superfetch · ") +
+	// Левый блок (серафим) и его ширина aw — отступ столбиков обеих
+	// вкладок: строки железа встают на тот же отступ, что и строки
+	// сводки (aw + два пробела). Ширина резервируется и до того, как
+	// картинка пришла: центральный столбик не сдвигается.
+	art, aw := m.seraphimLines()
+	// Отступ столбика: линии (заголовок, подсказки, черты) начинаются
+	// там, где начинается текст, и не лезут до левой границы
+	// терминала — конец у них там, где заканчивается основной текст.
+	indent := strings.Repeat(" ", aw) + "  "
+
+	// Верхняя линия: имя утилиты и вкладки внутри линии (решение
+	// автора): «superfetch» — белый (самый яркий серый theme), линия —
+	// по ширине блока пар (ruleWidth), заканчивается там, где
+	// заканчивается основной текст. Одинакова на обеих вкладках:
+	// переключение видно там, где стоишь.
+	title := lipgloss.NewStyle().Foreground(st.Gray[3]).Render("superfetch") +
+		st.Dim.Render(" · ") +
 		st.TabName("system", m.tab == 0) + " " + st.TabName("hardware", m.tab == 1)
+	ruleW := m.ruleWidth()
+	topLine := title
+	if ruleW > 0 {
+		// Пробелы вокруг текста — как в остальных утилитах («─ текст ─»):
+		// текст отделён от черт линии, добор справа считает оба пробела.
+		topLine = st.FrameLine(1) + " " + title + " " + st.FrameLine(max(ruleW-3-lipgloss.Width(title), 0))
+	}
+	top := indent + topLine
 	if m.width > 0 {
 		top = ansi.Truncate(top, m.width, "…")
 	}
@@ -255,10 +277,6 @@ func (m model) View() tea.View {
 	// Ключ столбика — акцентом, значение ярче: одинаково на обеих
 	// вкладках (system — сводка, hardware — конфигурация пк).
 	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
-	// Левый блок (серафим) и его ширина aw — отступ столбиков обеих
-	// вкладок: строки железа встают на тот же отступ, что и строки
-	// сводки (aw + два пробела).
-	art, aw := m.seraphimLines()
 	if m.tab == 0 {
 		// Вкладка system: серафим слева, столбик сводки справа.
 		// Столбик — блоками через черту (systemLines): адрес
@@ -326,14 +344,30 @@ func (m model) View() tea.View {
 		}
 	}
 
-	// Ошибка помощника и подсказка клавиш — под сводкой, на одном
-	// отступе с ключами столбика обеих вкладок (aw + два пробела).
-	indent := strings.Repeat(" ", aw) + "  "
+	// Ошибка помощника — под сводкой, на одном отступе с ключами
+	// столбика обеих вкладок.
 	if m.err != "" && time.Since(m.errAt) < errFor {
 		b.WriteString(indent + st.Error.Render(theme.GlyphError+" "+m.err) + "\n")
 	}
+	// Нижняя линия: подсказки клавиш внутри линии, как верхняя с
+	// заголовком, на том же отступе; она занимает место черты, что
+	// закрывала последний блок (иначе внизу были бы две черты подряд).
+	// Подстановка — как у верхней: сначала содержимое линии, отступ
+	// последним, иначе ширина считалась бы вместе с отступом и линия
+	// заканчивалась бы раньше остальных на aw+2.
 	hints := []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
-	b.WriteString(indent + st.Hint.Render(theme.HintLine(hints)))
+	hintText := st.Hint.Render(theme.HintLine(hints))
+	// Пробелы вокруг текста — как у верхней линии и как в остальных
+	// утилитах («─ текст ─»): текст отделён от черт линии.
+	hintContent := st.FrameLine(1) + " " + hintText + " "
+	if ruleW > 0 {
+		hintContent += st.FrameLine(max(ruleW-3-lipgloss.Width(hintText), 0))
+	}
+	hintLine := indent + hintContent
+	if m.width > 0 {
+		hintLine = ansi.Truncate(hintLine, m.width, "…")
+	}
+	b.WriteString(hintLine)
 	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
 
 	v := tea.NewView(b.String())
@@ -353,54 +387,20 @@ func (m model) systemLines(aw int) []string {
 	st := m.st
 	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
 
-	// Первое значение каждого ряда — для адресной строки и блока пар.
-	first := map[string]string{}
-	for _, r := range m.rows {
-		if r.tab == 0 && len(r.vals) > 0 {
-			first[r.keys[0]] = r.vals[0]
-		}
-	}
+	// Первое значение каждого ряда — для адресной строки.
+	first := m.firstValues()
 	var out []string
 
-	// Блок пар: две пары в строке. Левая ячейка («ключ: значение»)
-	// выровнена целиком по самой широкой — правая колонка встала в
-	// одну линию (как показания wifi, только значение тоже в колонке).
-	// Пары без значения нет.
+	// Блок пар: две пары в строке, левая ячейка выровнена целиком по
+	// самой широкой (pairBlock). Черта — по ширине блока, а не
+	// терминала: она ограничивает содержимое, а не уходит до правого
+	// края окна. Правый текст адресной строки («система · архитектура»)
+	// заканчивается там же.
 	pad := func(s string, n int) string {
 		return s + strings.Repeat(" ", max(n-lipgloss.Width(s), 0))
 	}
-	cell := func(k string) string {
-		v := first[k]
-		if v == "" {
-			return ""
-		}
-		return keyStyle.Render(k+":") + " " + st.Row.Render(v)
-	}
-	pairs := [][2]string{
-		{"kernel", "shell"},
-		{"uptime", "terminal"},
-		{"packages", "wm"},
-		{"layout", "timezone"},
-	}
-	var pairLines [][2]string
-	lw := 0
-	for _, p := range pairs {
-		l, r := cell(p[0]), cell(p[1])
-		if l == "" && r == "" {
-			continue // нет данных — нет строки
-		}
-		lw = max(lw, lipgloss.Width(l))
-		pairLines = append(pairLines, [2]string{l, r})
-	}
-	// Черта — по ширине блока пар, а не терминала: она ограничивает
-	// содержимое, а не уходит до правого края окна. Правый текст
-	// адресной строки («система · архитектура») заканчивается там же.
-	// Ширина строки блока — lw+2+правая ячейка: левая ячейка в строке
-	// добита до lw, а не своей настоящей ширины.
-	ruleW := 0
-	for _, p := range pairLines {
-		ruleW = max(ruleW, lw+2+lipgloss.Width(p[1]))
-	}
+	pairLines, lw := m.pairBlock()
+	ruleW := m.ruleWidth()
 	if who := whoami(); who != "" {
 		user, host, _ := strings.Cut(who, "@")
 		left := keyStyle.Render(user) + st.Row.Render("@") + keyStyle.Render(host)
@@ -475,10 +475,65 @@ func (m model) systemLines(aw int) []string {
 			out = append(out, keyStyle.Render(key+":")+" "+val)
 		}
 	}
-	if prevBlock >= 0 {
-		out = append(out, rule)
-	}
+	// Конечная черта столбика не рисуется: её место занимает линия
+	// подсказок (View) — иначе внизу были бы две черты подряд.
 	return out
+}
+
+// firstValues — первое значение каждого ряда вкладки system, по ключу.
+func (m model) firstValues() map[string]string {
+	first := map[string]string{}
+	for _, r := range m.rows {
+		if r.tab == 0 && len(r.vals) > 0 {
+			first[r.keys[0]] = r.vals[0]
+		}
+	}
+	return first
+}
+
+// pairBlock — блок пар сводки: две пары в строке, левая ячейка
+// («ключ: значение») выровнена целиком по самой широкой — правая колонка
+// встаёт в одну линию. Пары без значения нет. Возвращает строки блока
+// (левая, правая) и ширину левой ячейки lw.
+func (m model) pairBlock() (rows [][2]string, lw int) {
+	st := m.st
+	keyStyle := lipgloss.NewStyle().Foreground(st.Accent)
+	first := m.firstValues()
+	cell := func(k string) string {
+		v := first[k]
+		if v == "" {
+			return ""
+		}
+		return keyStyle.Render(k+":") + " " + st.Row.Render(v)
+	}
+	pairs := [][2]string{
+		{"kernel", "shell"},
+		{"uptime", "terminal"},
+		{"packages", "wm"},
+		{"layout", "timezone"},
+	}
+	for _, p := range pairs {
+		l, r := cell(p[0]), cell(p[1])
+		if l == "" && r == "" {
+			continue // нет данных — нет строки
+		}
+		lw = max(lw, lipgloss.Width(l))
+		rows = append(rows, [2]string{l, r})
+	}
+	return rows, lw
+}
+
+// ruleWidth — ширина черт: блока пар. Левая ячейка блока выровнена по
+// самой широкой, поэтому черта — lw+2+самая широкая правая ячейка; она
+// ограничивает содержимое, а не уходит до края терминала. 0 — блок пар
+// пуст. Ею пользуются верхняя линия с заголовком и нижняя с подсказками.
+func (m model) ruleWidth() int {
+	rows, lw := m.pairBlock()
+	ruleW := 0
+	for _, p := range rows {
+		ruleW = max(ruleW, lw+2+lipgloss.Width(p[1]))
+	}
+	return ruleW
 }
 
 // netState — состояние сети по слову-состоянию в значении: подключено
