@@ -67,7 +67,10 @@ package() {
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба magicos-volume, win+shift+v
 	install -Dm755 "$srcdir/bin/superfetch" "$pkgdir/usr/bin/superfetch" # системная сводка: окно — служба magicos-superfetch
-	# Имя системы: на чистом Arch magicos.install кладёт этот файл в /etc/os-release (вместо ссылки на Arch).
+	# Имя системы: пакет владеет /etc/os-release (на Arch этот путь ничей — pacman заменит им ссылку на Arch).
+	# Копия в /usr/share/magicos — источник для magicos.install, который перезаписывает /usr/lib/os-release
+	# (этот путь принадлежит пакету filesystem, файл туда положить нельзя — pacman бы запретил установку).
+	install -Dm644 dist/os-release/os-release "$pkgdir/etc/os-release"
 	install -Dm644 dist/os-release/os-release "$pkgdir/usr/share/magicos/os-release"
 	# Помощник superfetch: читает планки памяти (SMBIOS), запускается только
 	# через pkexec по правилу org.magicos.superfetch.memory.

@@ -19,29 +19,21 @@ enable_greeter() {
 	fi
 }
 
-# Имя системы — MagicOS, а не Arch Linux (его читают superfetch, hostnamectl, fastfetch и др.). /etc/os-release
-# важнее /usr/lib/os-release: на чистом Arch первый — ссылка на второй (его ставит пакет filesystem, а ссылку —
-# systemd-tmpfiles, только если её нет). Ссылку заменяем своим файлом: путь ничей, обновления его не трогают.
-# Только на чистом Arch (ID=arch): другие дистрибутивы (EndeavourOS и т. п.) остаются собой. Свой файл
-# обновляется с пакетом, чужой настоящий файл не трогаем; при удалении пакета — снова ссылка.
-OSREL_ETC=/etc/os-release
+# Имя системы — MagicOS, а не Arch Linux (его читают superfetch, hostnamectl, fastfetch и др.).
+# /etc/os-release принадлежит пакету: pacman кладёт туда наш файл вместо ссылки на Arch (на Arch
+# этот путь ничей — pacman не конфликтует). /usr/lib/os-release принадлежит пакету filesystem: пакет
+# файл туда положить не может (pacman запретил бы установку), поэтому скрипт перезаписывает его
+# при установке и обновлении. При обновлении filesystem /usr/lib снова становится архиевым до
+# следующего обновления magicos — незаметно: /etc читается первым и всегда наш. Только на чистом
+# Arch (ID=arch): другие дистрибутивы (EndeavourOS и т. п.) оставляют свой /usr/lib.
 OSREL_LIB=/usr/lib/os-release
 OSREL_OURS=/usr/share/magicos/os-release
 
-# osrel_ours — /etc/os-release — наш файл.
-osrel_ours() {
-	[ -f "$OSREL_ETC" ] && [ ! -L "$OSREL_ETC" ] && grep -qx 'ID=magicos' "$OSREL_ETC"
-}
-
 set_os_release() {
-	if osrel_ours; then
-		cmp -s "$OSREL_OURS" "$OSREL_ETC" || cp -f "$OSREL_OURS" "$OSREL_ETC"
-		return
-	fi
-	[ -L "$OSREL_ETC" ] || [ ! -e "$OSREL_ETC" ] || return 0 # настоящий файл — чужой
+	[ -f "$OSREL_LIB" ] || return 0
 	grep -Eqx 'ID="?arch"?' "$OSREL_LIB" || return 0 # не чистый Arch
-	# Временный файл и mv: ссылка заменяется сразу целиком, без мига без имени.
-	cp -f "$OSREL_OURS" "$OSREL_ETC.magicos" && chmod 644 "$OSREL_ETC.magicos" && mv -f "$OSREL_ETC.magicos" "$OSREL_ETC"
+	# Временный файл и mv: файл заменяется сразу целиком, без мига без имени.
+	cp -f "$OSREL_OURS" "$OSREL_LIB.magicos" && chmod 644 "$OSREL_LIB.magicos" && mv -f "$OSREL_LIB.magicos" "$OSREL_LIB"
 }
 
 post_install() {
@@ -69,9 +61,9 @@ post_upgrade() {
 MSG
 }
 
-# post_remove — вернуть ссылку на /usr/lib/os-release, если на её месте наш файл.
+# post_remove — /etc/os-release принадлежал пакету, pacman его удалил: вернуть архиеву ссылку.
 post_remove() {
-	if osrel_ours; then
-		ln -sfn ../usr/lib/os-release "$OSREL_ETC.magicos" && mv -fT "$OSREL_ETC.magicos" "$OSREL_ETC"
+	if [ ! -e /etc/os-release ]; then
+		ln -sfn ../usr/lib/os-release /etc/os-release
 	fi
 }
