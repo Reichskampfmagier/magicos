@@ -51,22 +51,23 @@ func TestWindowFits(t *testing.T) {
 	}
 }
 
-// TestWindowDesktopSize — стартовый размер окна в magicos-superfetch.desktop
-// — тот, под который рисуется окно.
-func TestWindowDesktopSize(t *testing.T) {
-	const desktop = "magicos-superfetch.desktop"
-	b, err := os.ReadFile("../../dist/applications/" + desktop)
+// TestWindowOpen — лаунчер открывает окно через superfetch --open (имя
+// программы в Exec — superfetch, а не kitty: иначе любое окно kitty
+// считалось бы окном superfetch), а --open — kitty с app_id окна и
+// стартовым размером, в котором работает --window.
+func TestWindowOpen(t *testing.T) {
+	b, err := os.ReadFile("../../dist/applications/" + AppID + ".desktop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]int{"initial_window_width": WindowCols, "initial_window_height": WindowRows} {
-		m := regexp.MustCompile(key + `=(\d+)c`).FindSubmatch(b)
-		if m == nil || string(m[1]) != strconv.Itoa(want) {
-			t.Errorf("%s в %s: %q, надо %d", key, desktop, m, want)
-		}
+	if !regexp.MustCompile(`(?m)^Exec=superfetch --open$`).Match(b) {
+		t.Errorf("%s.desktop: Exec не superfetch --open", AppID)
 	}
-	if !strings.Contains(string(b), "--class "+AppID) || !strings.Contains(string(b), " superfetch --window") {
-		t.Errorf("%s: окно не %s или не superfetch --window", desktop, AppID)
+	got := strings.Join(openArgv("/usr/bin/kitty", "/usr/bin/superfetch"), " ")
+	want := "/usr/bin/kitty --class " + AppID + " -o remember_window_size=no -o initial_window_width=" +
+		strconv.Itoa(WindowCols) + "c -o initial_window_height=" + strconv.Itoa(WindowRows) + "c /usr/bin/superfetch --window"
+	if got != want {
+		t.Errorf("openArgv:\n%s\nнадо\n%s", got, want)
 	}
 }
 

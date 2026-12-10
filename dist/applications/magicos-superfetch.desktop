@@ -1,12 +1,13 @@
 # superfetch MagicOS: своё окно kitty с app_id magicos-superfetch (id файла — app_id окна). Окон может быть
 # несколько (решение автора 2026-12-11): в лаунчере Enter переключает на открытое, Shift+Enter открывает ещё одно.
-# Размер 124×24 знака — стартовый (TestWindowDesktopSize), дальше окно само подгоняет его под сводку.
+# superfetch --open заменяет себя на kitty с этим app_id; размер окна задаёт сама программа.
 [Desktop Entry]
 Type=Application
 Name=superfetch
 Comment=System summary and hardware
 Keywords=system;info;hardware;cpu;gpu;memory;ram;disks;neofetch;fastfetch;система;железо;процессор;видеокарта;память;диски;
-Exec=kitty --class magicos-superfetch -o remember_window_size=no -o initial_window_width=124c -o initial_window_height=24c superfetch --window
+Exec=superfetch --open
 Terminal=false
+StartupWMClass=magicos-superfetch
 Categories=System;Monitor;
 X-MagicOS-Mode=full

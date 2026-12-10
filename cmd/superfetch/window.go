@@ -1,8 +1,8 @@
 package main
 
 // window.go — оконная форма superfetch (--window): своё плавающее окно
-// kitty (его открывает лаунчер, magicos-superfetch.desktop; в отличие от
-// volume и wifi окон может быть несколько, sway ставит их в центр), тело —
+// kitty (его открывает superfetch --open, openWindow; в отличие от volume и
+// wifi окон может быть несколько, sway ставит их в центр), тело —
 // то же, что в строчной форме, в рамке theme.Panel:
 //
 //	┌─ ¹system ─ ²hardware ────────────────────────────────────────┐
@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -39,8 +40,8 @@ import (
 	"magicos/internal/theme"
 )
 
-// Стартовый размер окна в знаках: его задаёт magicos-superfetch.desktop
-// (TestWindowFits, TestWindowDesktopSize).
+// Стартовый размер окна в знаках: с ним openWindow открывает kitty
+// (TestWindowFits); дальше окно само подгоняет его под сводку (fitWindow).
 const (
 	WindowCols = 124 // как у окон volume и wifi
 	WindowRows = 24
@@ -54,7 +55,7 @@ const AppID = "magicos-superfetch"
 const windowPad = 1
 
 // windowSize — размер окна в знаках: пока терминал не сообщил — стартовый
-// из magicos-superfetch.desktop.
+// (WindowCols×WindowRows).
 func (m model) windowSize() (int, int) {
 	if m.width <= 0 || m.height <= 0 {
 		return WindowCols, WindowRows
@@ -111,6 +112,32 @@ func (m model) windowView() string {
 		label = " " + st.Hint.Render(hint) + " "
 	}
 	return st.Panel(w, tabs, rows, st.FrameLabel(iw, label))
+}
+
+// openArgv — команда окна: kitty с app_id AppID и стартовым размером, в
+// нём self --window. Свой app_id — чтобы sway ставил окно в центр, а
+// лаунчер узнавал его среди других окон kitty.
+func openArgv(kitty, self string) []string {
+	return []string{kitty, "--class", AppID,
+		"-o", "remember_window_size=no",
+		"-o", fmt.Sprintf("initial_window_width=%dc", WindowCols),
+		"-o", fmt.Sprintf("initial_window_height=%dc", WindowRows),
+		self, "--window"}
+}
+
+// openWindow — новое окно superfetch: процесс заменяет себя на kitty
+// (exec), поэтому окно живёт в том же юните systemd, в котором лаунчер
+// запустил superfetch --open. Возвращается только с ошибкой.
+func openWindow() error {
+	kitty, err := exec.LookPath("kitty")
+	if err != nil {
+		return fmt.Errorf("no kitty")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(kitty, openArgv(kitty, self), os.Environ())
 }
 
 // bodySize — место тела в знаках: самая широкая строка и самая высокая
