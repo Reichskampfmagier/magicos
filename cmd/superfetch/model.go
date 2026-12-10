@@ -66,7 +66,8 @@ type row struct {
 type model struct {
 	cols      []collector
 	rows      []row
-	width     int
+	width     int // ширина терминала в клетках
+	height    int // высота терминала в клетках: второе ограничение миниатюры
 	st        theme.Styles
 	pics      *theme.Pics // серафим у терминала (kitty-заполнители)
 	miniPics  *theme.Pics // миниатюра конфигурации у терминала
@@ -200,6 +201,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
+		m.height = msg.Height
 
 	case tickMsg:
 		return m, m.collect()
@@ -315,10 +317,11 @@ func (m model) View() tea.View {
 		// Вкладка hardware: миниатюра по центру пустого места слева
 		// (место [0, aw) — ширина серафима первой вкладки), столбик
 		// конфигурации пк — на том же отступе, что и строки сводки
-		// (aw + два пробела). Узкое окно — миниатюра прячется (то же
-		// правило, что у сводки: область заполнителей не должна выходить
-		// рваной, иначе kitty рисует картинку распадком).
-		lines, cols := m.miniBlock()
+		// (aw + два пробела). Плата растёт — картинка сжимается до
+		// места маленькой платы на один сокет и не липнет к краям
+		// окна (отступы, решение автора 2026-12-10); область
+		// заполнителей всегда ровная и помещается.
+		lines, cols := m.miniLines()
 		pad := max((aw-cols)/2, 0) // миниатюра в центре места [0, aw)
 		var right []string
 		// Черты между блоками — как в systemLines: на смене блока,
@@ -710,38 +713,53 @@ func (m model) seraphimLines() ([]string, int) {
 	return lines, cols
 }
 
-// miniSpec — картинка миниатюры под нынешнюю конфигурацию: холст ровно
-// cols*cw × rows*ch (масштаб 1:1 с областью заполнителей). ok — терминал
-// умеет картинки.
-func (m model) miniSpec() (theme.PicSpec, bool) {
-	if !theme.GraphicsOK() {
-		return theme.PicSpec{}, false
-	}
+// miniGeom — геометрия миниатюры: масштаб и область в клетках плюс ключ
+// картинки. Два ограничения (решение автора 2026-12-10): след маленькой
+// платы на один сокет — большая плата (больше сокетов или комплектующих)
+// сжимается примерно до её места; и окно минус отступы miniMARG от краёв —
+// сжатая картинка не липнет к краям. Масштаб в ключе: два масштаба с
+// одинаковым числом клеток — разные картинки.
+func (m model) miniGeom() (cols, rows int, s float64, key string) {
 	cw, ch := theme.CellSize()
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 1, 2
 	}
 	W, H := miniSize(m.mini)
 	if W <= 0 || H <= 0 {
-		return theme.PicSpec{}, false
+		return 0, 0, 0, ""
 	}
-	cols := (W + cw - 1) / cw
-	rows := (H + ch - 1) / ch
-	key := fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch)
-	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
-		return miniPNG(m.mini, m.st.Palette, cols*cw, rows*ch)
-	}}, true
+	// Маленькая плата: эта же конфигурация, но на один сокет — цель
+	// по месту; комплектующие остаются, меняется только число сокетов.
+	ref := m.mini
+	ref.Sockets = 1
+	refW, refH := miniSize(ref)
+	s = miniScale(W, H, refW, refH)
+	s = min(s, miniScale(W, H, (m.width-2*miniMARG)*cw, (m.height-2*miniMARG)*ch))
+	sw, sh := miniFit(s, W, H)
+	cols = (sw + cw - 1) / cw
+	rows = (sh + ch - 1) / ch
+	key = fmt.Sprintf("%dx%d@%dx%d@%.4f", cols, rows, cw, ch, s)
+	return cols, rows, s, key
 }
 
-// miniBlock — блок миниатюры с учётом ширины окна: в узком окне она
-// прячется. Иначе область заполнителей миниатюры выходит рваной (строки
-// обрезаются по-разному) и kitty рисует картинку распадком.
-func (m model) miniBlock() ([]string, int) {
-	lines, cols := m.miniLines()
-	if m.width > 0 && cols > 0 && m.width < cols {
-		return nil, 0
+// miniSpec — картинка миниатюры под нынешнюю конфигурацию: холст ровно
+// cols*cw × rows*ch (масштаб 1:1 с областью заполнителей), миниатюра
+// нарисована в масштабе из miniGeom. ok — терминал умеет картинки.
+func (m model) miniSpec() (theme.PicSpec, bool) {
+	if !theme.GraphicsOK() {
+		return theme.PicSpec{}, false
 	}
-	return lines, cols
+	cols, rows, s, key := m.miniGeom()
+	if cols <= 0 || rows <= 0 {
+		return theme.PicSpec{}, false
+	}
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		cw, ch = 1, 2
+	}
+	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
+		return miniPNG(m.mini, m.st.Palette, cols*cw, rows*ch, s)
+	}}, true
 }
 
 // miniLines — блок миниатюры: строки ячеек-заполнителей картинки миниатюры
@@ -750,17 +768,11 @@ func (m model) miniLines() ([]string, int) {
 	if !theme.GraphicsOK() {
 		return nil, 0
 	}
-	cw, ch := theme.CellSize()
-	if cw <= 0 || ch <= 0 {
-		cw, ch = 1, 2
-	}
-	W, H := miniSize(m.mini)
-	if W <= 0 || H <= 0 {
+	cols, rows, _, key := m.miniGeom()
+	if cols <= 0 || rows <= 0 {
 		return nil, 0
 	}
-	cols := (W + cw - 1) / cw
-	rows := (H + ch - 1) / ch
-	id := m.miniPics.View(fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch))
+	id := m.miniPics.View(key)
 	lines := make([]string, rows)
 	for r := range lines {
 		if id != 0 {

@@ -53,6 +53,7 @@ const (
 	miniHMIN  = 72    // HMIN: минимальная высота нижней зоны
 	miniDG    = 4     // DG: зазор между накопителями
 	miniOV    = 4     // OV: столбик дисков залезает на плату на эти пиксели
+	miniMARG  = 2     // MARG: отступ миниатюры от краёв окна при сжатии, в клетках
 	miniK     = 0.504 // K: масштаб накопителей (0.84 макета × 0.6 — общий масштаб)
 )
 
@@ -336,11 +337,40 @@ func miniSize(c MiniConfig) (int, int) {
 	return L.W, L.H
 }
 
-// drawMiniature рисует миниатюру платы и возвращает PNG.
+// miniScale — масштаб, при котором миниатюра натурального размера W×H
+// помещается в окно maxW×maxH: если помещается — 1 (не увеличиваем),
+// иначе — отношение, сжимающее под окно. Сторона нулевая или отрицательная
+// ограничением не считается: окно ещё не сообщило размер.
+func miniScale(W, H, maxW, maxH int) float64 {
+	s := 1.0
+	if maxW > 0 && W > 0 {
+		s = min(s, float64(maxW)/float64(W))
+	}
+	if maxH > 0 && H > 0 {
+		s = min(s, float64(maxH)/float64(H))
+	}
+	return s
+}
+
+// miniFit — размер миниатюры в пикселях при масштабе s, не меньше 1×1.
+func miniFit(s float64, W, H int) (int, int) {
+	return max(1, round(float64(W)*s)), max(1, round(float64(H)*s))
+}
+
+// drawMiniature рисует миниатюру платы в натуральную величину и
+// возвращает PNG.
 func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
+	return drawMiniatureScaled(c, pal, 1)
+}
+
+// drawMiniatureScaled — та же миниатюра в масштабе s: вся картинка
+// сжимается под окно (решение автора 2026-12-10), линии остаются 1px —
+// как уменьшение макета, а не размытие.
+func drawMiniatureScaled(c MiniConfig, pal theme.Palette, s float64) []byte {
 	L := miniLayoutOf(c)
-	img := image.NewRGBA(image.Rect(0, 0, L.W, L.H))
-	cv := miniCanvas{img: img}
+	w, h := miniFit(s, L.W, L.H)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	cv := miniCanvas{img: img, s: s}
 	quiet, detail, lit, bright := pal.Gray[0], pal.Gray[1], pal.Gray[2], pal.Gray[3]
 
 	boardW := L.inner + 2*miniP
@@ -494,11 +524,12 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 }
 
 // miniPNG — миниатюра ровно под область заполнителя: холст w×h пикселей
-// (cols*cw × rows*ch), нативная миниатюра в левом верхнем углу, остальное
-// прозрачно. kitty тянет картинку на всю область заполнителя, поэтому при
-// точном размере масштаб 1:1 — пиксель в пиксель, без растяжения.
-func miniPNG(c MiniConfig, pal theme.Palette, w, h int) []byte {
-	src := drawMiniature(c, pal)
+// (cols*cw × rows*ch), миниатюра в масштабе s в левом верхнем углу,
+// остальное прозрачно. kitty тянет картинку на всю область заполнителя,
+// поэтому при точном размере масштаб 1:1 — пиксель в пиксель, без
+// растяжения.
+func miniPNG(c MiniConfig, pal theme.Palette, w, h int, s float64) []byte {
+	src := drawMiniatureScaled(c, pal, s)
 	nat, err := png.Decode(bytes.NewReader(src))
 	if err != nil {
 		return src // нарисовать не вышло — покажем что есть
@@ -545,14 +576,22 @@ func miniFillOrder(n int) []int {
 
 // miniCanvas — рисование по image.RGBA. Примитивы повторяют SVG-функции
 // макета (sr, fr, vl): координаты — float, округление как Math.round.
-type miniCanvas struct{ img *image.RGBA }
+// Масштаб s умножает все координаты: вся картинка сжимается под окно
+// (s=1 — натуральная величина), линии остаются 1px.
+type miniCanvas struct {
+	img *image.RGBA
+	s   float64
+}
 
 func round(f float64) int { return int(math.Round(f)) }
 
+// px — координата в пикселях холста: натуральная величина на масштаб.
+func (cv miniCanvas) px(x float64) int { return round(x * cv.s) }
+
 // fill — fr: залитый прямоугольник, не меньше 1×1 пикселя.
 func (cv miniCanvas) fill(x, y, w, h float64, col color.Color) {
-	x0, y0 := round(x), round(y)
-	x1, y1 := round(x+w), round(y+h)
+	x0, y0 := cv.px(x), cv.px(y)
+	x1, y1 := cv.px(x+w), cv.px(y+h)
 	for py := y0; py < max(y1, y0+1); py++ {
 		for px := x0; px < max(x1, x0+1); px++ {
 			cv.img.Set(px, py, col)
@@ -560,13 +599,12 @@ func (cv miniCanvas) fill(x, y, w, h float64, col color.Color) {
 	}
 }
 
-// frame — рамка 1px (sr со штрихом): край прямоугольника.
+// frame — рамка 1px (sr со штрихом): край прямоугольника. Тонкий
+// прямоугольник всё равно получает рамку: при малом масштабе он может
+// стать уже пикселя.
 func (cv miniCanvas) frame(x, y, w, h float64, col color.Color) {
-	x0, y0 := round(x), round(y)
-	x1, y1 := round(x+w), round(y+h)
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
+	x0, y0 := cv.px(x), cv.px(y)
+	x1, y1 := max(cv.px(x+w), x0+1), max(cv.px(y+h), y0+1)
 	for px := x0; px < x1; px++ {
 		cv.img.Set(px, y0, col)
 		cv.img.Set(px, y1-1, col)
@@ -578,10 +616,11 @@ func (cv miniCanvas) frame(x, y, w, h float64, col color.Color) {
 }
 
 // dashed — пунктирная рамка (stroke-dasharray 3 3): обход периметра
-// по часовой стрелке от левого верхнего угла, фаза непрерывна.
+// по часовой стрелке от левого верхнего угла, фаза непрерывна; штрих
+// считается в пикселях холста, поэтому при любом масштабе одинаков.
 func (cv miniCanvas) dashed(x, y, w, h float64, col color.Color) {
-	x0, y0 := round(x), round(y)
-	x1, y1 := round(x+w), round(y+h)
+	x0, y0 := cv.px(x), cv.px(y)
+	x1, y1 := cv.px(x+w), cv.px(y+h)
 	W, H := x1-x0, y1-y0
 	if W <= 0 || H <= 0 {
 		return
@@ -612,8 +651,8 @@ func (cv miniCanvas) dashed(x, y, w, h float64, col color.Color) {
 
 // vline — vl: вертикальная линия, колонка x, строки y1..y2-1.
 func (cv miniCanvas) vline(x float64, y1, y2 float64, col color.Color) {
-	x0 := round(x)
-	a, b := round(y1), round(y2)
+	x0 := cv.px(x)
+	a, b := cv.px(y1), cv.px(y2)
 	for py := a; py < b; py++ {
 		cv.img.Set(x0, py, col)
 	}

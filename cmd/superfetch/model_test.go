@@ -125,38 +125,53 @@ func TestModelView(t *testing.T) {
 	t.Logf("кадр:\n%s", strip(v))
 }
 
-// TestMiniBlockNarrow — миниатюра прячется, когда окно уже её (иначе
-// область заполнителей рваная и kitty рисует распадком), и видна, когда
-// помещается. Порог считается из самой модели, так тест не зависит ни от
+// TestMiniFitsWindow — миниатюра всегда сжимается до следа маленькой
+// платы на один сокет и до окна минус отступы от краёв (решение автора
+// 2026-12-10): большая плата сжата примерно до её места, маленькая
+// остаётся натуральной; в очень узком окне сжимается ещё, но всегда
+// видна. Порог считается из самой модели, так тест не зависит ни от
 // размера клетки терминала, ни от железа.
-func TestMiniBlockNarrow(t *testing.T) {
+func TestMiniFitsWindow(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "1")
-	m := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
 
-	_, cols := m.miniLines()
-	if cols <= 0 {
+	// Маленькая плата на один сокет: цель по следу — натуральная величина.
+	small := newModel(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, true)
+	mm, cmd := small.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
+	small = drain(mm.(model), cmd)
+	smallCols, _, sSmall, _ := small.miniGeom()
+	if smallCols <= 0 {
 		t.Fatal("в kitty миниатюра должна быть")
 	}
-
-	// Узкое окно: уже миниатюры — прячется.
-	mm, cmd := m.Update(tea.WindowSizeMsg{Width: cols - 1})
-	m = drain(mm.(model), cmd)
-	if lines, c := m.miniBlock(); c != 0 || lines != nil {
-		t.Errorf("узкое окно: миниатюра должна прятаться, получено %d клеток", c)
+	if sSmall != 1 {
+		t.Errorf("маленькая плата: ждали масштаб 1 (натуральная величина), получено %v", sSmall)
 	}
 
-	// Ровно в размер: видна, строки — одинаковые заполнители.
-	mm, cmd = m.Update(tea.WindowSizeMsg{Width: cols})
-	m = drain(mm.(model), cmd)
-	lines, c := m.miniBlock()
-	if c != cols {
-		t.Fatalf("широкое окно: ждали %d клеток миниатюры, получено %d", cols, c)
+	// Большая плата: сжата до следа маленькой, строки — одинаковые
+	// заполнители (область ровная, не рваная).
+	big := newModel(MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, true)
+	mm, cmd = big.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
+	big = drain(mm.(model), cmd)
+	lines, c := big.miniLines()
+	_, _, sBig, _ := big.miniGeom()
+	if sBig >= 1 {
+		t.Errorf("большая плата: ждали масштаб <1 (сжатие до следа маленькой), получено %v", sBig)
+	}
+	if c > smallCols {
+		t.Errorf("большая плата: %d клеток — больше следа маленькой платы (%d)", c, smallCols)
 	}
 	ph := string(rune('\U0010EEEE'))
 	for i, s := range lines {
-		if n := strings.Count(s, ph); n != cols {
-			t.Errorf("строка %d: %d заполнителей, ждали %d", i, n, cols)
+		if n := strings.Count(s, ph); n != c {
+			t.Errorf("строка %d: %d заполнителей, ждали %d", i, n, c)
 		}
+	}
+
+	// Очень узкое окно: сжата ещё и с отступами от краёв, но видна.
+	narrow := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
+	mm, cmd = narrow.Update(tea.WindowSizeMsg{Width: 10, Height: 200})
+	narrow = drain(mm.(model), cmd)
+	if c, _, _, _ := narrow.miniGeom(); c <= 0 || c > 10-2*miniMARG {
+		t.Errorf("узкое окно: ждали не больше %d клеток с отступами, получено %d", 10-2*miniMARG, c)
 	}
 }
 

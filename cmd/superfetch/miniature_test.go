@@ -130,13 +130,64 @@ func TestMiniPNGSize(t *testing.T) {
 		W, H := miniSize(c)
 		cols := (W + cw - 1) / cw
 		rows := (H + ch - 1) / ch
-		img, err := png.Decode(bytes.NewReader(miniPNG(c, pal, cols*cw, rows*ch)))
+		img, err := png.Decode(bytes.NewReader(miniPNG(c, pal, cols*cw, rows*ch, 1)))
 		if err != nil {
 			t.Fatalf("%+v: PNG не читается: %v", c, err)
 		}
 		b := img.Bounds()
 		if b.Dx() != cols*cw || b.Dy() != rows*ch {
 			t.Errorf("%+v: PNG %dx%d, надо %dx%d", c, b.Dx(), b.Dy(), cols*cw, rows*ch)
+		}
+	}
+}
+
+// TestMiniScale — масштаб миниатюры под окно: помещается — 1 (не
+// увеличиваем), не помещается — отношение, сжимающее под сторону; нулевая
+// сторона ограничением не считается (окно ещё не сообщило размер).
+func TestMiniScale(t *testing.T) {
+	for _, tc := range []struct {
+		W, H, maxW, maxH int
+		want             float64
+	}{
+		{300, 200, 600, 400, 1},   // помещается — не увеличиваем
+		{300, 200, 150, 400, 0.5}, // ширину сжимает
+		{300, 200, 600, 100, 0.5}, // высоту сжимает
+		{300, 200, 0, 0, 1},       // размер окна неизвестен
+		{300, 200, 0, 50, 0.25},   // известна только высота
+	} {
+		if got := miniScale(tc.W, tc.H, tc.maxW, tc.maxH); got != tc.want {
+			t.Errorf("miniScale(%d,%d,%d,%d) = %v, надо %v", tc.W, tc.H, tc.maxW, tc.maxH, got, tc.want)
+		}
+	}
+	if w, h := miniFit(0.5, 300, 200); w != 150 || h != 100 {
+		t.Errorf("miniFit(0.5, 300, 200) = %d×%d, надо 150×100", w, h)
+	}
+	if w, h := miniFit(0, 300, 200); w != 1 || h != 1 {
+		t.Errorf("miniFit(0, 300, 200) = %d×%d, надо 1×1", w, h)
+	}
+}
+
+// TestMiniScaledDraw — миниатюра в масштабе s: холст — натуральный размер
+// на s, картинка рисуется (PNG читается), при s=1 совпадает с натуральной.
+func TestMiniScaledDraw(t *testing.T) {
+	pal := theme.New(true).Palette
+	c := MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}
+	W, H := miniSize(c)
+	nat, err := png.Decode(bytes.NewReader(drawMiniature(c, pal)))
+	if err != nil {
+		t.Fatalf("PNG не читается: %v", err)
+	}
+	if b := nat.Bounds(); b.Dx() != W || b.Dy() != H {
+		t.Fatalf("натуральный размер %dx%d, надо %dx%d", b.Dx(), b.Dy(), W, H)
+	}
+	for _, s := range []float64{0.25, 0.5, 1} {
+		sw, sh := miniFit(s, W, H)
+		img, err := png.Decode(bytes.NewReader(drawMiniatureScaled(c, pal, s)))
+		if err != nil {
+			t.Fatalf("масштаб %v: PNG не читается: %v", s, err)
+		}
+		if b := img.Bounds(); b.Dx() != sw || b.Dy() != sh {
+			t.Errorf("масштаб %v: размер %dx%d, надо %dx%d", s, b.Dx(), b.Dy(), sw, sh)
 		}
 	}
 }
