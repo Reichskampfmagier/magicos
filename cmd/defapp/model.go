@@ -430,14 +430,14 @@ func (m model) render() string {
 		add(m.fieldLine(st, "type: ", string(m.field), ""))
 	case viewPick:
 		add(m.fieldLine(st, m.mm.toType(m.pickKey)+": ", string(m.query), "filter"))
-		m.pickRows(st, add, w)
+		m.pickRows(st, add)
 	default:
 		if m.help && !fits {
 			for _, r := range st.HintGrid(hints, w-2) {
 				add("  " + r)
 			}
 		} else {
-			m.listRows(st, add, w)
+			m.listRows(st, add)
 		}
 	}
 
@@ -472,8 +472,9 @@ func (m model) fieldLine(st theme.Styles, label, text, placeholder string) strin
 }
 
 // listRows — строки связей («txt — nano»): выбранная подсвечена, у неё
-// же чип вопроса, если стоит «delete?».
-func (m model) listRows(st theme.Styles, add func(string), w int) {
+// же чип вопроса, если стоит «delete?». Фон — от курсора до конца самой
+// длинной строки, с полем справа.
+func (m model) listRows(st theme.Styles, add func(string)) {
 	if len(m.rows) == 0 {
 		add("  " + st.Dim.Render("no associations"))
 		return
@@ -482,6 +483,8 @@ func (m model) listRows(st theme.Styles, add func(string), w int) {
 	for _, r := range m.rows {
 		typW = max(typW, lipgloss.Width(r.typ))
 	}
+	texts := make([]string, len(m.rows))
+	full := 0
 	for i, r := range m.rows {
 		text := r.typ + strings.Repeat(" ", typW-lipgloss.Width(r.typ))
 		if r.app != "" {
@@ -491,21 +494,27 @@ func (m model) listRows(st theme.Styles, add func(string), w int) {
 			}
 			text += " — " + name
 		}
+		texts[i] = text
+		full = max(full, lipgloss.Width(text))
+	}
+	for i, text := range texts {
 		if i != m.cursor {
-			add("  " + st.Row.Render(text))
+			add("  " + st.Row.Render(strings.TrimRight(text, " ")))
 			continue
 		}
 		hl := st.Highlight(theme.Inactive)
-		l := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" "+text+" ")
+		l := st.Cursor.Render(theme.GlyphCursor) +
+			hl.Render(" "+text+strings.Repeat(" ", full-lipgloss.Width(text))+" ")
 		if m.ask {
-			l += " " + m.st.Chip(theme.Inactive, "delete?")
+			l += " " + m.st.Chip(theme.Alert, "delete?")
 		}
-		add(l + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0))))
+		add(l)
 	}
 }
 
 // pickRows — строки приложений в виде выбора, с окном по высоте экрана.
-func (m model) pickRows(st theme.Styles, add func(string), w int) {
+// Фон выбранного — до конца самой длинной видимой строки, с полем справа.
+func (m model) pickRows(st theme.Styles, add func(string)) {
 	if len(m.found) == 0 {
 		add("  " + st.Dim.Render("no apps"))
 		return
@@ -513,6 +522,10 @@ func (m model) pickRows(st theme.Styles, add func(string), w int) {
 	n := m.listHeight()
 	start := min(m.top, max(len(m.found)-n, 0))
 	end := min(start+n, len(m.found))
+	full := 0
+	for i := start; i < end; i++ {
+		full = max(full, lipgloss.Width(m.apps[m.found[i]].Name))
+	}
 	for i := start; i < end; i++ {
 		a := m.apps[m.found[i]]
 		if i != m.sel {
@@ -520,7 +533,7 @@ func (m model) pickRows(st theme.Styles, add func(string), w int) {
 			continue
 		}
 		hl := st.Highlight(theme.Inactive)
-		l := st.Cursor.Render(theme.GlyphCursor) + hl.Render(" "+a.Name)
-		add(l + hl.Render(strings.Repeat(" ", max(w-lipgloss.Width(l), 0))))
+		add(st.Cursor.Render(theme.GlyphCursor) +
+			hl.Render(" "+a.Name+strings.Repeat(" ", full-lipgloss.Width(a.Name))+" "))
 	}
 }

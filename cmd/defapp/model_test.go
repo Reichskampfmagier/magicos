@@ -283,6 +283,21 @@ func TestFieldCaret(t *testing.T) {
 	}
 }
 
+// Фон выбранной строки — до конца содержимого, а не до края терминала.
+func TestHighlightNotFullWidth(t *testing.T) {
+	m := testModel(t)
+	check := func(md model, where string) {
+		t.Helper()
+		for _, ln := range strings.Split(ansi.Strip(md.View().Content), "\n") {
+			if strings.Contains(ln, theme.GlyphCursor) && strings.HasSuffix(ln, strings.Repeat(" ", 10)) {
+				t.Errorf("%s: фон тянется до края терминала: %q", where, ln)
+			}
+		}
+	}
+	check(m, "list")
+	check(press(m, enterMsg()), "pick")
+}
+
 // Приложения нет в списках — вместо имени показываем id.
 func TestUnknownAppName(t *testing.T) {
 	m := testModel(t)
