@@ -731,11 +731,14 @@ func cpuTemp() []string {
 
 var cardRe = regexp.MustCompile(`^card[0-9]+$`)
 
-// gpuCard — видеокарта: имя (pci.ids, драйвер в конце) и путь устройства
-// в sysfs — по нему проверяют, встроена ли карта в процессор.
+// gpuCard — видеокарта: имя (pci.ids, драйвер в конце), путь устройства
+// в sysfs (по нему проверяют, встроена ли карта в процессор), вендор и
+// PCI-адрес (для сверки с nvidia-smi).
 type gpuCard struct {
-	name string
-	path string
+	name   string
+	path   string
+	vendor string
+	pci    string
 }
 
 // gpuCards — все видеокарты: cardN (cardN-DP-1 — это коннектор, а не карта).
@@ -762,7 +765,12 @@ func gpuCards() []gpuCard {
 		if driver != "" {
 			name += " · " + driver
 		}
-		out = append(out, gpuCard{name: name, path: d})
+		// PCI-адрес из разрешённого пути: …/pci0000:00/0000:00:01.0/0000:01:00.0.
+		pci := ""
+		if p, err := filepath.EvalSymlinks(d); err == nil {
+			pci = filepath.Base(p)
+		}
+		out = append(out, gpuCard{name: name, path: d, vendor: vendor, pci: pci})
 	}
 	return out
 }
@@ -782,20 +790,83 @@ func gpus() []string {
 	return rows
 }
 
-// discreteGPUs — сколько видеокарт рисовать в миниатюре: встроенные в
+// discreteGPUs — классы дискретных карт для миниатюры: встроенные в
 // процессор не считаются (решение автора). Одинаковые — один раз, как в
-// gpus().
-func discreteGPUs() int {
+// gpus(). Класс — по дефолтному потреблению (gpuWatts → gpuSizeOf).
+func discreteGPUs() []gpuSize {
 	seen := map[string]bool{}
-	n := 0
+	var out []gpuSize
 	for _, c := range gpuCards() {
 		if seen[c.name] || integrated(c.path) {
 			continue
 		}
 		seen[c.name] = true
-		n++
+		w, ok := gpuWatts(c)
+		out = append(out, gpuSizeOf(w, ok))
 	}
-	return n
+	return out
+}
+
+var (
+	nvOnce  sync.Once
+	nvWatts map[string]float64 // «шина:устройство.функция» → ватты
+)
+
+// nvidiaLimits — дефолтное потребление всех карт NVIDIA одним вызовом:
+// nvidia-smi --query-gpu=pci.bus_id,power.default_limit. Нет утилиты или
+// вызов не вышло — пустая карта (данные возьмёт hwmon или не возьмёт никто).
+func nvidiaLimits() {
+	nvOnce.Do(func() {
+		nvWatts = map[string]float64{}
+		if _, err := exec.LookPath("nvidia-smi"); err != nil {
+			return
+		}
+		out, err := exec.Command("nvidia-smi", "--query-gpu=pci.bus_id,power.default_limit", "--format=csv,noheader,nounits").Output()
+		if err != nil {
+			return
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			bus, w, ok := strings.Cut(line, ",")
+			if !ok {
+				continue
+			}
+			watts, err := strconv.ParseFloat(strings.TrimSpace(w), 64)
+			if err != nil {
+				continue
+			}
+			nvWatts[pciBus(strings.TrimSpace(bus))] = watts
+		}
+	})
+}
+
+// gpuWatts — дефолтное потребление карты в ваттах: NVIDIA — nvidia-smi
+// power.default_limit (сверка по PCI-адресу); AMD и прочие — power1_cap
+// hwmon устройства карты (микроватты; у AMD по умолчанию равен дефолтному
+// лимиту платы). Ни одного источника нет — ok=false (класс станет средним).
+func gpuWatts(card gpuCard) (float64, bool) {
+	nvidiaLimits()
+	if w, ok := nvWatts[pciBus(card.pci)]; ok {
+		return w, true
+	}
+	if dirs, err := filepath.Glob(card.path + "/hwmon/hwmon*/power1_cap"); err == nil {
+		for _, f := range dirs {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(readFile(f)), 64); err == nil && v > 0 {
+				return v / 1e6, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// pciBus — «шина:устройство.функция» PCI-адреса: домен nvidia-smi пишет
+// восемью цифрами («00000000:01:00.0»), sysfs — четырьмя («0000:01:00.0»),
+// сравниваем без домена.
+func pciBus(addr string) string {
+	_, rest, ok := strings.Cut(addr, ":")
+	if !ok {
+		return addr
+	}
+	return rest
 }
 
 // integrated — видеокарта встроена в процессор: устройство стоит прямо под

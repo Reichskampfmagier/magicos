@@ -56,13 +56,42 @@ const (
 	miniK     = 0.504 // K: масштаб накопителей (0.84 макета × 0.6 — общий масштаб)
 )
 
+// gpuSize — класс дискретной видеокарты по дефолтному потреблению
+// (решение автора): большая — от 200 W, средняя — от 100 W, маленькая —
+// до 100 W. Иконки для классов придут позже; пока класс только считается
+// и хранится — рисуются карты как прежде.
+type gpuSize int
+
+const (
+	gpuSmall gpuSize = iota
+	gpuMedium
+	gpuBig
+)
+
+// gpuSizeOf — класс по дефолтному потреблению: ≥200 W — большая,
+// 100–199 — средняя, <100 — маленькая (ровные 200 и 100 — верхний класс).
+// Нет данных — средняя: неверный класс лучше пропавшей карты.
+func gpuSizeOf(watts float64, ok bool) gpuSize {
+	if !ok {
+		return gpuMedium
+	}
+	switch {
+	case watts >= 200:
+		return gpuBig
+	case watts >= 100:
+		return gpuMedium
+	default:
+		return gpuSmall
+	}
+}
+
 // MiniConfig — что рисовать. Три числа — конфигурация (цифры флага -md:
 // сокёты, слоты, планки на сокет); железо — из коллекторов (видеокарты,
 // накопители).
 type MiniConfig struct {
 	Sockets, Slots, Sticks int
-	GPUs                   int
-	Drives                 []string // «nvme», «ssd», «hdd» — по накопителю
+	GPUs                   []gpuSize // по одной на дискретную карту
+	Drives                 []string  // «nvme», «ssd», «hdd» — по накопителю
 }
 
 // mdParams — порядок параметров флага -md: каждая цифра — один параметр
@@ -138,9 +167,9 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	// Столбик видеокарт: у левого края, под верхней зоной.
 	gpuColW := 0.0
 	gpuH := 0.0
-	if c.GPUs > 0 {
+	if n := len(c.GPUs); n > 0 {
 		gpuColW = miniGL
-		gpuH = float64(c.GPUs*miniGT + (c.GPUs-1)*miniGG)
+		gpuH = float64(n*miniGT + (n-1)*miniGG)
 	}
 
 	// Ряд M.2: nvme бок о бок полосой между верхней зоной и столбиком
@@ -253,7 +282,7 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 	if L.m2W > 0 {
 		cv.dashed(miniP, yM2, float64(L.inner), L.m2H, quiet)
 	}
-	if c.GPUs > 0 {
+	if len(c.GPUs) > 0 {
 		cv.dashed(miniP, yB, miniGL, L.botH, quiet)
 	}
 
@@ -308,8 +337,9 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 	}
 
 	// Столбик видеокарт: у левого края, под верхней зоной. Полоса GL×GT,
-	// кронштейн слева, рёбра каждые 3px.
-	for i := 0; i < c.GPUs; i++ {
+	// кронштейн слева, рёбра каждые 3px. Класс карты (gpuSize) пока на
+	// рисунок не влияет: иконки для классов придут отдельным шагом.
+	for i := range c.GPUs {
 		yy := yB + float64(i)*(miniGT+miniGG)
 		cv.frame(miniP, yy, miniGL, miniGT, bright)
 		cv.fill(miniP-miniBR, yy-1, miniBR, miniGT+2, bright)

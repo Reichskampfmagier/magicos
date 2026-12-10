@@ -335,10 +335,26 @@ func TestIntegratedGPU(t *testing.T) {
 		t.Errorf("несуществующий путь не должен считаться встроенным")
 	}
 
-	// На настоящей машине: дискретных не больше, чем всех.
-	t.Logf("машина: всего карт %d, дискретных %d", len(gpus()), discreteGPUs())
-	if discreteGPUs() > len(gpus()) {
-		t.Errorf("дискретных %d больше, чем всех %d", discreteGPUs(), len(gpus()))
+	// На настоящей машине: классов по картам столько же, сколько
+	// дискретных карт, и дискретных не больше, чем всех.
+	classes := discreteGPUs()
+	t.Logf("машина: всего карт %d, классы %v", len(gpus()), classes)
+	if len(classes) > len(gpus()) {
+		t.Errorf("классов %d больше, чем карт %d", len(classes), len(gpus()))
+	}
+}
+
+// TestPciBus — домен при сравнении шин не учитывается: nvidia-smi пишет
+// восемь цифр доменa («00000000:01:00.0»), sysfs — четыре («0000:01:00.0»).
+func TestPciBus(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"00000000:01:00.0", "01:00.0"},
+		{"0000:01:00.0", "01:00.0"},
+		{"nodomain", "nodomain"},
+	} {
+		if got := pciBus(tc.in); got != tc.want {
+			t.Errorf("pciBus(%q) = %q, нужно %q", tc.in, got, tc.want)
+		}
 	}
 }
 

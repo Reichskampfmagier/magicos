@@ -9,6 +9,39 @@ import (
 	"magicos/internal/theme"
 )
 
+// gpuSizes — n карт одного класса (класс на геометрию пока не влияет:
+// иконки для классов придут отдельным шагом).
+func gpuSizes(n int) []gpuSize {
+	out := make([]gpuSize, n)
+	for i := range out {
+		out[i] = gpuMedium
+	}
+	return out
+}
+
+// TestGpuSizeOf — класс по дефолтному потреблению: ≥200 W — большая,
+// 100–199 — средняя, <100 — маленькая; ровные 200 и 100 — верхний класс;
+// нет данных — средняя.
+func TestGpuSizeOf(t *testing.T) {
+	for _, tc := range []struct {
+		watts float64
+		ok    bool
+		want  gpuSize
+	}{
+		{0, false, gpuMedium},
+		{50, true, gpuSmall},
+		{99.9, true, gpuSmall},
+		{100, true, gpuMedium},
+		{199.9, true, gpuMedium},
+		{200, true, gpuBig},
+		{450, true, gpuBig},
+	} {
+		if got := gpuSizeOf(tc.watts, tc.ok); got != tc.want {
+			t.Errorf("gpuSizeOf(%v, %v) = %d, нужно %d", tc.watts, tc.ok, got, tc.want)
+		}
+	}
+}
+
 // TestMiniatureSize — размеры холста: ширина платы задаётся верхней зоной,
 // столбиком видеокарт, полосой M.2 или квадратом по высоте (1:1, когда
 // содержимого мало); ряд SATA за платой расширяет холст; высота — верхняя
@@ -25,9 +58,9 @@ func TestMiniatureSize(t *testing.T) {
 		{"2-8-4", MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, 232, 171},
 		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 262, 262},
 		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 272, 262},
-		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 4}, 197, 197},
+		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(4)}, 197, 197},
 		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 513, 171},
-		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: 1, Drives: []string{"nvme", "hdd"}}, 247, 182},
+		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(1), Drives: []string{"nvme", "hdd"}}, 247, 182},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img, err := png.Decode(bytes.NewReader(drawMiniature(tc.c, pal)))
@@ -54,7 +87,7 @@ func TestMiniPNGSize(t *testing.T) {
 	for _, c := range []MiniConfig{
 		{Sockets: 1, Slots: 4, Sticks: 2},
 		{Sockets: 4, Slots: 12, Sticks: 8},
-		{Sockets: 2, Slots: 8, Sticks: 4, GPUs: 2, Drives: []string{"nvme", "hdd"}},
+		{Sockets: 2, Slots: 8, Sticks: 4, GPUs: gpuSizes(2), Drives: []string{"nvme", "hdd"}},
 	} {
 		W, H := miniSize(c)
 		cols := (W + cw - 1) / cw
@@ -177,7 +210,7 @@ func TestMiniatureOddConfigs(t *testing.T) {
 		{Sockets: 1},
 		{Sockets: 2, Sticks: -1},
 		{Sockets: 4, Slots: 20, Sticks: 30},
-		{Sockets: 2, Slots: 2, Sticks: 5, GPUs: 3, Drives: []string{"nvme", "ssd", "hdd", "unknown"}},
+		{Sockets: 2, Slots: 2, Sticks: 5, GPUs: gpuSizes(3), Drives: []string{"nvme", "ssd", "hdd", "unknown"}},
 	} {
 		if _, err := png.Decode(bytes.NewReader(drawMiniature(c, pal))); err != nil {
 			t.Errorf("%+v: %v", c, err)
