@@ -97,8 +97,8 @@ func TestMiniatureSize(t *testing.T) {
 		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 262, 262},
 		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 272, 262},
 		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(4)}, 207, 207},
-		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 513, 171},
-		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(1), Drives: []string{"nvme", "hdd"}}, 247, 182},
+		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 310, 237},
+		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(1), Drives: []string{"nvme", "hdd"}}, 255, 182},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img, err := png.Decode(bytes.NewReader(drawMiniature(tc.c, pal)))

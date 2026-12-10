@@ -34,7 +34,7 @@ import (
 // (решение автора), плюс раскладка решения автора: сокет в верхнем левом
 // углу (сетка как в макете), планки — вертикальные штрихи справа от
 // сокета, видеокарты столбиком слева под верхней зоной, M.2 полосой между
-// верхней зоной и столбиком видеокарт, SATA за правой границей.
+// верхней зоной и столбиком видеокарт, SATA столбиком за правой границей.
 const (
 	miniP     = 10    // P: отступ содержимого от края платы
 	miniROW   = 67    // ROW: длина планки памяти
@@ -48,11 +48,11 @@ const (
 	miniGL    = 134   // GL: длина большой видеокарты
 	miniGG    = 6     // GG: зазор между видеокартами
 	miniBR    = 2     // BR: толщина кронштейна видеокарты (слева)
-	miniZG    = 14    // ZG: зазор между зонами
 	miniMG    = 6     // MG: зазор вокруг полосы M.2 (меньше BG — полоса ближе к зонам)
 	miniSOFF  = 5     // одиночный сокет чуть ниже центра гнёзд планок
 	miniHMIN  = 72    // HMIN: минимальная высота нижней зоны
-	miniDG    = 4     // DG: зазор между накопителями в ряду
+	miniDG    = 4     // DG: зазор между накопителями
+	miniOV    = 4     // OV: столбик дисков залезает на плату на эти пиксели
 	miniK     = 0.504 // K: масштаб накопителей (0.84 макета × 0.6 — общий масштаб)
 )
 
@@ -267,7 +267,8 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	}
 	L.m2H = m2H
 
-	// Ряд SATA и прочих: за правой границей платы, бок о бок.
+	// Столбик SATA и прочих: за правой границей платы, один под другим:
+	// ширина — у самого широкого, высота — сумма с зазорами DG.
 	sataW, sataH := 0.0, 0.0
 	nSata := 0
 	for _, kind := range c.Drives {
@@ -276,17 +277,18 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 			continue
 		}
 		nSata++
-		sataW += w
-		if h > sataH {
-			sataH = h
+		sataH += h
+		if w > sataW {
+			sataW = w
 		}
 	}
-	if nSata > 0 {
-		sataW += float64(nSata-1) * miniDG
+	if nSata > 1 {
+		sataH += float64(nSata-1) * miniDG
 	}
 	L.sataW, L.sataH = sataW, sataH
 
-	L.botH = max(float64(miniHMIN), gpuH)
+	// Низ платы — под самый высокий столбик: видеокарт или накопителей.
+	L.botH = max(float64(miniHMIN), gpuH, sataH)
 
 	// Высота платы: верхняя зона, полоса M.2 (с зазорами MG до и после),
 	// низ. Ширина платы — максимум из верхней зоны, столбика видеокарт и
@@ -313,7 +315,7 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	boardW := L.inner + 2*miniP
 	L.W = boardW
 	if sataW > 0 {
-		L.W = boardW + miniZG + round(sataW)
+		L.W = boardW - miniOV + round(sataW)
 	}
 	return L
 }
@@ -460,30 +462,29 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 		x += w + miniDG
 	}
 
-	// Ряд SATA и прочих: за правой границей платы, по вертикали — по
-	// центру холста.
+	// Столбик SATA и прочих: у правого края платы, слегка залезая на
+	// плату (OV); один под другим, сверху — на линии столбика видеокарт.
 	if L.sataW > 0 {
-		sataX := float64(boardW + miniZG)
-		sataY := (float64(L.H) - L.sataH) / 2
-		x := sataX
+		sataX := float64(boardW - miniOV)
+		yy := yB
 		for _, kind := range c.Drives {
 			w, h := driveSize(kind)
 			if kind == "nvme" || h <= 0 {
 				continue
 			}
-			yy := sataY + (L.sataH-h)/2 // разной высоты — по центру ряда
+			x := sataX // левый край у всех: ssd вровень с hdd
 			cv.frame(x, yy, w, h, bright)
 			ch, cy := 0.0, 0.0
 			if kind == "ssd" {
 				ch = max(2, h*.45)
 				cy = yy + (h-ch)/2
 			} else {
-				ch = miniK * 5
-				cy = yy + h - ch - miniK*3
+				ch = miniK * 7.5
+				cy = yy + h - ch - miniK*4.5
 			}
-			cv.fill(x+miniK*8, cy, miniK*21, ch, detail)
-			cv.fill(x+miniK*33, cy, miniK*12.5, ch, detail)
-			x += w + miniDG
+			cv.fill(x+miniK*12, cy, miniK*31.5, ch, detail)
+			cv.fill(x+miniK*49.5, cy, miniK*18.75, ch, detail)
+			yy += h + miniDG
 		}
 	}
 
@@ -514,15 +515,16 @@ func miniPNG(c MiniConfig, pal theme.Palette, w, h int) []byte {
 	return out.Bytes()
 }
 
-// driveSize — размеры накопителя в пикселях (строки 132–134 макета, ×K).
+// driveSize — размеры накопителя в пикселях (строки 132–134 макета, ×K);
+// ssd и hdd на 50% больше макета — решение автора 2026-12-10.
 func driveSize(kind string) (w, h float64) {
 	switch kind {
 	case "nvme":
 		return 80 * miniK, 22 * miniK
 	case "ssd":
-		return 70 * miniK, 7 * miniK
+		return 105 * miniK, 10.5 * miniK
 	case "hdd":
-		return 102 * miniK, 26 * miniK
+		return 153 * miniK, 39 * miniK
 	}
 	return 0, 0
 }
