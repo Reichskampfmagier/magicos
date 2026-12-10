@@ -79,6 +79,7 @@ type model struct {
 	mini      MiniConfig // конфигурация миниатюры: флаг -md или кэш помощника
 	miniGiven bool       // флаг задан: сводка кэша её не перекрывает
 	window    bool       // своё окно (--window): рамка, вкладки в её линии
+	fitted    bool       // окно уже подогнано под сводку (fitWindow)
 }
 
 func newModel(mini MiniConfig, miniGiven bool) model {
@@ -219,6 +220,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.rows[i].vals = vals
 				m.rows[i].keys = rowKeys(m.cols[i], len(vals))
 			}
+		}
+		// Окно — по размеру сводки, один раз, когда данные пришли:
+		// дальше значения меняются, но окно не дёргается.
+		if m.window && !m.fitted && m.width > 0 {
+			m.fitted = true
+			return m, tea.Batch(m.refresh(), m.fitWindow())
 		}
 		return m, m.refresh()
 
@@ -766,11 +773,20 @@ func (m model) seraphimLines() ([]string, int) {
 func (m model) miniGeom() (p miniPlaced, s float64, key string) {
 	cw, ch := cellSize()
 	maxCols := logo.SeraphimCols(m.seraphimRows(), cw, ch)
-	w, h := m.area() // терминал или место внутри рамки окна
-	if w > 0 {
-		maxCols = min(maxCols, w-2*miniMARG)
+	// Место — терминал минус отступы miniMARG от краёв, а в окне — место
+	// внутри рамки: отступы там уже есть (рамка, воздух, windowPad).
+	w, h := m.area()
+	if !m.window {
+		w, h = w-2*miniMARG, h-2*miniMARG
+	} else {
+		// В окне миниатюра не выше сводки: окно — по высоте вкладки
+		// system, и на ней не остаётся пустот сверху и снизу.
+		h = min(h, m.seraphimRows())
 	}
-	p, s = miniGeomFor(m.mini, maxCols, h-2*miniMARG, cw, ch)
+	if m.width > 0 {
+		maxCols = min(maxCols, w)
+	}
+	p, s = miniGeomFor(m.mini, maxCols, h, cw, ch)
 	if p.cols <= 0 {
 		return miniPlaced{}, 0, ""
 	}

@@ -31,9 +31,45 @@ func seraphimImage() image.Image {
 		if err != nil {
 			panic("logo: seraphim.png: " + err.Error())
 		}
-		seraphimOnce.src = img
+		seraphimOnce.src = cropBackground(img)
 	})
 	return seraphimOnce.src
+}
+
+// bgKeep — сколько пикселей фона макета оставить вокруг рисунка при
+// обрезке: угол картинки остаётся фоном (по нему clearBackground узнаёт
+// фон), а после даунскейла угловая клетка не захватывает рисунок.
+const bgKeep = 4
+
+// cropBackground — картинка без полей фона макета вокруг рисунка (решение
+// автора 2026-12-10: в окне superfetch поля давали пустоты у рамки).
+// Фон — цвет угла, рисунок — всё, что дальше от него, чем bgTol; вокруг
+// рисунка остаётся bgKeep пикселей фона.
+func cropBackground(img image.Image) image.Image {
+	sub, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return img
+	}
+	b := img.Bounds()
+	br, bg, bb, _ := img.At(b.Min.X, b.Min.Y).RGBA()
+	far := func(x, y int) bool {
+		r, g, bl, _ := img.At(x, y).RGBA()
+		return max3(abs(int(r>>8)-int(br>>8)), abs(int(g>>8)-int(bg>>8)), abs(int(bl>>8)-int(bb>>8))) > bgTol
+	}
+	art := image.Rectangle{}
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if far(x, y) {
+				art = art.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	if art.Empty() {
+		return img
+	}
+	return sub.SubImage(art.Inset(-bgKeep).Intersect(b))
 }
 
 // SeraphimSize — размеры холста серафима в пикселях: под них вызывающий

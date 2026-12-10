@@ -68,3 +68,57 @@ func TestWindowUnitSize(t *testing.T) {
 		t.Errorf("%s: окно не %s или не superfetch --window", WindowUnit, AppID)
 	}
 }
+
+// TestWindowFitSize — окно по размеру сводки (fitSize): тело целиком
+// влезает, слева от него — ровно рамка и отступ windowPad, сверху и снизу
+// — сразу рамка, без пустот; миниатюра не выше сводки.
+func TestWindowFitSize(t *testing.T) {
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	defer func(f func() (int, int)) { cellSize = f }(cellSize)
+	cellSize = func() (int, int) { return 9, 18 }
+	m := newModel(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(1), Drives: []string{"nvme"}}, true)
+	m.window = true
+	mm, cmd := m.Update(tea.WindowSizeMsg{Width: WindowCols, Height: WindowRows})
+	m = drain(mm.(model), cmd)
+	cols, rows := m.fitSize()
+	bw, bh := m.bodySize()
+	mm, cmd = m.Update(tea.WindowSizeMsg{Width: cols, Height: rows})
+	m = drain(mm.(model), cmd)
+	if gotW, gotH := m.bodySize(); gotW != bw || gotH != bh {
+		t.Errorf("по размеру окна тело стало %dx%d, было %dx%d", gotW, gotH, bw, bh)
+	}
+	view := func(tab int) []string {
+		m.tab = tab
+		lines := strings.Split(m.View().Content, "\n")
+		if len(lines) != rows {
+			t.Fatalf("вкладка %d: %d строк, надо %d", tab, len(lines), rows)
+		}
+		return lines
+	}
+	inner := func(l string) string { return strings.TrimSuffix(strings.TrimPrefix(ansi.Strip(l), "│"), "│") }
+
+	// Вкладка system: серафим во всю высоту тела — первая непустая
+	// строка начинается сразу после рамки и отступа.
+	for _, l := range view(0)[1 : rows-1] {
+		if in := inner(l); strings.TrimSpace(in) != "" {
+			if lead := len(in) - len(strings.TrimLeft(in, " ")); lead != windowPad {
+				t.Errorf("слева от тела %d пробелов, надо %d: %q", lead, windowPad, in)
+			}
+			break
+		}
+	}
+
+	// Окно — по более высокой вкладке: на ней под верхней линией и над
+	// нижней сразу тело, пустых строк нет.
+	m.tab = 1
+	tall := 0
+	if len(m.bodyLines(0)) == bh {
+		tall = 1
+	}
+	lines := view(tall)
+	for _, i := range []int{1, rows - 2} {
+		if strings.TrimSpace(inner(lines[i])) == "" {
+			t.Errorf("вкладка %d: строка %d пустая — пустота у рамки", tall, i)
+		}
+	}
+}

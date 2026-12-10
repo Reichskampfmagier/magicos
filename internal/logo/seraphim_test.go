@@ -38,8 +38,18 @@ func TestSeraphimTransparent(t *testing.T) {
 			t.Errorf("угол %v: альфа %x, фон не прозрачен", p, a)
 		}
 	}
-	if _, _, _, a := img.At(b.Dx()/2, b.Dy()/2).RGBA(); a == 0 {
-		t.Errorf("середина (глаз): прозрачна")
+	// Глаз в середине: зрачок того же тёмного цвета, что и фон, поэтому
+	// смотрим не одну точку, а середину целиком — радужка непрозрачна.
+	eye := 0
+	for y := b.Dy() * 2 / 5; y < b.Dy()*3/5; y++ {
+		for x := b.Dx() * 2 / 5; x < b.Dx()*3/5; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a != 0 {
+				eye++
+			}
+		}
+	}
+	if eye == 0 {
+		t.Errorf("середина (глаз): прозрачна целиком")
 	}
 	var opaque, total int
 	for y := 0; y < b.Dy(); y++ {
@@ -67,5 +77,37 @@ func TestSeraphimCols(t *testing.T) {
 	want := float64(sw) / float64(sh)
 	if math.Abs(got-want)/want > 0.15 {
 		t.Errorf("аспект блока %.2f, холста %.2f", got, want)
+	}
+}
+
+// Поля фона макета обрезаны: вокруг рисунка — только bgKeep пикселей
+// фона, холст меньше исходного PNG.
+func TestSeraphimCropped(t *testing.T) {
+	src := seraphimImage()
+	b := src.Bounds()
+	br, bg, bb, _ := src.At(b.Min.X, b.Min.Y).RGBA()
+	far := func(x, y int) bool {
+		r, g, bl, _ := src.At(x, y).RGBA()
+		return max3(abs(int(r>>8)-int(br>>8)), abs(int(g>>8)-int(bg>>8)), abs(int(bl>>8)-int(bb>>8))) > bgTol
+	}
+	edge := func(n int, at func(i int) (int, int)) bool { // рисунок в n пикселях от края
+		for i := 0; i < n; i++ {
+			if x, y := at(i); far(x, y) {
+				return true
+			}
+		}
+		return false
+	}
+	// На глубине bgKeep от каждого края рисунок уже есть.
+	sides := map[string]bool{
+		"left":   edge(b.Dy(), func(i int) (int, int) { return b.Min.X + bgKeep, b.Min.Y + i }),
+		"right":  edge(b.Dy(), func(i int) (int, int) { return b.Max.X - 1 - bgKeep, b.Min.Y + i }),
+		"top":    edge(b.Dx(), func(i int) (int, int) { return b.Min.X + i, b.Min.Y + bgKeep }),
+		"bottom": edge(b.Dx(), func(i int) (int, int) { return b.Min.X + i, b.Max.Y - 1 - bgKeep }),
+	}
+	for side, ok := range sides {
+		if !ok {
+			t.Errorf("%s: поле фона шире %d пикселей", side, bgKeep)
+		}
 	}
 }
