@@ -56,7 +56,54 @@ const (
 	miniOV    = 4     // OV: столбик дисков залезает на плату на эти пиксели
 	miniMARG  = 2     // MARG: отступ миниатюры от краёв окна при сжатии, в клетках
 	miniK     = 0.504 // K: масштаб накопителей (0.84 макета × 0.6 — общий масштаб)
+	miniHR    = 2     // HR: радиус крепёжного отверстия: влезает в самый узкий зазор (MG)
 )
+
+// miniHole — центр крепёжного отверстия на плате, в пикселях макета.
+type miniHole struct{ x, y float64 }
+
+// holeCols — колонки крепёжных отверстий по форм-фактору, доли ширины
+// платы от заднего края (левого, с разъёмами) до переднего (решение
+// автора 2026-12-11: у каждого форм-фактора свои). Плата на один сокет —
+// ATX (244 мм: колонки на 6, 157 и 238 мм), на два — E-ATX / SSI-EEB
+// (330 мм: колонки ATX и ещё одна у переднего края), на три и четыре —
+// SSI-MEB (418 мм, колонки реже). Крайние колонки — посередине поля платы
+// miniP, у самого края.
+func holeCols(sockets int) []float64 {
+	switch {
+	case sockets >= 3:
+		return []float64{0, 0.37, 0.57, 1}
+	case sockets == 2:
+		return []float64{0, 0.48, 0.72, 1}
+	default:
+		return []float64{0, 0.64, 1}
+	}
+}
+
+// miniHoles — крепёжные отверстия платы. Колонки — по форм-фактору
+// (holeCols), ряды — по свободным полосам платы, где нет деталей: поле у
+// верхнего края, зазор между рядами сокетов (на три-четыре сокета), зазор
+// под верхней зоной и поле у нижнего края. Поэтому у платы на один сокет
+// 3×3 отверстия, на два — 4×3, на три-четыре — 4×4, и ни одно не ложится
+// на деталь.
+func miniHoles(c MiniConfig, L miniLayout) []miniHole {
+	boardW := float64(L.inner + 2*miniP)
+	edge := float64(miniP) / 2
+	rows := []float64{edge}
+	if L.rows > 1 {
+		rows = append(rows, float64(miniP+L.rowH)+miniRG/2.0)
+	}
+	gapTop, _ := L.gaps()
+	rows = append(rows, float64(miniP+L.topH)+gapTop/2, float64(L.H)-edge)
+	var out []miniHole
+	for _, y := range rows {
+		for _, f := range holeCols(c.Sockets) {
+			x := edge + f*(boardW-2*edge)
+			out = append(out, miniHole{x, y})
+		}
+	}
+	return out
+}
 
 // gpuSize — класс дискретной видеокарты по дефолтному потреблению
 // (решение автора): большая — от 200 W, средняя — от 100 W, маленькая —
@@ -406,6 +453,12 @@ func miniImage(c MiniConfig, pal theme.Palette, s float64) *image.RGBA {
 	// шире платы, поэтому рамка платы не на всю ширину холста.
 	cv.frame(0, 0, float64(boardW), float64(L.H), quiet)
 
+	// Крепёжные отверстия — тем же тусклым, что рамка платы: они часть
+	// платы, а не деталь.
+	for _, h := range miniHoles(c, L) {
+		cv.ring(h.x, h.y, miniHR, quiet)
+	}
+
 	// Зоны (сокеты, полоса M.2, столбик видеокарт) рамок не имеют
 	// (решение автора 2026-12-10): детали подписаны, зоны видны по ним.
 
@@ -642,6 +695,24 @@ func (cv miniCanvas) dashed(x, y, w, h float64, col color.Color) {
 	for py := y1 - 2; py > y0; py-- { // лево
 		if dash() {
 			cv.img.Set(x0, py, col)
+		}
+	}
+}
+
+// ring — кольцо 1px с центром (x, y) и радиусом r; при малом масштабе —
+// точка.
+func (cv miniCanvas) ring(x, y, r float64, col color.Color) {
+	cx, cy, R := x*cv.s, y*cv.s, r*cv.s
+	if R < 1 {
+		cv.img.Set(round(cx), round(cy), col)
+		return
+	}
+	for py := int(math.Floor(cy - R - 1)); py <= int(math.Ceil(cy+R+1)); py++ {
+		for px := int(math.Floor(cx - R - 1)); px <= int(math.Ceil(cx+R+1)); px++ {
+			d := math.Hypot(float64(px)+.5-cx, float64(py)+.5-cy)
+			if math.Abs(d-R) < .5 {
+				cv.img.Set(px, py, col)
+			}
 		}
 	}
 }

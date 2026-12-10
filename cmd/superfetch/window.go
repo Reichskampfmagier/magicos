@@ -1,8 +1,9 @@
 package main
 
-// window.go — оконная форма superfetch (--window), как у volume и wifi:
-// своё плавающее окно kitty (служба magicos-superfetch, sway ставит его в
-// центр), тело — то же, что в строчной форме, в рамке theme.Panel:
+// window.go — оконная форма superfetch (--window): своё плавающее окно
+// kitty (его открывает лаунчер, magicos-superfetch.desktop; в отличие от
+// volume и wifi окон может быть несколько, sway ставит их в центр), тело —
+// то же, что в строчной форме, в рамке theme.Panel:
 //
 //	┌─ ¹system ─ ²hardware ────────────────────────────────────────┐
 //	│                                                              │
@@ -38,15 +39,12 @@ import (
 	"magicos/internal/theme"
 )
 
-// Размер окна в знаках: его задаёт служба magicos-superfetch
-// (TestWindowFits, TestWindowUnitSize).
+// Стартовый размер окна в знаках: его задаёт magicos-superfetch.desktop
+// (TestWindowFits, TestWindowDesktopSize).
 const (
 	WindowCols = 124 // как у окон volume и wifi
 	WindowRows = 24
 )
-
-// WindowUnit — служба systemd пользователя с окном: через неё окно одно.
-const WindowUnit = "magicos-superfetch.service"
 
 // AppID — app_id окна в sway (kitty --class): по нему sway ставит окно.
 const AppID = "magicos-superfetch"
@@ -55,8 +53,8 @@ const AppID = "magicos-superfetch"
 // пустот у рамки (решение автора 2026-12-10).
 const windowPad = 1
 
-// windowSize — размер окна в знаках: пока терминал не сообщил — размер
-// из службы.
+// windowSize — размер окна в знаках: пока терминал не сообщил — стартовый
+// из magicos-superfetch.desktop.
 func (m model) windowSize() (int, int) {
 	if m.width <= 0 || m.height <= 0 {
 		return WindowCols, WindowRows
@@ -81,11 +79,12 @@ func (m model) windowView() string {
 	w, h := m.windowSize()
 	iw, ih := w-2, max(h-2, 0)
 	aw, _ := m.area()
-	body := m.bodyLines(aw)
 
 	// Место тела — общее для обеих вкладок (bodySize): столбик при
-	// переключении не прыгает.
+	// переключении не прыгает, миниатюра — посередине этого места.
 	bw, bh := m.bodySize()
+	m.span = bh
+	body := m.bodyLines(aw)
 	padX := max((iw-bw)/2, windowPad)
 	padY := max((ih-bh)/2, 0) // без воздуха сверху и снизу (решение автора 2026-12-10)
 
@@ -112,15 +111,6 @@ func (m model) windowView() string {
 		label = " " + st.Hint.Render(hint) + " "
 	}
 	return st.Panel(w, tabs, rows, st.FrameLabel(iw, label))
-}
-
-// toggle — окно открыто — закрыть (остановить его службу), нет — открыть.
-func toggle() error {
-	if exec.Command("systemctl", "--user", "is-active", "--quiet", WindowUnit).Run() == nil {
-		return exec.Command("systemctl", "--user", "stop", WindowUnit).Run()
-	}
-	exec.Command("systemctl", "--user", "reset-failed", WindowUnit).Run() // после неудачных запусков
-	return exec.Command("systemctl", "--user", "start", WindowUnit).Run()
 }
 
 // bodySize — место тела в знаках: самая широкая строка и самая высокая

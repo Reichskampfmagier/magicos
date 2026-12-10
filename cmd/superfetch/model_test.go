@@ -608,3 +608,12 @@ func TestDiskZone(t *testing.T) {
 		}
 	}
 }
+
+// TestFormatHz — частота монитора округляется до целых герц.
+func TestFormatHz(t *testing.T) {
+	for in, want := range map[int64]string{0: "", 60000: "60 Hz", 59950: "60 Hz", 179998: "180 Hz", 143856: "144 Hz", 100000: "100 Hz"} {
+		if got := formatHz(in); got != want {
+			t.Errorf("formatHz(%d) = %q, надо %q", in, got, want)
+		}
+	}
+}

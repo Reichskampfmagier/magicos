@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// TestWindowFits — окно ровно заполняет размер службы на обеих вкладках:
+// TestWindowFits — окно ровно заполняет стартовый размер на обеих вкладках:
 // столько строк и такой ширины, сколько знаков у окна; рамка по краям,
 // вкладки — в верхней линии.
 func TestWindowFits(t *testing.T) {
@@ -51,21 +51,22 @@ func TestWindowFits(t *testing.T) {
 	}
 }
 
-// TestWindowUnitSize — размер окна в службе — тот, под который рисуется
-// окно.
-func TestWindowUnitSize(t *testing.T) {
-	b, err := os.ReadFile("../../dist/systemd/user/" + WindowUnit)
+// TestWindowDesktopSize — стартовый размер окна в magicos-superfetch.desktop
+// — тот, под который рисуется окно.
+func TestWindowDesktopSize(t *testing.T) {
+	const desktop = "magicos-superfetch.desktop"
+	b, err := os.ReadFile("../../dist/applications/" + desktop)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]int{"initial_window_width": WindowCols, "initial_window_height": WindowRows} {
 		m := regexp.MustCompile(key + `=(\d+)c`).FindSubmatch(b)
 		if m == nil || string(m[1]) != strconv.Itoa(want) {
-			t.Errorf("%s в %s: %q, надо %d", key, WindowUnit, m, want)
+			t.Errorf("%s в %s: %q, надо %d", key, desktop, m, want)
 		}
 	}
-	if !strings.Contains(string(b), "--class "+AppID) || !strings.Contains(string(b), "/usr/bin/superfetch --window") {
-		t.Errorf("%s: окно не %s или не superfetch --window", WindowUnit, AppID)
+	if !strings.Contains(string(b), "--class "+AppID) || !strings.Contains(string(b), " superfetch --window") {
+		t.Errorf("%s: окно не %s или не superfetch --window", desktop, AppID)
 	}
 }
 

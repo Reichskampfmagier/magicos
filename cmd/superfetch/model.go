@@ -79,6 +79,7 @@ type model struct {
 	mini      MiniConfig // конфигурация миниатюры: флаг -md или кэш помощника
 	miniGiven bool       // флаг задан: сводка кэша её не перекрывает
 	window    bool       // своё окно (--window): рамка, вкладки в её линии
+	span      int        // высота места тела в окне: миниатюра — по его середине
 	fitted    bool       // окно уже подогнано под сводку (fitWindow)
 }
 
@@ -416,9 +417,15 @@ func (m model) bodyLines(limit int) []string {
 		// выше миниатюры — миниатюру опускаем на половину разницы;
 		// миниатюра выше (или её нет — узкое окно, нет картинок) —
 		// столбик с верха, как раньше.
-		top := 0
+		// В окне миниатюра — посередине места тела (span) по вертикали
+		// (решение автора 2026-12-11): столбик бывает ниже места, и
+		// тогда она не съезжает вверх вслед за ним.
+		top, h := 0, len(right)
+		if m.window {
+			h = max(h, m.span)
+		}
 		if len(lines) > 0 {
-			top = max((len(right)-len(lines))/2, 0)
+			top = max((h-len(lines))/2, 0)
 		}
 		for i := 0; i < max(len(right), len(lines)+top); i++ {
 			// Левый отступ — как у строк system: место [0, aw) занимает
@@ -485,7 +492,12 @@ func (m model) systemLines(aw int) []string {
 				where = append(where, v)
 			}
 		}
-		right := st.Row.Render(strings.Join(where, " · "))
+		// Справа — ключ «operating system:», как у строк столбика, и
+		// система · архитектура (решение автора 2026-12-11).
+		right := ""
+		if len(where) > 0 {
+			right = keyStyle.Render("operating system:") + " " + st.Row.Render(strings.Join(where, " · "))
+		}
 		switch {
 		case right == "":
 			out = append(out, left)

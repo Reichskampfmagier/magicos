@@ -407,3 +407,23 @@ func TestRandomMini(t *testing.T) {
 		}
 	}
 }
+
+// TestMiniHoles — крепёжные отверстия по форм-фактору: ATX на один сокет
+// — 3×3, E-ATX на два — 4×3, MEB на три-четыре — 4×4; все внутри платы,
+// не задевая её рамку.
+func TestMiniHoles(t *testing.T) {
+	for sockets, want := range map[int]int{1: 9, 2: 12, 3: 16, 4: 16} {
+		c := MiniConfig{Sockets: sockets, Slots: 8, Sticks: 4, GPUs: gpuSizes(1), Drives: []string{"nvme", "hdd"}}
+		L := miniLayoutOf(c)
+		holes := miniHoles(c, L)
+		if len(holes) != want {
+			t.Errorf("%d сокет(а): %d отверстий, надо %d", sockets, len(holes), want)
+		}
+		boardW := float64(L.inner + 2*miniP)
+		for _, h := range holes {
+			if h.x-miniHR <= 1 || h.x+miniHR >= boardW-1 || h.y-miniHR <= 1 || h.y+miniHR >= float64(L.H)-1 {
+				t.Errorf("%d сокет(а): отверстие (%.1f, %.1f) задевает край платы", sockets, h.x, h.y)
+			}
+		}
+	}
+}

@@ -1093,15 +1093,13 @@ func display() []string {
 	return rows
 }
 
-// formatHz — частота из миллигерц: 60000 → «60 Hz», 59950 → «59.95 Hz».
+// formatHz — частота из миллигерц, округлённая до целых герц (решение
+// автора 2026-12-11): 60000 → «60 Hz», 179998 → «180 Hz».
 func formatHz(mhz int64) string {
 	if mhz <= 0 {
 		return ""
 	}
-	s := strconv.FormatFloat(float64(mhz)/1000, 'f', 3, 64)
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimSuffix(s, ".")
-	return s + " Hz"
+	return strconv.FormatInt((mhz+500)/1000, 10) + " Hz"
 }
 
 func battery() []string {
