@@ -84,9 +84,14 @@ func newModel(mini MiniConfig, miniGiven bool) model {
 	// (встроенные в процессор в миниатюре не рисуются — это не карта на
 	// плате, решение автора; в столбике gpu: строка их не теряет). Сокёты,
 	// слоты и планки — из флага -md, а без флага — из кэша помощника (на
-	// сокет).
-	m.mini.GPUs = discreteGPUs()
-	m.mini.Drives = driveKinds()
+	// сокет). Железо в конфиге перекрывает систему: случайная сборка
+	// (-md без значения) приносит своё.
+	if len(m.mini.GPUs) == 0 {
+		m.mini.GPUs = discreteGPUs()
+	}
+	if len(m.mini.Drives) == 0 {
+		m.mini.Drives = driveKinds()
+	}
 	if !miniGiven {
 		m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
 	}

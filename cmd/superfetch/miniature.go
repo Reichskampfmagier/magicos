@@ -24,6 +24,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"math/rand"
 	"strings"
 
 	"magicos/internal/theme"
@@ -165,6 +166,44 @@ func mdNames() string {
 		names[i] = p.name
 	}
 	return strings.Join(names, "-")
+}
+
+// stripBareMD — одиночный «-md» (или «--md», «-md=», «--md=») среди
+// аргументов: флаг без значения — случайная сборка. Пакет flag на одиночном
+// флаге падает («flag needs an argument»), поэтому токен вырезается до
+// парсинга. Возвращает остальные аргументы и признак случайного режима.
+func stripBareMD(args []string) ([]string, bool) {
+	rest := make([]string, 0, len(args))
+	random := false
+	for _, a := range args {
+		switch a {
+		case "-md", "--md", "-md=", "--md=":
+			random = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, random
+}
+
+// randomMini — случайная сборка для -md без значения: сокёты, слоты,
+// планки, карты и накопители — случайные. Границы правдоподобные: до четырёх
+// сокетов (раскладка — сетка 2×2), слоты чётные от 2 до 12, планок не
+// больше слотов, карт до трёх, накопителей до четырёх.
+func randomMini() MiniConfig {
+	c := MiniConfig{
+		Sockets: 1 + rand.Intn(4),
+		Slots:   []int{2, 4, 6, 8, 12}[rand.Intn(5)],
+	}
+	c.Sticks = rand.Intn(c.Slots + 1)
+	for n := rand.Intn(4); n > 0; n-- {
+		c.GPUs = append(c.GPUs, gpuSize(rand.Intn(int(gpuBig)+1)))
+	}
+	kinds := []string{"nvme", "ssd", "hdd"}
+	for n := rand.Intn(5); n > 0; n-- {
+		c.Drives = append(c.Drives, kinds[rand.Intn(len(kinds))])
+	}
+	return c
 }
 
 // miniLayout — раскладка миниатюры: все промежуточные размеры. Ею

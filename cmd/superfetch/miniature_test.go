@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"reflect"
 	"testing"
 
 	"magicos/internal/theme"
@@ -292,5 +293,67 @@ func TestParseMD(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStripBareMD — одиночный -md среди аргументов — случайный режим:
+// токен вырезается, остальные аргументы остаются как есть.
+func TestStripBareMD(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		want   []string
+		random bool
+	}{
+		{nil, []string{}, false},
+		{[]string{"-md"}, []string{}, true},
+		{[]string{"--md"}, []string{}, true},
+		{[]string{"-md="}, []string{}, true},
+		{[]string{"-md=2-8-4"}, []string{"-md=2-8-4"}, false},
+		{[]string{"-tab", "-md", "x"}, []string{"-tab", "x"}, true},
+	} {
+		got, random := stripBareMD(tc.args)
+		if random != tc.random || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("stripBareMD(%v) = %v, %v; надо %v, %v", tc.args, got, random, tc.want, tc.random)
+		}
+	}
+}
+
+// TestRandomMini — случайная сборка в правдоподобных границах и рисуется.
+func TestRandomMini(t *testing.T) {
+	pal := theme.New(true).Palette
+	for i := 0; i < 200; i++ {
+		c := randomMini()
+		if c.Sockets < 1 || c.Sockets > 4 {
+			t.Fatalf("сокетов %d вне 1..4", c.Sockets)
+		}
+		switch c.Slots {
+		case 2, 4, 6, 8, 12:
+		default:
+			t.Fatalf("слоты %d не из набора", c.Slots)
+		}
+		if c.Sticks < 0 || c.Sticks > c.Slots {
+			t.Fatalf("планок %d больше слотов %d", c.Sticks, c.Slots)
+		}
+		if len(c.GPUs) > 3 {
+			t.Fatalf("карт %d больше 3", len(c.GPUs))
+		}
+		for _, g := range c.GPUs {
+			if g < gpuSmall || g > gpuBig {
+				t.Fatalf("класс %d вне маленькая..большая", g)
+			}
+		}
+		if len(c.Drives) > 4 {
+			t.Fatalf("накопителей %d больше 4", len(c.Drives))
+		}
+		for _, k := range c.Drives {
+			switch k {
+			case "nvme", "ssd", "hdd":
+			default:
+				t.Fatalf("неизвестный накопитель %q", k)
+			}
+		}
+		if _, err := png.Decode(bytes.NewReader(drawMiniature(c, pal))); err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
 	}
 }

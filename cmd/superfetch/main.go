@@ -14,14 +14,21 @@ import (
 )
 
 func main() {
-	md := flag.String("md", "", "miniature config: sockets-slots-sticks, one digit per parameter")
-	flag.Parse()
+	md := flag.String("md", "", "miniature config: sockets-slots-sticks, one digit per parameter; without a value — random build")
+	// Одиночный -md пакет flag не принимает (нужен аргумент), поэтому
+	// токен вырезается до парсинга: без значения — случайная сборка.
+	args, random := stripBareMD(os.Args[1:])
+	if err := flag.CommandLine.Parse(args); err != nil {
+		fail(err)
+	}
 	var mini MiniConfig
-	if err := parseMD(*md, &mini); err != nil {
+	if random {
+		mini = randomMini()
+	} else if err := parseMD(*md, &mini); err != nil {
 		fail(err)
 	}
 	// Без alt-screen: сводка рисуется прямо под командой.
-	if _, err := tea.NewProgram(newModel(mini, *md != "")).Run(); err != nil {
+	if _, err := tea.NewProgram(newModel(mini, *md != "" || random)).Run(); err != nil {
 		fail(err)
 	}
 }
