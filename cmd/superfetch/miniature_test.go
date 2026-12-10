@@ -9,8 +9,8 @@ import (
 	"magicos/internal/theme"
 )
 
-// gpuSizes — n карт одного класса (класс на геометрию пока не влияет:
-// иконки для классов придут отдельным шагом).
+// gpuSizes — n карт среднего класса: геометрия столбика зависит от
+// класса (gpuCell), хелпер фиксирует средний.
 func gpuSizes(n int) []gpuSize {
 	out := make([]gpuSize, n)
 	for i := range out {
@@ -42,6 +42,43 @@ func TestGpuSizeOf(t *testing.T) {
 	}
 }
 
+// TestMiniGPUClasses — силуэты из SVG автора (power-tiers.svg): большая
+// 522×117 со ступенькой, рёбрами и базой; средняя 344×88 то же;
+// маленькая — пластина 344×13 с язычком снизу. Столбик: yB=89, ячейки
+// 30+6, 23+6, 12.
+func TestMiniGPUClasses(t *testing.T) {
+	pal := theme.New(true).Palette
+	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{
+		Sockets: 1, Slots: 4, Sticks: 2,
+		GPUs: []gpuSize{gpuBig, gpuMedium, gpuSmall},
+	}, pal)))
+	if err != nil {
+		t.Fatalf("PNG не читается: %v", err)
+	}
+	detail, bright := rgba(pal.Gray[1]), rgba(pal.Gray[3])
+	clear := color.RGBA{}
+	at := func(x, y int) color.RGBA { return rgba(img.At(x, y)) }
+
+	for _, tc := range []struct {
+		x, y int
+		want color.RGBA
+	}{
+		// Большая (89..119): рёбра от ступеньки до базы; ступенька
+		// и база — detail.
+		{14, 100, detail}, {30, 96, detail}, {60, 113, detail},
+		// Средняя (125..147): рёбра слева; справа до правой ступеньки
+		// пусто, под ней — ступенька.
+		{14, 136, detail}, {80, 132, clear}, {80, 135, detail},
+		// Маленькая (пластина 154..156, язычок 157..165): рамки
+		// bright, внутри пусто.
+		{60, 154, bright}, {40, 157, bright}, {40, 161, clear},
+	} {
+		if got := at(tc.x, tc.y); got != tc.want {
+			t.Errorf("пиксель (%d,%d) = %v, надо %v", tc.x, tc.y, got, tc.want)
+		}
+	}
+}
+
 // TestMiniatureSize — размеры холста: ширина платы задаётся верхней зоной,
 // столбиком видеокарт, полосой M.2 или квадратом по высоте (1:1, когда
 // содержимого мало); ряд SATA за платой расширяет холст; высота — верхняя
@@ -58,7 +95,7 @@ func TestMiniatureSize(t *testing.T) {
 		{"2-8-4", MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, 232, 171},
 		{"3-8-4", MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, 262, 262},
 		{"4-12-8", MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 272, 262},
-		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(4)}, 197, 197},
+		{"4 видеокарты", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(4)}, 207, 207},
 		{"6 HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, Drives: []string{"hdd", "hdd", "hdd", "hdd", "hdd", "hdd"}}, 513, 171},
 		{"видеокарта + M.2 + HDD", MiniConfig{Sockets: 1, Slots: 4, Sticks: 2, GPUs: gpuSizes(1), Drives: []string{"nvme", "hdd"}}, 247, 182},
 	} {

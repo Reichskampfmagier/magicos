@@ -44,8 +44,7 @@ const (
 	miniBG    = 12    // BG: зазор между верхом и низом платы
 	miniBW    = 3     // BW: толщина планки
 	miniPITCH = 5     // PITCH: шаг планок
-	miniGL    = 134   // GL: длина видеокарты
-	miniGT    = 20    // GT: высота видеокарты
+	miniGL    = 134   // GL: длина большой видеокарты
 	miniGG    = 6     // GG: зазор между видеокартами
 	miniBR    = 2     // BR: толщина кронштейна видеокарты (слева)
 	miniZG    = 14    // ZG: зазор между зонами
@@ -58,8 +57,8 @@ const (
 
 // gpuSize — класс дискретной видеокарты по дефолтному потреблению
 // (решение автора): большая — от 200 W, средняя — от 100 W, маленькая —
-// до 100 W. Иконки для классов придут позже; пока класс только считается
-// и хранится — рисуются карты как прежде.
+// до 100 W. Класс задаёт силуэт карты в миниатюре (SVG автора,
+// power-tiers.svg): длина, высота и детали — оттуда.
 type gpuSize int
 
 const (
@@ -83,6 +82,39 @@ func gpuSizeOf(watts float64, ok bool) gpuSize {
 	default:
 		return gpuSmall
 	}
+}
+
+// gpuGeom — силуэт карты из SVG автора (power-tiers.svg). Числа —
+// координаты SVG, масштаб k=miniGL/522. Ступенька — линия кожуха (лево,
+// право и x перегиба), база — линия, до которой идут рёбра. У маленькой
+// карты пластина и язычок разъёма снизу (plugX/plugW/plugH), рёбер нет.
+type gpuGeom struct {
+	len, h                    float64
+	stepL, stepR, stepX, base float64
+	finX, finStep             float64
+	plugX, plugW, plugH       float64
+}
+
+func gpuGeomOf(g gpuSize) gpuGeom {
+	const k = miniGL / 522.0 // дробное деление: miniGL и 522 — целые константы
+	switch g {
+	case gpuBig: // 522×117, ступенька 29→39 на x=318, база 95, рёбра с шагом 32.6
+		return gpuGeom{522 * k, 117 * k, 29 * k, 39 * k, 318 * k, 95 * k, 16 * k, 32.6 * k, 0, 0, 0}
+	case gpuSmall: // пластина 344×13, язычок 142×34 снизу на x=46
+		return gpuGeom{344 * k, 13 * k, 0, 0, 0, 0, 0, 0, 46 * k, 142 * k, 34 * k}
+	default: // 344×88, ступенька 29→39 на x=117, база 66, рёбра с шагом 31
+		return gpuGeom{344 * k, 88 * k, 29 * k, 39 * k, 117 * k, 66 * k, 16 * k, 31 * k, 0, 0, 0}
+	}
+}
+
+// gpuCell — ячейка карты в столбике: высота карты; у маленькой —
+// пластина плюс язычок снизу.
+func gpuCell(g gpuSize) float64 {
+	s := gpuGeomOf(g)
+	if g == gpuSmall {
+		return s.h + s.plugH
+	}
+	return s.h
 }
 
 // MiniConfig — что рисовать. Три числа — конфигурация (цифры флага -md:
@@ -164,12 +196,18 @@ func miniLayoutOf(c MiniConfig) miniLayout {
 	}
 	L.topH = L.rows*L.rowH + (L.rows-1)*miniRG
 
-	// Столбик видеокарт: у левого края, под верхней зоной.
+	// Столбик видеокарт: у левого края, под верхней зоной. Высота — сумма
+	// ячеек классов (gpuCell) с зазорами GG между ними.
 	gpuColW := 0.0
 	gpuH := 0.0
 	if n := len(c.GPUs); n > 0 {
 		gpuColW = miniGL
-		gpuH = float64(n*miniGT + (n-1)*miniGG)
+		for i, g := range c.GPUs {
+			gpuH += gpuCell(g)
+			if i > 0 {
+				gpuH += miniGG
+			}
+		}
 	}
 
 	// Ряд M.2: nvme бок о бок полосой между верхней зоной и столбиком
@@ -336,16 +374,32 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 		}
 	}
 
-	// Столбик видеокарт: у левого края, под верхней зоной. Полоса GL×GT,
-	// кронштейн слева, рёбра каждые 3px. Класс карты (gpuSize) пока на
-	// рисунок не влияет: иконки для классов придут отдельным шагом.
-	for i := range c.GPUs {
-		yy := yB + float64(i)*(miniGT+miniGG)
-		cv.frame(miniP, yy, miniGL, miniGT, bright)
-		cv.fill(miniP-miniBR, yy-1, miniBR, miniGT+2, bright)
-		for fx := float64(miniP + 5); fx < float64(miniP+miniGL-4); fx += 3 {
-			cv.vline(fx, yy+2, yy+miniGT-2, detail)
+	// Столбик видеокарт: у левого края, под верхней зоной. Силуэт — из
+	// SVG автора (power-tiers.svg): длина и детали по классу, кронштейн
+	// — у всех.
+	yy := yB
+	for _, g := range c.GPUs {
+		s := gpuGeomOf(g)
+		cv.frame(miniP, yy, s.len, s.h, bright)
+		cv.fill(miniP-miniBR, yy-1, miniBR, s.h+2, bright) // кронштейн
+		if g == gpuSmall {
+			// Язычок разъёма под пластиной.
+			cv.frame(miniP+s.plugX, yy+s.h, s.plugW, s.plugH, bright)
+		} else {
+			// Ступенька кожуха и база рёбер; рёбра — от ступеньки до базы.
+			cv.fill(miniP+2, yy+s.stepL, s.stepX-2, 1, detail)
+			cv.fill(miniP+s.stepX, yy+s.stepL, 1, s.stepR-s.stepL+1, detail)
+			cv.fill(miniP+s.stepX, yy+s.stepR, s.len-s.stepX-2, 1, detail)
+			cv.fill(miniP+2, yy+s.base, s.len-4, 1, detail)
+			for fx := miniP + s.finX; fx < miniP+s.len-4; fx += s.finStep {
+				fy := s.stepL
+				if fx >= miniP+s.stepX {
+					fy = s.stepR
+				}
+				cv.vline(fx, yy+fy, yy+s.base, detail)
+			}
 		}
+		yy += gpuCell(g) + miniGG
 	}
 
 	// Полоса M.2: nvme бок о бок, у левого края, между верхней зоной и
