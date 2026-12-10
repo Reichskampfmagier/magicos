@@ -313,9 +313,18 @@ func (m model) View() tea.View {
 		lines, cols := m.miniBlock()
 		pad := max((aw-cols)/2, 0) // миниатюра в центре места [0, aw)
 		var right []string
+		// Черты между блоками — как в systemLines: на смене блока,
+		// не в начале и не в конце (конец занимает нижняя линия).
+		prevBlock := -1
 		for _, r := range m.rows {
-			if r.tab != 1 {
+			if r.tab != 1 || len(r.vals) == 0 {
 				continue
+			}
+			if b := hwBlock(r.keys[0]); b != prevBlock {
+				if prevBlock >= 0 {
+					right = append(right, st.FrameLine(ruleW))
+				}
+				prevBlock = b
 			}
 			for i, v := range r.vals {
 				key := r.keys[min(i, len(r.keys)-1)]
@@ -478,6 +487,26 @@ func (m model) systemLines(aw int) []string {
 	// Конечная черта столбика не рисуется: её место занимает линия
 	// подсказок (View) — иначе внизу были бы две черты подряд.
 	return out
+}
+
+// hwBlock — номер блока строки железа: черта ставится на смене блока
+// (решение автора). Блоки: 0 — плата (board, bios), 1 — cpu (cpu, cpu
+// freq, cpu temp), 2 — gpu, 3 — память (memory, dimm), 4 — диски
+// (drives). Неизвестный ключ — блок 0: черта перед первым блоком не
+// ставится, лишний разрыв не появится.
+func hwBlock(key string) int {
+	switch key {
+	case "cpu", "cpu freq", "cpu temp":
+		return 1
+	case "gpu":
+		return 2
+	case "memory", "dimm":
+		return 3
+	case "drives":
+		return 4
+	default:
+		return 0
+	}
 }
 
 // firstValues — первое значение каждого ряда вкладки system, по ключу.

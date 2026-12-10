@@ -246,6 +246,60 @@ func TestHardwareColumn(t *testing.T) {
 	}
 }
 
+// TestHardwareBlocks — черты между блоками вкладки hardware (решение
+// автора): плата, cpu, gpu, память, диски. Юнит-проверка hwBlock и мягкая
+// проверка кадра: если блоков с данными ≥ двух, в кадре есть черты между
+// ними (столько же или больше — máquina разная).
+func TestHardwareBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		want int
+	}{
+		{"board", 0}, {"bios", 0},
+		{"cpu", 1}, {"cpu freq", 1}, {"cpu temp", 1},
+		{"gpu", 2},
+		{"memory", 3}, {"dimm", 3},
+		{"drives", 4},
+		{"", 0},
+	} {
+		if got := hwBlock(tc.key); got != tc.want {
+			t.Errorf("hwBlock(%q) = %d, нужно %d", tc.key, got, tc.want)
+		}
+	}
+
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("TERM", "xterm") // тесты внутри kitty: картинки выключены
+	m := newModel(MiniConfig{}, false)
+	mm, _ := m.Update(tea.WindowSizeMsg{Width: 200})
+	m = mm.(model)
+	mm, cmd := m.Update(tickMsg(time.Now()))
+	m = drain(mm.(model), cmd)
+
+	// Сколько блоков вкладки hardware имеет данные.
+	blocks := map[int]bool{}
+	for _, r := range m.rows {
+		if r.tab == 1 && len(r.vals) > 0 {
+			blocks[hwBlock(r.keys[0])] = true
+		}
+	}
+	n := 0
+	for range blocks {
+		n++
+	}
+
+	mm, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = drain(mm.(model), cmd)
+	rules := 0
+	for _, line := range strings.Split(m.View().Content, "\n") {
+		if plain := strings.TrimSpace(ansi.Strip(line)); plain != "" && strings.Trim(plain, "─") == "" {
+			rules++
+		}
+	}
+	if n >= 2 && rules < n-1 {
+		t.Errorf("на вкладке hardware %d блоков с данными, но черт в кадре %d, нужно ≥ %d", n, rules, n-1)
+	}
+}
+
 // drain проигрывает команды доставки: tea.RawMsg уходит обратно в модель —
 // значит, картинки уже у терминала и заполнители в кадре настоящие.
 func drain(m model, cmd tea.Cmd) model {
