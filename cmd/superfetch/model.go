@@ -78,6 +78,7 @@ type model struct {
 	errAt     time.Time  // когда она появилась (показ errFor секунд)
 	mini      MiniConfig // конфигурация миниатюры: флаг -md или кэш помощника
 	miniGiven bool       // флаг задан: сводка кэша её не перекрывает
+	window    bool       // своё окно (--window): рамка, вкладки в её линии
 }
 
 func newModel(mini MiniConfig, miniGiven bool) model {
@@ -244,6 +245,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Sequence(tea.Raw(m.pics.Forget()+m.miniPics.Forget()), tea.Quit)
 		case "left", "right":
 			m.tab = (m.tab + 1) % 2 // ←→ — вкладки, по кругу
+		case "1", "2":
+			m.tab = int(theme.Key(msg)[0] - '1') // цифра вкладки: в окне она видна в её имени
 		}
 	}
 	return m, nil
@@ -255,13 +258,32 @@ func (m model) View() tea.View {
 		v.KeyboardEnhancements = theme.Keyboard
 		return v
 	}
+	var v tea.View
+	if m.window {
+		v = tea.NewView(m.windowView())
+		v.AltScreen = true // окно — целиком наше
+	} else {
+		v = tea.NewView(m.inlineView())
+	}
+	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
+	return v
+}
+
+// hints — подсказки клавиш: одинаковы в строчной форме и в окне.
+func (m model) hints() []theme.KeyHint {
+	return []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
+}
+
+// inlineView — строчная форма: верхняя линия с именем и вкладками, тело,
+// нижняя линия с подсказками, отступ снизу.
+func (m model) inlineView() string {
 	st := m.st
 
 	// Левый блок (серафим) и его ширина aw — отступ столбиков обеих
 	// вкладок: строки железа встают на тот же отступ, что и строки
 	// сводки (aw + два пробела). Ширина резервируется и до того, как
 	// картинка пришла: центральный столбик не сдвигается.
-	art, aw := m.seraphimLines()
+	_, aw := m.seraphimLines()
 	// Отступ столбика: линии (заголовок, подсказки, черты) начинаются
 	// там, где начинается текст, и не лезут до левой границы
 	// терминала — конец у них там, где заканчивается основной текст.
@@ -289,6 +311,41 @@ func (m model) View() tea.View {
 
 	var b strings.Builder
 	b.WriteString(top + "\n")
+	for _, l := range m.bodyLines(m.width) {
+		b.WriteString(l + "\n")
+	}
+	// Нижняя линия: подсказки клавиш внутри линии, как верхняя с
+	// заголовком, на том же отступе; она занимает место черты, что
+	// закрывала последний блок (иначе внизу были бы две черты подряд).
+	// Подстановка — как у верхней: сначала содержимое линии, отступ
+	// последним, иначе ширина считалась бы вместе с отступом и линия
+	// заканчивалась бы раньше остальных на aw+2.
+	hintText := st.Hint.Render(theme.HintLine(m.hints()))
+	// Пробелы вокруг текста — как у верхней линии и как в остальных
+	// утилитах («─ текст ─»): текст отделён от черт линии.
+	hintContent := st.FrameLine(1) + " " + hintText + " "
+	if ruleW > 0 {
+		hintContent += st.FrameLine(max(ruleW-3-lipgloss.Width(hintText), 0))
+	}
+	hintLine := indent + hintContent
+	if m.width > 0 {
+		hintLine = ansi.Truncate(hintLine, m.width, "…")
+	}
+	b.WriteString(hintLine)
+	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
+
+	return b.String()
+}
+
+// bodyLines — тело сводки без верхней и нижней линий: вкладка system
+// (серафим и столбик сводки) или hardware (миниатюра и столбик железа),
+// ниже — ошибка помощника. limit — ширина, по которую строки обрезаются
+// (0 — не обрезать). Одно и то же в строчной форме и в окне.
+func (m model) bodyLines(limit int) []string {
+	st := m.st
+	art, aw := m.seraphimLines()
+	ruleW := m.ruleWidth()
+	var out []string
 
 	// Ключ столбика — акцентом, значение ярче: одинаково на обеих
 	// вкладках (system — сводка, hardware — конфигурация пк).
@@ -314,10 +371,10 @@ func (m model) View() tea.View {
 				left = strings.Repeat(" ", aw)
 			}
 			s := left + "  " + center[i]
-			if m.width > 0 {
-				s = ansi.Truncate(s, m.width, "…")
+			if limit > 0 {
+				s = ansi.Truncate(s, limit, "…")
 			}
-			b.WriteString(s + "\n")
+			out = append(out, s)
 		}
 	} else {
 		// Вкладка hardware: миниатюра по центру пустого места слева
@@ -337,11 +394,11 @@ func (m model) View() tea.View {
 			if r.tab != 1 || len(r.vals) == 0 {
 				continue
 			}
-			if b := hwBlock(r.keys[0]); b != prevBlock {
+			if blk := hwBlock(r.keys[0]); blk != prevBlock {
 				if prevBlock >= 0 {
 					right = append(right, st.FrameLine(ruleW))
 				}
-				prevBlock = b
+				prevBlock = blk
 			}
 			for i, v := range r.vals {
 				key := r.keys[min(i, len(r.keys)-1)]
@@ -371,42 +428,19 @@ func (m model) View() tea.View {
 			if i < len(right) {
 				s += right[i]
 			}
-			if m.width > 0 {
-				s = ansi.Truncate(s, m.width, "…")
+			if limit > 0 {
+				s = ansi.Truncate(s, limit, "…")
 			}
-			b.WriteString(s + "\n")
+			out = append(out, s)
 		}
 	}
 
 	// Ошибка помощника — под сводкой, на одном отступе с ключами
 	// столбика обеих вкладок.
 	if m.err != "" && time.Since(m.errAt) < errFor {
-		b.WriteString(indent + st.Error.Render(theme.GlyphError+" "+m.err) + "\n")
+		out = append(out, strings.Repeat(" ", aw)+"  "+st.Error.Render(theme.GlyphError+" "+m.err))
 	}
-	// Нижняя линия: подсказки клавиш внутри линии, как верхняя с
-	// заголовком, на том же отступе; она занимает место черты, что
-	// закрывала последний блок (иначе внизу были бы две черты подряд).
-	// Подстановка — как у верхней: сначала содержимое линии, отступ
-	// последним, иначе ширина считалась бы вместе с отступом и линия
-	// заканчивалась бы раньше остальных на aw+2.
-	hints := []theme.KeyHint{{Key: "←→", Do: "tabs"}, {Key: "q", Do: "quit"}}
-	hintText := st.Hint.Render(theme.HintLine(hints))
-	// Пробелы вокруг текста — как у верхней линии и как в остальных
-	// утилитах («─ текст ─»): текст отделён от черт линии.
-	hintContent := st.FrameLine(1) + " " + hintText + " "
-	if ruleW > 0 {
-		hintContent += st.FrameLine(max(ruleW-3-lipgloss.Width(hintText), 0))
-	}
-	hintLine := indent + hintContent
-	if m.width > 0 {
-		hintLine = ansi.Truncate(hintLine, m.width, "…")
-	}
-	b.WriteString(hintLine)
-	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
-
-	v := tea.NewView(b.String())
-	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
-	return v
+	return out
 }
 
 // systemLines — столбик первой вкладки, блоками через черту (решение
@@ -732,10 +766,11 @@ func (m model) seraphimLines() ([]string, int) {
 func (m model) miniGeom() (p miniPlaced, s float64, key string) {
 	cw, ch := cellSize()
 	maxCols := logo.SeraphimCols(m.seraphimRows(), cw, ch)
-	if m.width > 0 {
-		maxCols = min(maxCols, m.width-2*miniMARG)
+	w, h := m.area() // терминал или место внутри рамки окна
+	if w > 0 {
+		maxCols = min(maxCols, w-2*miniMARG)
 	}
-	p, s = miniGeomFor(m.mini, maxCols, m.height-2*miniMARG, cw, ch)
+	p, s = miniGeomFor(m.mini, maxCols, h-2*miniMARG, cw, ch)
 	if p.cols <= 0 {
 		return miniPlaced{}, 0, ""
 	}

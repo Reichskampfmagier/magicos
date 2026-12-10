@@ -66,7 +66,7 @@ package() {
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
 	install -Dm755 "$srcdir/bin/map" "$pkgdir/usr/bin/map" # карта: данные и холсты — в XDG-папках пользователя
 	install -Dm755 "$srcdir/bin/volume" "$pkgdir/usr/bin/volume" # звук: окно — служба magicos-volume, win+shift+v
-	install -Dm755 "$srcdir/bin/superfetch" "$pkgdir/usr/bin/superfetch" # системная сводка
+	install -Dm755 "$srcdir/bin/superfetch" "$pkgdir/usr/bin/superfetch" # системная сводка: окно — служба magicos-superfetch
 	# Имя системы: на чистом Arch magicos.install кладёт этот файл в /etc/os-release (вместо ссылки на Arch).
 	install -Dm644 dist/os-release/os-release "$pkgdir/usr/share/magicos/os-release"
 	# Помощник superfetch: читает планки памяти (SMBIOS), запускается только
@@ -106,7 +106,7 @@ package() {
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
 	# История буфера обмена (win+v): службы magicos-clipboard (запись, cliphist) и magicos-clip (окно меню) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/clip" "$pkgdir/usr/bin/clip"
-	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume) — обычные .desktop-файлы: их видят лаунчер и другие меню.
+	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume, superfetch) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop
 
 	# Помощник wifi: читает пароль из /var/lib/iwd, запускается только
@@ -131,7 +131,7 @@ package() {
 	install -Dm644 dist/NetworkManager/conf.d/50-magicos-wifi.conf \
 		"$pkgdir/usr/lib/NetworkManager/conf.d/50-magicos-wifi.conf"
 
-	# clock и окна powermenu, wifi и volume, повтор и запись screenspy: службы пользователя, D-Bus, клавиши и правила sway.
+	# clock и окна powermenu, wifi, volume и superfetch, повтор и запись screenspy: службы пользователя, D-Bus, клавиши и правила sway.
 	install -Dm644 -t "$pkgdir/usr/lib/systemd/user" dist/systemd/user/*.service dist/systemd/user/*.target dist/systemd/user/*.timer
 	install -Dm644 -t "$pkgdir/usr/share/dbus-1/services" dist/dbus-1/services/*.service
 	install -Dm644 -t "$pkgdir/etc/sway/config.d" dist/sway/config.d/*.conf

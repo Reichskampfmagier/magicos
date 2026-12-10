@@ -1,0 +1,11 @@
+# superfetch MagicOS: своё окно magicos-superfetch (служба magicos-superfetch). Лаунчер запускает его, только когда
+# окна нет (id файла — app_id окна), поэтому --toggle здесь только открывает.
+[Desktop Entry]
+Type=Application
+Name=superfetch
+Comment=System summary and hardware
+Keywords=system;info;hardware;cpu;gpu;memory;ram;disks;neofetch;fastfetch;система;железо;процессор;видеокарта;память;диски;
+Exec=superfetch --toggle
+Terminal=false
+Categories=System;Monitor;
+X-MagicOS-Mode=full

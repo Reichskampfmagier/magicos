@@ -1,0 +1,10 @@
+# Окно superfetch MagicOS: терминал 124×24 со сводкой в рамке. Ширина — чтобы серафим и столбик сводки влезали
+# рядом, высота — чтобы под линией вкладок помещались сводка и миниатюра (размер проверяет TestWindowFits в
+# cmd/superfetch). Открывает и закрывает его superfetch --toggle. Окно одно: если оно уже открыто, повторный запуск
+# ничего не делает. Плавающим и по центру экрана его делает правило sway (/etc/sway/config.d/50-magicos-superfetch.conf).
+[Unit]
+Description=MagicOS superfetch window
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/kitty --class magicos-superfetch -o remember_window_size=no -o initial_window_width=124c -o initial_window_height=24c /usr/bin/superfetch --window
