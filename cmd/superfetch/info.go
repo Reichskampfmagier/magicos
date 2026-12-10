@@ -17,6 +17,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -805,6 +806,54 @@ func discreteGPUs() []gpuSize {
 		out = append(out, gpuSizeOf(w, ok))
 	}
 	return out
+}
+
+// integratedGPUs — встроенные в процессор видеокарты для миниатюры: по
+// номеру сокета на каждую. В миниатюре это не карта на плате, а подпись,
+// линия которой указывает на свой процессор. Одинаковые схлопываются,
+// только если стоят в одном сокете.
+func integratedGPUs() []int {
+	seen := map[string]bool{}
+	out := []int{}
+	for _, c := range gpuCards() {
+		if !integrated(c.path) {
+			continue
+		}
+		socket := gpuSocket(c.path)
+		if key := fmt.Sprintf("%s@%d", c.name, socket); !seen[key] {
+			seen[key] = true
+			out = append(out, socket)
+		}
+	}
+	return out
+}
+
+// gpuSocket — номер сокета (с нуля) встроенной видеокарты: NUMA-узел
+// устройства (numa_node) → пакет процессоров этого узла
+// (physical_package_id) → место пакета среди всех пакетов по возрастанию
+// (номера пакетов не обязаны идти подряд с нуля). Не узнать — узел -1, как
+// на машинах с одним узлом, — первый сокет.
+func gpuSocket(device string) int {
+	node, err := strconv.Atoi(strings.TrimSpace(readFile(device + "/numa_node")))
+	if err != nil || node < 0 {
+		return 0
+	}
+	ids := func(pattern string) []int {
+		files, _ := filepath.Glob(pattern)
+		var out []int
+		for _, f := range files {
+			if n, err := strconv.Atoi(strings.TrimSpace(readFile(f))); err == nil && !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	mine := ids(fmt.Sprintf("/sys/devices/system/node/node%d/cpu[0-9]*/topology/physical_package_id", node))
+	if len(mine) == 0 {
+		return 0
+	}
+	return max(slices.Index(ids("/sys/devices/system/cpu/cpu[0-9]*/topology/physical_package_id"), mine[0]), 0)
 }
 
 var (

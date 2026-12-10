@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/png"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,20 +82,24 @@ type model struct {
 
 func newModel(mini MiniConfig, miniGiven bool) model {
 	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID), miniPics: theme.NewPics(miniID), mini: mini, miniGiven: miniGiven}
-	// Железо миниатюры — из системы: накопители и дискретные видеокарты
-	// (встроенные в процессор в миниатюре не рисуются — это не карта на
-	// плате, решение автора; в столбике gpu: строка их не теряет). Сокёты,
-	// слоты и планки — из флага -md, а без флага — из кэша помощника (на
-	// сокет). Железо в конфиге перекрывает систему: случайная сборка
-	// (-md без значения) приносит своё.
+	// Железо миниатюры — из системы: накопители, дискретные видеокарты и
+	// встроенные (встроенная — не карта на плате, решение автора: только
+	// подпись, линия которой указывает на процессор). Сокёты, слоты,
+	// планки и их типы — из флага -md (типы тогда одинаковые), а без
+	// флага — из кэша помощника (на сокет). Железо в конфиге перекрывает
+	// систему: случайная сборка (-md без значения) приносит своё.
 	if len(m.mini.GPUs) == 0 {
 		m.mini.GPUs = discreteGPUs()
 	}
 	if len(m.mini.Drives) == 0 {
 		m.mini.Drives = driveKinds()
 	}
+	if m.mini.IGPUs == nil {
+		m.mini.IGPUs = integratedGPUs()
+	}
 	if !miniGiven {
 		m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
+		m.mini.RAM = cacheStickTypes()
 	}
 	m.cols = collectors()
 	m.rows = make([]row, len(m.cols))
@@ -221,6 +226,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err, m.errAt = "", time.Time{} // вышло — старая ошибка уходит
 			if !m.miniGiven {
 				m.mini.Sockets, m.mini.Slots, m.mini.Sticks = perSocket(cacheSummary())
+				m.mini.RAM = cacheStickTypes()
 			}
 			return m, m.collect() // строку планок обновляем сразу
 		}
@@ -677,10 +683,7 @@ func (m model) seraphimSpec() (theme.PicSpec, bool) {
 	if rows <= 0 || !theme.GraphicsOK() {
 		return theme.PicSpec{}, false
 	}
-	cw, ch := theme.CellSize()
-	if cw <= 0 || ch <= 0 {
-		cw, ch = 1, 2 // клетка примерно вдвое выше ширины
-	}
+	cw, ch := cellSize()
 	cols := logo.SeraphimCols(rows, cw, ch)
 	key := fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch)
 	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
@@ -688,6 +691,17 @@ func (m model) seraphimSpec() (theme.PicSpec, bool) {
 		png.Encode(&b, logo.Seraphim(cols, cw, rows, ch))
 		return b.Bytes()
 	}}, true
+}
+
+// cellSize — размер клетки терминала в пикселях; терминал не сообщил —
+// клетка примерно вдвое выше ширины (1×2). Переменная — чтобы тесты
+// считали картинки с настоящей клеткой: под go test размера нет.
+var cellSize = func() (int, int) {
+	cw, ch := theme.CellSize()
+	if cw <= 0 || ch <= 0 {
+		return 1, 2
+	}
+	return cw, ch
 }
 
 // seraphimLines — левый блок: строки ячеек-заполнителей картинки (kitty)
@@ -698,10 +712,7 @@ func (m model) seraphimLines() ([]string, int) {
 	if rows <= 0 || !theme.GraphicsOK() {
 		return nil, 0
 	}
-	cw, ch := theme.CellSize()
-	if cw <= 0 || ch <= 0 {
-		cw, ch = 1, 2
-	}
+	cw, ch := cellSize()
 	cols := logo.SeraphimCols(rows, cw, ch)
 	id := m.pics.View(fmt.Sprintf("%dx%d@%dx%d", cols, rows, cw, ch))
 	lines := make([]string, rows)
@@ -713,71 +724,111 @@ func (m model) seraphimLines() ([]string, int) {
 	return lines, cols
 }
 
-// miniGeom — геометрия миниатюры: масштаб и область в клетках плюс ключ
-// картинки. Два ограничения (решение автора 2026-12-10): след маленькой
-// платы на один сокет — большая плата (больше сокетов или комплектующих)
-// сжимается примерно до её места; и окно минус отступы miniMARG от краёв —
-// сжатая картинка не липнет к краям. Масштаб в ключе: два масштаба с
-// одинаковым числом клеток — разные картинки.
-func (m model) miniGeom() (cols, rows int, s float64, key string) {
-	cw, ch := theme.CellSize()
-	if cw <= 0 || ch <= 0 {
-		cw, ch = 1, 2
+// miniGeom — геометрия миниатюры (miniGeomFor) в нынешнем окне: место —
+// ширина серафима aw (миниатюра стоит в [0, aw), шире — столбик справа
+// сдвинулся бы на её строках) и окно минус отступы miniMARG от краёв.
+// Масштаб и конфигурация в ключе: два масштаба с одинаковым числом
+// клеток — разные картинки.
+func (m model) miniGeom() (p miniPlaced, s float64, key string) {
+	cw, ch := cellSize()
+	maxCols := logo.SeraphimCols(m.seraphimRows(), cw, ch)
+	if m.width > 0 {
+		maxCols = min(maxCols, m.width-2*miniMARG)
 	}
-	W, H := miniSize(m.mini)
+	p, s = miniGeomFor(m.mini, maxCols, m.height-2*miniMARG, cw, ch)
+	if p.cols <= 0 {
+		return miniPlaced{}, 0, ""
+	}
+	key = fmt.Sprintf("%dx%d@%dx%d@%.4f@%v", p.cols, p.rows, cw, ch, s, m.mini)
+	return p, s, key
+}
+
+// miniGeomFor — масштаб и область заполнителей с полями подписей
+// (miniPlace) для места maxCols×maxRows клеток (не больше нуля — сторона
+// не ограничена). Два ограничения масштаба (решение автора 2026-12-10):
+// след маленькой платы на один сокет — большая плата (больше сокетов или
+// комплектующих) сжимается примерно до её места; и место минус поля
+// подписей. Плате остаётся меньше miniMinCols клеток — подписи прячутся.
+func miniGeomFor(c MiniConfig, maxCols, maxRows, cw, ch int) (miniPlaced, float64) {
+	W, H := miniSize(c)
 	if W <= 0 || H <= 0 {
-		return 0, 0, 0, ""
+		return miniPlaced{}, 0
 	}
 	// Маленькая плата: эта же конфигурация, но на один сокет — цель
 	// по месту; комплектующие остаются, меняется только число сокетов.
-	ref := m.mini
+	ref := c
 	ref.Sockets = 1
 	refW, refH := miniSize(ref)
-	s = miniScale(W, H, refW, refH)
-	s = min(s, miniScale(W, H, (m.width-2*miniMARG)*cw, (m.height-2*miniMARG)*ch))
-	sw, sh := miniFit(s, W, H)
-	cols = (sw + cw - 1) / cw
-	rows = (sh + ch - 1) / ch
-	key = fmt.Sprintf("%dx%d@%dx%d@%.4f", cols, rows, cw, ch, s)
-	return cols, rows, s, key
+	s := miniScale(W, H, refW, refH)
+	labels := miniLabels(c)
+	lc, rc := miniMargins(labels)
+	availW := maxCols - lc - rc
+	if maxCols > 0 && availW < miniMinCols {
+		labels, availW = nil, maxCols
+	}
+	s = min(s, miniScale(W, H, availW*cw, maxRows*ch))
+	return miniPlace(c, labels, s, cw, ch), s
 }
 
 // miniSpec — картинка миниатюры под нынешнюю конфигурацию: холст ровно
 // cols*cw × rows*ch (масштаб 1:1 с областью заполнителей), миниатюра
-// нарисована в масштабе из miniGeom. ok — терминал умеет картинки.
+// нарисована в масштабе из miniGeom, с линиями подписей. ok — терминал
+// умеет картинки.
 func (m model) miniSpec() (theme.PicSpec, bool) {
 	if !theme.GraphicsOK() {
 		return theme.PicSpec{}, false
 	}
-	cols, rows, s, key := m.miniGeom()
-	if cols <= 0 || rows <= 0 {
+	p, s, key := m.miniGeom()
+	if p.cols <= 0 || p.rows <= 0 {
 		return theme.PicSpec{}, false
 	}
-	cw, ch := theme.CellSize()
-	if cw <= 0 || ch <= 0 {
-		cw, ch = 1, 2
-	}
-	return theme.PicSpec{Key: key, Cols: cols, Rows: rows, Draw: func() []byte {
-		return miniPNG(m.mini, m.st.Palette, cols*cw, rows*ch, s)
+	cw, ch := cellSize()
+	return theme.PicSpec{Key: key, Cols: p.cols, Rows: p.rows, Draw: func() []byte {
+		return miniPNG(m.mini, m.st.Palette, p, cw, ch, s)
 	}}, true
 }
 
-// miniLines — блок миниатюры: строки ячеек-заполнителей картинки миниатюры
-// (kitty) или пусто. miniCols — ширина в клетках; 0 — блока нет.
+// miniLines — блок миниатюры: строки ячеек-заполнителей картинки
+// миниатюры (kitty), а в клетках подписей — текст подписи; или пусто.
+// Ширина — в клетках; 0 — блока нет. Пока картинка не пришла, строки
+// пустые: подписи без линий не показываются.
 func (m model) miniLines() ([]string, int) {
 	if !theme.GraphicsOK() {
 		return nil, 0
 	}
-	cols, rows, _, key := m.miniGeom()
-	if cols <= 0 || rows <= 0 {
+	p, _, key := m.miniGeom()
+	if p.cols <= 0 || p.rows <= 0 {
 		return nil, 0
 	}
 	id := m.miniPics.View(key)
-	lines := make([]string, rows)
+	text := lipgloss.NewStyle().Foreground(m.st.Gray[2])
+	lines := make([]string, p.rows)
+	if id == 0 {
+		return lines, p.cols
+	}
 	for r := range lines {
-		if id != 0 {
-			lines[r] = theme.PlaceholderRow(id, r, cols)
+		lines[r] = miniRow(id, r, p, text)
+	}
+	return lines, p.cols
+}
+
+// miniRow — строка r области миниатюры: заполнители картинки id, а в
+// клетках подписей этой строки — их текст стилем text.
+func miniRow(id uint32, r int, p miniPlaced, text lipgloss.Style) string {
+	var row []placedLabel
+	for _, l := range p.labels {
+		if l.row == r {
+			row = append(row, l)
 		}
 	}
-	return lines, cols
+	slices.SortFunc(row, func(a, b placedLabel) int { return a.col - b.col })
+	var b strings.Builder
+	at := 0
+	for _, l := range row {
+		b.WriteString(theme.PlaceholderCells(id, r, at, l.col))
+		b.WriteString(text.Render(l.text))
+		at = l.col + len(l.text)
+	}
+	b.WriteString(theme.PlaceholderCells(id, r, at, p.cols))
+	return b.String()
 }

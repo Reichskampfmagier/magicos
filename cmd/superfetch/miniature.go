@@ -9,7 +9,7 @@ package main
 // Цвета — только серые темы (theme.Palette.Gray), своих нет. Девять
 // оттенков макета сжаты в четыре уровня:
 //
-//	Gray[0] quiet   — рамка платы, пунктирные зоны, пустые гнёзда и планки
+//	Gray[0] quiet   — рамка платы, пустые сокеты (пунктир), гнёзда и планки
 //	Gray[1] detail  — рёбра видеокарты, чипы накопителей
 //	Gray[2] lit     — активные заливки (кристалл сокета, занятая планка)
 //	Gray[3] bright  — рамки деталей (сокет, видеокарта, кронштейн)
@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
 	"math/rand"
@@ -126,6 +127,8 @@ type MiniConfig struct {
 	Sockets, Slots, Sticks int
 	GPUs                   []gpuSize // по одной на дискретную карту
 	Drives                 []string  // «nvme», «ssd», «hdd» — по накопителю
+	IGPUs                  []int     // встроенные видеокарты: номер сокета каждой; nil — взять из системы
+	RAM                    []int     // тип каждой планки, сокет за сокетом; не сходится с числом планок — все одинаковые
 }
 
 // mdParams — порядок параметров флага -md: каждая цифра — один параметр
@@ -188,9 +191,10 @@ func stripBareMD(args []string) ([]string, bool) {
 }
 
 // randomMini — случайная сборка для -md без значения: сокёты, слоты,
-// планки, карты и накопители — случайные. Границы правдоподобные: до четырёх
-// сокетов (раскладка — сетка 2×2), слоты чётные от 2 до 12, планок не
-// больше слотов, карт до трёх, накопителей до четырёх.
+// планки и их типы, карты, встроенная видеокарта и накопители — случайные.
+// Границы правдоподобные: до четырёх сокетов (раскладка — сетка 2×2),
+// слоты чётные от 2 до 12, планок не больше слотов, типов планок до двух,
+// карт до трёх, накопителей до четырёх.
 func randomMini() MiniConfig {
 	c := MiniConfig{
 		Sockets: 1 + rand.Intn(4),
@@ -203,6 +207,16 @@ func randomMini() MiniConfig {
 	kinds := []string{"nvme", "ssd", "hdd"}
 	for n := rand.Intn(5); n > 0; n-- {
 		c.Drives = append(c.Drives, kinds[rand.Intn(len(kinds))])
+	}
+	// Планки одного или двух типов; встроенная видеокарта — через раз,
+	// в случайном сокете.
+	types := 1 + rand.Intn(2)
+	for n := c.Sockets * c.Sticks; n > 0; n-- {
+		c.RAM = append(c.RAM, rand.Intn(types))
+	}
+	c.IGPUs = []int{}
+	if rand.Intn(2) == 0 {
+		c.IGPUs = append(c.IGPUs, rand.Intn(c.Sockets))
 	}
 	return c
 }
@@ -367,6 +381,14 @@ func drawMiniature(c MiniConfig, pal theme.Palette) []byte {
 // сжимается под окно (решение автора 2026-12-10), линии остаются 1px —
 // как уменьшение макета, а не размытие.
 func drawMiniatureScaled(c MiniConfig, pal theme.Palette, s float64) []byte {
+	var b bytes.Buffer
+	png.Encode(&b, miniImage(c, pal, s))
+	return b.Bytes()
+}
+
+// miniImage — миниатюра в масштабе s картинкой: её кладут в холст
+// заполнителей (miniPNG) и кодируют в PNG (drawMiniatureScaled).
+func miniImage(c MiniConfig, pal theme.Palette, s float64) *image.RGBA {
 	L := miniLayoutOf(c)
 	w, h := miniFit(s, L.W, L.H)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -384,24 +406,15 @@ func drawMiniatureScaled(c MiniConfig, pal theme.Palette, s float64) []byte {
 	// шире платы, поэтому рамка платы не на всю ширину холста.
 	cv.frame(0, 0, float64(boardW), float64(L.H), quiet)
 
-	// Зоны: пунктирные рамки. Подписей зон нет — текст придёт этапом
-	// иконок. Рамка столбика видеокарт и полосы M.2 — только когда там
-	// есть что рисовать: иначе при пустой зоне рамки накладывались бы.
-	cv.dashed(miniP, miniP, float64(L.inner), float64(L.topH), quiet)
-	if L.m2W > 0 {
-		cv.dashed(miniP, yM2, float64(L.inner), L.m2H, quiet)
-	}
-	if len(c.GPUs) > 0 {
-		cv.dashed(miniP, yB, miniGL, L.botH, quiet)
-	}
+	// Зоны (сокеты, полоса M.2, столбик видеокарт) рамок не имеют
+	// (решение автора 2026-12-10): детали подписаны, зоны видны по ним.
 
 	// Сокёты и планки: сетка как в макете, все планки — вертикальные
 	// штрихи справа от сокета.
 	order := miniFillOrder(c.Slots) // сначала нечётные гнёзда, потом чётные
 	sticks := max(0, min(c.Sticks, len(order)))
 
-	sock := func(x, y float64, on bool) {
-		sy := y + float64(L.rowH-miniS)/2
+	sock := func(x, sy float64, on bool) {
 		if on {
 			cv.frame(x, sy, miniS, miniS, bright) // подложка (body) прозрачная
 			cv.fill(x+miniS*.22, sy+miniS*.22, miniS*.56, miniS*.56, lit)
@@ -427,22 +440,11 @@ func drawMiniatureScaled(c MiniConfig, pal theme.Palette, s float64) []byte {
 		}
 	}
 
-	if c.Sockets == 1 {
-		// Одиночный сокет — чуть ниже центра гнёзд планок.
-		sock(miniP, miniP+miniSOFF, true)
-		bank(miniP+miniS+miniSG, miniP, true)
-	} else {
-		for i := 0; i < L.cols*L.rows; i++ {
-			cc, r := i%L.cols, i/L.cols
-			x := float64(miniP)
-			if cc == 1 {
-				x = float64(miniP + L.inner - L.nodeW)
-			}
-			yy := float64(miniP + r*(L.rowH+miniRG))
-			on := i < c.Sockets
-			sock(x, yy, on)
-			bank(x+miniS+miniSG, yy, on)
-		}
+	for i := 0; i < miniNodes(c, L); i++ {
+		x, y, sy, _, _ := miniNodeAt(c, L, i)
+		on := c.Sockets == 1 || i < c.Sockets
+		sock(x, sy, on)
+		bank(x+miniS+miniSG, y, on)
 	}
 
 	// Столбик видеокарт: у левого края, под верхней зоной. Силуэт — из
@@ -517,28 +519,23 @@ func drawMiniatureScaled(c MiniConfig, pal theme.Palette, s float64) []byte {
 			yy += h + miniDG
 		}
 	}
-
-	var b bytes.Buffer
-	png.Encode(&b, img)
-	return b.Bytes()
+	return img
 }
 
-// miniPNG — миниатюра ровно под область заполнителя: холст w×h пикселей
-// (cols*cw × rows*ch), миниатюра в масштабе s в левом верхнем углу,
-// остальное прозрачно. kitty тянет картинку на всю область заполнителя,
-// поэтому при точном размере масштаб 1:1 — пиксель в пиксель, без
-// растяжения.
-func miniPNG(c MiniConfig, pal theme.Palette, w, h int, s float64) []byte {
-	src := drawMiniatureScaled(c, pal, s)
-	nat, err := png.Decode(bytes.NewReader(src))
-	if err != nil {
-		return src // нарисовать не вышло — покажем что есть
-	}
-	canvas := image.NewRGBA(image.Rect(0, 0, w, h))
-	b := nat.Bounds()
-	for y := 0; y < b.Dy() && y < h; y++ {
-		for x := 0; x < b.Dx() && x < w; x++ {
-			canvas.Set(x, y, nat.At(x, y))
+// miniPNG — миниатюра ровно под область заполнителей p: холст
+// p.cols*cw × p.rows*ch пикселей, плата в масштабе s сдвинута вправо на
+// левое поле подписей и вниз на строки подписей над ней (p.ox, p.oy),
+// остальное прозрачно, поверх — линии
+// подписей. kitty тянет картинку на всю область заполнителей, поэтому при
+// точном размере масштаб 1:1 — пиксель в пиксель, без растяжения.
+func miniPNG(c MiniConfig, pal theme.Palette, p miniPlaced, cw, ch int, s float64) []byte {
+	canvas := image.NewRGBA(image.Rect(0, 0, p.cols*cw, p.rows*ch))
+	board := miniImage(c, pal, s)
+	draw.Draw(canvas, board.Bounds().Add(image.Pt(p.ox, p.oy)), board, image.Point{}, draw.Over)
+	for _, l := range p.labels {
+		for i := 1; i < len(l.line); i++ {
+			a, b := l.line[i-1], l.line[i]
+			miniLine(canvas, a.X, a.Y, b.X, b.Y, pal.Gray[1])
 		}
 	}
 	var out bytes.Buffer

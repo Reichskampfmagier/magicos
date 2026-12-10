@@ -132,46 +132,62 @@ func TestModelView(t *testing.T) {
 // видна. Порог считается из самой модели, так тест не зависит ни от
 // размера клетки терминала, ни от железа.
 func TestMiniFitsWindow(t *testing.T) {
-	t.Setenv("KITTY_WINDOW_ID", "1")
+	const cw, ch = 9, 18 // настоящая клетка: под go test терминал её не сообщает
 
-	// Маленькая плата на один сокет: цель по следу — натуральная величина.
-	small := newModel(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, true)
-	mm, cmd := small.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
-	small = drain(mm.(model), cmd)
-	smallCols, _, sSmall, _ := small.miniGeom()
-	if smallCols <= 0 {
-		t.Fatal("в kitty миниатюра должна быть")
-	}
+	// Маленькая плата на один сокет, места вдоволь: натуральная величина.
+	smallCfg := MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}
+	pSmall, sSmall := miniGeomFor(smallCfg, 200, 200, cw, ch)
 	if sSmall != 1 {
 		t.Errorf("маленькая плата: ждали масштаб 1 (натуральная величина), получено %v", sSmall)
 	}
 
-	// Большая плата: сжата до следа маленькой, строки — одинаковые
-	// заполнители (область ровная, не рваная).
-	big := newModel(MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, true)
-	mm, cmd = big.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
-	big = drain(mm.(model), cmd)
-	lines, c := big.miniLines()
-	_, _, sBig, _ := big.miniGeom()
+	// Большая плата: сжата до следа маленькой.
+	pBig, sBig := miniGeomFor(MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}, 200, 200, cw, ch)
 	if sBig >= 1 {
 		t.Errorf("большая плата: ждали масштаб <1 (сжатие до следа маленькой), получено %v", sBig)
 	}
-	if c > smallCols {
-		t.Errorf("большая плата: %d клеток — больше следа маленькой платы (%d)", c, smallCols)
+	if pBig.boardCols > pSmall.boardCols {
+		t.Errorf("большая плата: %d клеток — больше следа маленькой платы (%d)", pBig.boardCols, pSmall.boardCols)
 	}
+
+	// Тесное место: миниатюра с подписями в него помещается.
+	full := MiniConfig{Sockets: 2, Slots: 8, Sticks: 4, GPUs: gpuSizes(2), Drives: []string{"nvme", "nvme", "hdd"}}
+	if p, _ := miniGeomFor(full, 30, 200, cw, ch); p.cols > 30 || len(p.labels) == 0 {
+		t.Errorf("место 30 клеток: миниатюра %d клеток, подписей %d", p.cols, len(p.labels))
+	}
+
+	// В модели: строки — заполнители и подписи, вместе ровно c клеток:
+	// область ровная, не рваная.
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	defer func(f func() (int, int)) { cellSize = f }(cellSize)
+	cellSize = func() (int, int) { return cw, ch }
+	big := newModel(full, true)
+	mm, cmd := big.Update(tea.WindowSizeMsg{Width: 300, Height: 300})
+	big = drain(mm.(model), cmd)
+	lines, c := big.miniLines()
+	p, _, _ := big.miniGeom()
 	ph := string(rune('\U0010EEEE'))
 	for i, s := range lines {
-		if n := strings.Count(s, ph); n != c {
-			t.Errorf("строка %d: %d заполнителей, ждали %d", i, n, c)
+		n := strings.Count(s, ph)
+		for _, l := range p.labels {
+			if l.row == i {
+				n += len(l.text)
+			}
+		}
+		if n != c {
+			t.Errorf("строка %d: %d клеток (заполнители и подписи), ждали %d", i, n, c)
 		}
 	}
 
-	// Очень узкое окно: сжата ещё и с отступами от краёв, но видна.
+	// Очень узкое окно: сжата ещё и с отступами от краёв, но видна;
+	// подписям места нет.
 	narrow := newModel(MiniConfig{Sockets: 2, Slots: 8, Sticks: 4}, true)
 	mm, cmd = narrow.Update(tea.WindowSizeMsg{Width: 10, Height: 200})
 	narrow = drain(mm.(model), cmd)
-	if c, _, _, _ := narrow.miniGeom(); c <= 0 || c > 10-2*miniMARG {
-		t.Errorf("узкое окно: ждали не больше %d клеток с отступами, получено %d", 10-2*miniMARG, c)
+	if p, _, _ := narrow.miniGeom(); p.cols <= 0 || p.cols > 10-2*miniMARG {
+		t.Errorf("узкое окно: ждали не больше %d клеток с отступами, получено %d", 10-2*miniMARG, p.cols)
+	} else if len(p.labels) > 0 {
+		t.Errorf("узкое окно: подписям места нет, а их %d", len(p.labels))
 	}
 }
 

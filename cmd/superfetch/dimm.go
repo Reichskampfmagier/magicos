@@ -118,6 +118,39 @@ func dimm() []string {
 	return rows
 }
 
+// cacheStickTypes — тип каждой планки из кэша помощника, по порядку
+// строк (dmidecode перечисляет гнёзда по порядку, сокет за сокетом). Тип —
+// вся строка планки (производитель, объём, тип, частота): строки
+// отличаются — разные типы; номер — по первому появлению, с нуля. Кэша
+// нет — nil.
+func cacheStickTypes() []int {
+	data, err := os.ReadFile(cachePath())
+	if err != nil {
+		return nil
+	}
+	seen := map[string]int{}
+	var out []int
+	for _, line := range strings.Split(string(data), "\n") {
+		var parts []string
+		for _, f := range strings.Split(line, "\t") {
+			if f = strings.TrimSpace(f); f != "" {
+				parts = append(parts, f)
+			}
+		}
+		if len(parts) == 0 || parts[0] == summaryKey {
+			continue
+		}
+		key := strings.Join(parts, "\t")
+		n, ok := seen[key]
+		if !ok {
+			n = len(seen)
+			seen[key] = n
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 // perSocket — итоги сводки помощника в числа на сокет: миниатюра трактует
 // слоты и планки как «на сокет», и цифры флага -md тоже на сокет. Сводки
 // нет (кэша нет) — дефолт 1-4-0: одна сокёт-зона, четыре гнёзда.

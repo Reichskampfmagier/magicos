@@ -127,10 +127,9 @@ func TestMiniPNGSize(t *testing.T) {
 		{Sockets: 4, Slots: 12, Sticks: 8},
 		{Sockets: 2, Slots: 8, Sticks: 4, GPUs: gpuSizes(2), Drives: []string{"nvme", "hdd"}},
 	} {
-		W, H := miniSize(c)
-		cols := (W + cw - 1) / cw
-		rows := (H + ch - 1) / ch
-		img, err := png.Decode(bytes.NewReader(miniPNG(c, pal, cols*cw, rows*ch, 1)))
+		p := miniPlace(c, miniLabels(c), 1, cw, ch)
+		cols, rows := p.cols, p.rows
+		img, err := png.Decode(bytes.NewReader(miniPNG(c, pal, p, cw, ch, 1)))
 		if err != nil {
 			t.Fatalf("%+v: PNG не читается: %v", c, err)
 		}
@@ -217,7 +216,7 @@ func TestMiniFillOrder(t *testing.T) {
 }
 
 // TestMiniaturePixels — пиксели на месте: рамка платы, сокет с кристаллом,
-// планки (пустые и занятые), пунктирные зоны, прозрачный фон.
+// планки (пустые и занятые), зоны без рамок, прозрачный фон.
 func TestMiniaturePixels(t *testing.T) {
 	pal := theme.New(true).Palette
 	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, pal)))
@@ -244,8 +243,8 @@ func TestMiniaturePixels(t *testing.T) {
 		{60, 40, quiet}, {62, 40, quiet}, {61, 40, clear},
 		{65, 40, lit}, {63, 40, clear},
 		{70, 40, quiet}, {75, 40, lit}, {73, 40, clear},
-		// Зона сокетов: пунктир — через один трёх пикселей гаснет.
-		{10, 10, quiet}, {13, 10, clear}, {16, 10, quiet},
+		// Зона сокетов без рамки: на её углу и краю пусто.
+		{10, 10, clear}, {16, 10, clear}, {100, 77, clear},
 		// Низ платы пуст: видеокарт и накопителей нет.
 		{50, 120, clear}, {100, 168, clear},
 	} {
