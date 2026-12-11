@@ -42,7 +42,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -61,6 +61,7 @@ package() {
 	install -Dm755 "$srcdir/bin/clockd" "$pkgdir/usr/bin/magicos-clockd"
 	install -Dm755 "$srcdir/bin/mnt" "$pkgdir/usr/bin/mnt"
 	install -Dm755 "$srcdir/bin/defapp" "$pkgdir/usr/bin/defapp" # приложение по умолчанию для типа файла
+	install -Dm755 "$srcdir/bin/aliastool" "$pkgdir/usr/bin/aliastool" # алиасы шелла: блок-маркер в rc-файле
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
 	install -Dm755 "$srcdir/bin/layouttool" "$pkgdir/usr/bin/layouttool"
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
