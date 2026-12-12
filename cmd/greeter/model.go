@@ -66,6 +66,7 @@ type model struct {
 	shine     []theme.PicSpec // кадры блика
 	shineBase string          // для какого логотипа (ключ неподвижного) кадры
 	shineAt   time.Time       // когда блик начался; нулевое — ещё нет
+	shineWait time.Time       // когда все кадры у терминала и пошёл отсчёт до блика; нулевое — отсчёта нет
 	shineDone bool            // блик прошёл (или уже не нужен)
 
 	sleep     power.AutosleepStatus
@@ -172,12 +173,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // Блик на логотипе (internal/logo, ShineSpecs) — один раз, когда экран
 // входа появился: кадры рисуются в фоне, уходят в терминал, и как только
-// все там — блик проходит за shineFor, потом кадры убираются из терминала.
+// все там — подождать shineDelay, и блик проходит за shineFor; потом кадры
+// убираются из терминала.
+//
+// Блик начинается не сразу, а через shineDelay после появления экрана:
+// кадры к этому моменту уже у терминала, поэтому анимация идёт без
+// задержек и мерцаний, и неподвижный логотип ни разу не пропадает.
 //
 // Блик ускоряется, и в конце за шаг обычной перерисовки (PulseFrame) он
 // прыгал бы дальше своей ширины, поэтому, пока он идёт, экран
 // перерисовывается чаще — каждые shineStep, и кадров столько же.
 const (
+	shineDelay  = 2 * time.Second
 	shineFor    = time.Second
 	shineStep   = time.Second / 60
 	shineFrames = int(shineFor/shineStep) + 1
@@ -191,9 +198,10 @@ func shineTick() tea.Cmd {
 }
 
 // syncShine — кадры блика для логотипа key: нарисовать и передать, а
-// когда все у терминала — запустить блик. Пока блик не начался, новый
-// размер или цвет фона — новые кадры; начался — доигрывает до конца, а
-// если логотип за это время сменился, блик просто кончается.
+// когда все у терминала — через shineDelay запустить блик. Пока блик не
+// начался, новый размер или цвет фона — новые кадры (отсчёт заново);
+// начался — доигрывает до конца, а если логотип за это время сменился,
+// блик просто кончается.
 func (m model) syncShine(key string) (model, tea.Cmd) {
 	if m.shineDone || !m.bgKnown || !m.logo.Sent(key) {
 		return m, nil // кадры — после того как логотип уже на экране: не отнимать у него ядра
@@ -202,6 +210,7 @@ func (m model) syncShine(key string) (model, tea.Cmd) {
 		if !m.shineAt.IsZero() {
 			return m.endShine()
 		}
+		m.shineWait = time.Time{} // новые кадры — отсчёт до блика заново
 		drop := m.logo.Drop(m.shineKeys())
 		w, h := m.logoRoom()
 		m.shine, _ = logo.ShineSpecs(m.st, m.cw, m.ch, w, h, shineFrames)
@@ -211,9 +220,14 @@ func (m model) syncShine(key string) (model, tea.Cmd) {
 		}
 	}
 	if m.shineAt.IsZero() && m.shineReady() {
-		m.shineAt = time.Now()
-		m.now = m.shineAt
-		return m, shineTick()
+		if m.shineWait.IsZero() {
+			m.shineWait = time.Now() // кадры у терминала: отсчёт до блика пошёл
+		}
+		if !time.Now().Before(m.shineWait.Add(shineDelay)) {
+			m.shineAt = time.Now()
+			m.now = m.shineAt
+			return m, shineTick()
+		}
 	}
 	return m, m.logo.Sync(m.shine)
 }

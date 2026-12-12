@@ -234,8 +234,8 @@ func deliver(t *testing.T, m model, cmd tea.Cmd) {
 	}
 }
 
-// Блик: кадры уходят в терминал, потом блик идёт shineFor и кончается,
-// кадры убираются.
+// Блик: кадры уходят в терминал, через shineDelay блик идёт shineFor и
+// кончается, кадры убираются.
 func TestShine(t *testing.T) {
 	m := newModel(&demo{}, sessionCmd)
 	m.width, m.height, m.cw, m.ch = 100, 30, 10, 20
@@ -256,6 +256,14 @@ func TestShine(t *testing.T) {
 		t.Fatalf("%d frames, started %v", len(m.shine), m.shineAt)
 	}
 	deliver(t, m, cmd)
+	m, _ = m.syncShine(spec.Key)
+	if !m.shineAt.IsZero() {
+		t.Fatalf("shine started at once: %v", m.shineAt)
+	}
+	if m.shineWait.IsZero() {
+		t.Fatal("frames delivered, but no delay countdown")
+	}
+	m.shineWait = time.Now().Add(-shineDelay) // время подождать прошло
 	m, _ = m.syncShine(spec.Key)
 	if m.shineAt.IsZero() {
 		t.Fatal("frames delivered, shine did not start")
