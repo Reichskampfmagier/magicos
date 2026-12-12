@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp'
+pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -42,7 +42,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -62,6 +62,8 @@ package() {
 	install -Dm755 "$srcdir/bin/mnt" "$pkgdir/usr/bin/mnt"
 	install -Dm755 "$srcdir/bin/defapp" "$pkgdir/usr/bin/defapp" # приложение по умолчанию для типа файла
 	install -Dm755 "$srcdir/bin/aliastool" "$pkgdir/usr/bin/aliastool" # алиасы шелла: блок-маркер в rc-файле
+	install -Dm755 "$srcdir/bin/minicommander" "$pkgdir/usr/bin/minicommander" # строчный проводник ex
+	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/magicos/ex.bash" # функция ex: автор добавляет source в ~/.bashrc
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
 	install -Dm755 "$srcdir/bin/layouttool" "$pkgdir/usr/bin/layouttool"
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"
