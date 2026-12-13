@@ -39,6 +39,31 @@ func TestViewShowsRows(t *testing.T) {
 	}
 }
 
+// Верхняя и нижняя линии имеют отступы с обеих сторон: надписи не
+// касаются краёв терминала.
+func TestViewEdgeMargins(t *testing.T) {
+	m, _ := fixture(t)
+	content := viewAt(t, m, 80, 18)
+	lines := strings.Split(content, "\n")
+	top := lines[0]
+	if !strings.HasPrefix(top, "  ") || !strings.HasSuffix(top, "  ") {
+		t.Fatalf("верхняя линия без отступов: %q", top)
+	}
+	var hints string
+	for _, l := range lines {
+		if strings.Contains(l, "move") || strings.Contains(l, "h help") {
+			hints = l
+			break
+		}
+	}
+	if hints == "" {
+		t.Fatalf("строки подсказок нет:\n%s", content)
+	}
+	if !strings.HasPrefix(hints, "  ") || !strings.HasSuffix(hints, "  ") {
+		t.Fatalf("строка подсказок без отступов: %q", hints)
+	}
+}
+
 // Дом показывается как ~/ (сам дом — «~/», вложенная папка — «~/work»).
 func TestViewTilde(t *testing.T) {
 	home := t.TempDir()

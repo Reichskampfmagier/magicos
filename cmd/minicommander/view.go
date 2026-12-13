@@ -105,7 +105,7 @@ func (m model) View() tea.View {
 		tail = " " + joined
 		tailW = ansi.StringWidth(joined) + 1
 	}
-	bar, fits := theme.HintBar(h, max(w-2-tailW, 0))
+	bar, fits := theme.HintBar(h, max(w-4-tailW, 0))
 	body := m.body(st, w)
 	if m.help && !fits {
 		body = nil
@@ -127,9 +127,10 @@ func (m model) View() tea.View {
 		b.WriteString("  " + st.Glyph(theme.Progress) + " " + txt + "\n")
 	}
 	// Подсказки — строка слева с отступом, как в mnt; после них та же
-	// линия «─», что наверху, добивается до правого края.
+	// линия «─», что наверху; отступ по два пробела с обеих сторон —
+	// надписи не касаются краёв терминала.
 	hintText := "  " + st.Hint.Render(bar)
-	b.WriteString(hintText + " " + st.FrameLine(max(w-ansi.StringWidth(hintText)-1-tailW, 0)) + tail + "\n")
+	b.WriteString(hintText + " " + st.FrameLine(max(w-ansi.StringWidth(hintText)-3-tailW, 0)) + tail + "  " + "\n")
 	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
 	v := tea.NewView(b.String())
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
@@ -137,10 +138,10 @@ func (m model) View() tea.View {
 }
 
 // topLine — верхняя линия: путь (~ вместо дома, длинный путь обрезается
-// слева) и позиция справа; между ними — линия «─». Между текстом и линией
-// — по одному пробелу (как у superfetch: «─ путь ─────»). Пока фильтр
-// вводится, вместо пути — сам фильтр (с кареткой); то же для нового
-// имени при переименовании.
+// слева) и позиция справа; между ними — линия «─». Отступ по два пробела
+// с обеих сторон: надписи не касаются краёв терминала (как в других
+// утилитах). Пока фильтр вводится, вместо пути — сам фильтр (с кареткой);
+// то же для нового имени при переименовании.
 func (m model) topLine(st theme.Styles, w int) string {
 	pos := fmt.Sprintf("%d/%d", m.cursor+1, len(m.entries))
 	var left string
@@ -152,12 +153,12 @@ func (m model) topLine(st theme.Styles, w int) string {
 	default:
 		left = displayPath(m.dir)
 	}
-	maxPath := max(w-ansi.StringWidth(pos)-3, 1) // путь, две прослойки и хотя бы одна «─»
+	maxPath := max(w-4-ansi.StringWidth(pos)-3, 1) // отступы, путь, две прослойки и хотя бы одна «─»
 	if n := ansi.StringWidth(left) - maxPath + 1; n > 0 {
 		left = ansi.TruncateLeft(left, n, "…")
 	}
-	gap := max(w-ansi.StringWidth(left)-ansi.StringWidth(pos)-2, 0)
-	return left + " " + st.FrameLine(gap) + " " + pos
+	gap := max(w-4-ansi.StringWidth(left)-ansi.StringWidth(pos)-2, 0)
+	return "  " + left + " " + st.FrameLine(gap) + " " + pos + "  "
 }
 
 // body — строки содержимого. При открытом меню S/V — варианты меню вместо
