@@ -28,17 +28,17 @@ func TestReadEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []entry{
-		{"link", true},
-		{"sub", true},
-		{".hidden", false},
-		{"Zebra.txt", false},
-		{"apple.txt", false},
+		{name: "link", dir: true},
+		{name: "sub", dir: true},
+		{name: ".hidden", dir: false},
+		{name: "Zebra.txt", dir: false},
+		{name: "apple.txt", dir: false},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("entries: got %d, want %d: %+v", len(got), len(want), got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if got[i].name != want[i].name || got[i].dir != want[i].dir {
 			t.Fatalf("entry %d: got %+v, want %+v", i, got[i], want[i])
 		}
 	}

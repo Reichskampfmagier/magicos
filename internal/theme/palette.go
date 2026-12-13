@@ -92,6 +92,14 @@ type Palette struct {
 	// внимания»: пока только напоминает. Оттенок пробный.
 	Notice color.Color
 
+	// SortKey — активная колонка/сортировка (ex: S и V): оранжевая роль.
+	// Оттенок пробный.
+	SortKey color.Color
+
+	// SelBg — фон выделенного файла (ex): оранжевый, как SortKey. Оттенок
+	// пробный.
+	SelBg color.Color
+
 	// Accent — первый акцент: цифры-клавиши у вкладок. Оттенок пробный.
 	Accent color.Color
 
@@ -189,6 +197,8 @@ func NewPalette(isDark bool, bg color.Color) Palette {
 	p.Accent = ld(c("#1E7A36"), c("#2BB04F"))
 	p.Accent2 = ld(c("#B02BB5"), c("#E35FE8"))   // маджента-орхидея (пробный)
 	p.Notice = ld(c("#2F6FD6"), c("#5C9DFF"))    // синий (пробный)
+	p.SortKey = ld(c("#C76A12"), c("#F2A65A"))   // оранжевый (пробный) — как Progress
+	p.SelBg = ld(c("#E8A87C"), c("#8A5A2A"))     // оранжевый фон (пробный)
 	p.Crosshair = ld(c("#C8102E"), c("#F04D4D")) // красный из макета карты
 	p.LogoTop = ld(c("#7A3FD6"), c("#A85CFF"))   // фиолетовый (пробный)
 	p.LogoShine = c("#FFFFFF")                   // блик — белый и на светлом фоне: буквы цветные

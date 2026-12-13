@@ -151,3 +151,199 @@ func TestViewHelpGrid(t *testing.T) {
 		t.Fatalf("grid without hints:\n%s", grid)
 	}
 }
+
+// Меню S/V заменяет область списка: видны варианты, файлов нет.
+func TestViewMenuReplacesList(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress('s'))
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "name") || !strings.Contains(content, "size") {
+		t.Fatalf("sort menu options not shown:\n%s", content)
+	}
+	if strings.Contains(content, "Zebra.txt") {
+		t.Fatalf("file list still shown in sort menu:\n%s", content)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	content = viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "Zebra.txt") {
+		t.Fatalf("file list not back after esc:\n%s", content)
+	}
+}
+
+// Фильтр при вводе виден в верхней линии (вместо пути).
+func TestViewFilterInput(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	m = press(m, typeKey('z'))
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "z") {
+		t.Fatalf("filter input not in top line:\n%s", content)
+	}
+	// после применения фильтр убран из верхней линии (путь вернулся)
+	m = press(m, keyPress(tea.KeyEnter))
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(strings.Split(content, "\n")[0], "z") && !strings.Contains(strings.Split(content, "\n")[0], "/") {
+		// верхняя линия — путь, не фильтр
+		t.Fatalf("top line shows filter after apply:\n%s", content)
+	}
+}
+
+// Поле переименования видно в верхней линии (вместо пути).
+func TestViewRenameInput(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	m = press(m, keyPress('r'))
+	top := strings.Split(viewAt(t, m, 80, 18), "\n")[0]
+	if !strings.Contains(top, "Zebra.txt") {
+		t.Fatalf("поля переименования нет в верхней линии:\n%s", top)
+	}
+	// Enter применяет: путь вернулся
+	m = press(m, keyPress(tea.KeyEnter))
+	top = strings.Split(viewAt(t, m, 80, 18), "\n")[0]
+	if strings.Contains(top, "Zebra.txt") {
+		t.Fatalf("верхняя линия всё ещё поле:\n%s", top)
+	}
+}
+
+// Выделение: строка с ▌ и оранжевым фоном; счётчик в нижнем правом углу.
+func TestViewSelection(t *testing.T) {
+	m, _ := fixture(t)
+	// sub — первая строка (папки первыми); курсор на ней
+	m = press(m, keyPress(' '))
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "▌") {
+		t.Fatalf("selected glyph missing:\n%s", content)
+	}
+	// счётчик выделенных — оранжевый текст; проверим, что он есть (1)
+	if !strings.Contains(content, "1") {
+		t.Fatalf("selection count missing:\n%s", content)
+	}
+	// уберём выделение — счётчика нет
+	m = press(m, keyPress(' '))
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "1 selected") {
+		t.Fatalf("count still shown after deselect:\n%s", content)
+	}
+}
+
+// Счётчик выделения «N sel» внизу справа: есть при выделении, нет без.
+func TestViewSelCount(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(' ')) // выделить sub
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "1 sel") {
+		t.Fatalf("view without «1 sel»:\n%s", content)
+	}
+	m = press(m, keyPress(' ')) // снять выделение
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "1 sel") {
+		t.Fatalf("«1 sel» остался после снятия:\n%s", content)
+	}
+}
+
+// Колонки: при включённых колонках строки длиннее (имя+размер выровнены).
+func TestViewColumns(t *testing.T) {
+	m, _ := fixture(t)
+	plain := viewAt(t, m, 80, 18)
+	m = press(m, keyPress('v'))        // меню колонок
+	m = press(m, keyPress('s'))        // размер: вкл
+	m = press(m, keyPress(tea.KeyEsc)) // закрыть меню
+	withCols := viewAt(t, m, 80, 18)
+	if withCols == plain {
+		t.Fatal("columns did not change view")
+	}
+}
+
+// Метка буфера в нижней линии: «1 copied» после Ctrl+C, «1 cut» после
+// Ctrl+X; когда буфер пуст — метки нет.
+func TestViewBufferMark(t *testing.T) {
+	m, _ := fixture(t)
+	fakeClip(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	content := viewAt(t, m, 80, 18)
+	if strings.Contains(content, "copied") {
+		t.Fatalf("метка до копирования:\n%s", content)
+	}
+	m = press(m, ctrl('c'))
+	content = viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "1 copied") {
+		t.Fatalf("view without «1 copied»:\n%s", content)
+	}
+	m = press(m, ctrl('x'))
+	content = viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "1 cut") {
+		t.Fatalf("view without «1 cut»:\n%s", content)
+	}
+	// вставка вырезанного опустошает буфер — метка исчезает
+	m = press(m, ctrl('v'))
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "cut") || strings.Contains(content, "copied") {
+		t.Fatalf("метка после вырезания:\n%s", content)
+	}
+}
+
+// Прогресс-строка: проценты когда total известен, байты когда нет;
+// после итога строка исчезает.
+func TestProgressLine(t *testing.T) {
+	m, _ := fixture(t)
+	m.prog = opProg{active: true, desc: "copying", done: 42, total: 100}
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "copying 42%") {
+		t.Fatalf("прогресса в виде нет:\n%s", content)
+	}
+	m.prog = opProg{active: true, desc: "copying", done: 1234567}
+	content = viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "copying 1.2 MiB") {
+		t.Fatalf("байтовый прогресс нет:\n%s", content)
+	}
+	mm, _ := m.Update(opDoneMsg{desc: "copying"})
+	m = mm.(model)
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "copying") {
+		t.Fatalf("прогресс остался:\n%s", content)
+	}
+}
+
+// Меню Alt+C: варианты name/path видны вместо списка.
+func TestViewCopyTextMenu(t *testing.T) {
+	fakeClip(t)
+	m, _ := fixture(t)
+	m = press(m, alt('c'))
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "name") || !strings.Contains(content, "path") {
+		t.Fatalf("варианты меню не видны:\n%s", content)
+	}
+}
+
+// Меню совпадения вставки (r/s/k): replace/skip/keep both видны вместо списка.
+func TestViewCollideMenu(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub, где своё x.txt
+	m = press(m, ctrl('v'))                                   // вставка → совпадение
+	content := viewAt(t, m, 80, 18)
+	for _, want := range []string{"replace", "skip", "keep both"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("меню совпадения без %q:\n%s", want, content)
+		}
+	}
+}
+
+// Вопрос «delete?» у строки: чип виден, подсказки переключаются на
+// подтверждение; Esc снимает вопрос — чип исчезает.
+func TestViewDeleteConfirm(t *testing.T) {
+	t.Setenv("HOME", "/nonexistent-home-for-ex-test") // корзина недоступна
+	m, _ := fixture(t)
+	m = press(m, keyPress('x'))
+	content := viewAt(t, m, 80, 18)
+	if !strings.Contains(content, "delete?") {
+		t.Fatalf("вид без «delete?»:\n%s", content)
+	}
+	if !strings.Contains(content, "confirm") {
+		t.Fatalf("подсказки без confirm:\n%s", content)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "delete?") {
+		t.Fatalf("чип всё ещё после esc:\n%s", content)
+	}
+}

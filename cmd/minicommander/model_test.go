@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -20,6 +24,10 @@ func press(m model, keys ...tea.KeyPressMsg) model {
 }
 
 func keyPress(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
+
+// typeKey — нажатие буквы так, как её шлёт терминал: с Text=rune (для
+// полей ввода theme.EditText смотрит на Text, а не на Code).
+func typeKey(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
 
 // fixture — папка с двумя файлами и одной подпапкой (пустой); outPath
 // рядом. Модель стоит в fixture.
@@ -40,6 +48,9 @@ func fixture(t *testing.T) (model, string) {
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18}) // rows=15
 	return mm.(model), out
 }
+
+// visible — список, который сейчас видно (отфильтрован + отсортирован).
+func visible(m model) []entry { return m.view }
 
 // Число строк окна: min(15, высота−3), на низком терминале — сколько влезет.
 func TestWindowSize(t *testing.T) {
@@ -165,14 +176,13 @@ func TestUpDownNavigation(t *testing.T) {
 	}
 }
 
-// Выход: Esc/Backspace/q/Ctrl+C — quit без файла; Enter — quit и
-// абсолютный путь в файле.
+// Выход: Esc/Backspace/q — quit без файла; Enter — quit и
+// абсолютный путь в файле. Ctrl+C больше не выходит — он копирует (этап 3).
 func TestQuitKeys(t *testing.T) {
 	for _, k := range []tea.KeyPressMsg{
 		{Code: tea.KeyEscape},
 		{Code: tea.KeyBackspace},
 		{Code: 'q'},
-		{Code: 'c', Mod: tea.ModCtrl},
 	} {
 		m, out := fixture(t)
 		m = press(m, k)
@@ -245,5 +255,849 @@ func TestHelp(t *testing.T) {
 	m = mm.(model)
 	if m.help {
 		t.Fatal("help still true after release")
+	}
+}
+
+// S: меню сортировки; буква срабатывает сразу, Shift — убыв.; Esc закрывает.
+func TestSortMenu(t *testing.T) {
+	m, _ := fixture(t)
+	if m.menu != menuNone {
+		t.Fatalf("menu %d at start", m.menu)
+	}
+	m = press(m, keyPress('s'))
+	if m.menu != menuSort {
+		t.Fatalf("menu %d after s", m.menu)
+	}
+	// буква name срабатывает сразу (возрастание), меню остаётся открытым
+	m = press(m, keyPress('n'))
+	if m.sortKey != "name" || !m.sortAsc {
+		t.Fatalf("sortKey %q asc %v", m.sortKey, m.sortAsc)
+	}
+	if m.menu != menuSort {
+		t.Fatalf("menu closed after letter: %d", m.menu)
+	}
+	// Shift+буква — убывание
+	m = press(m, tea.KeyPressMsg{Code: 'n', Mod: tea.ModShift})
+	if m.sortAsc {
+		t.Fatalf("shift+n should be desc")
+	}
+	// size
+	m = press(m, keyPress('s')) // s в меню — вариант size (буква пункта)
+	if m.sortKey != "size" {
+		t.Fatalf("sortKey %q after s-in-menu", m.sortKey)
+	}
+	// Esc закрывает меню, сортировка сохраняется
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d after esc", m.menu)
+	}
+	if m.sortKey != "size" {
+		t.Fatalf("sortKey lost: %q", m.sortKey)
+	}
+}
+
+// V: меню колонок; s/c/m переключают колонки; Esc закрывает.
+func TestColumnsMenu(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress('v'))
+	if m.menu != menuColumns {
+		t.Fatalf("menu %d after v", m.menu)
+	}
+	// s — размер: вкл
+	m = press(m, keyPress('s'))
+	if !m.cols.size {
+		t.Fatal("size column off after s")
+	}
+	if m.menu != menuColumns {
+		t.Fatal("columns menu closed after letter")
+	}
+	// s повторно — выкл
+	m = press(m, keyPress('s'))
+	if m.cols.size {
+		t.Fatal("size column still on after second s")
+	}
+	// c — создана, m — изменена
+	m = press(m, keyPress('c'), keyPress('m'))
+	if !m.cols.created || !m.cols.modified {
+		t.Fatalf("cols %+v", m.cols)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d after esc", m.menu)
+	}
+}
+
+// Фильтр: ctrl+f открывает ввод; буквы — просто буквы; Enter применяет;
+// Esc отменяет; пустой ввод = без фильтра.
+func TestFilter(t *testing.T) {
+	m, _ := fixture(t)
+	if len(visible(m)) != 3 {
+		t.Fatalf("entries %d", len(visible(m)))
+	}
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	if !m.filterInput {
+		t.Fatal("filter not open after ctrl+f")
+	}
+	// буквы в фильтре — просто буквы, не команды: s не открывает меню
+	m = press(m, typeKey('s'), typeKey('u'), typeKey('b'))
+	if string(m.filterText) != "sub" {
+		t.Fatalf("filterText %q", string(m.filterText))
+	}
+	if m.menu != menuNone {
+		t.Fatalf("s opened menu %d during filter input", m.menu)
+	}
+	// Enter применяет: список сужен до «sub»
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.filterInput {
+		t.Fatal("filter still open after enter")
+	}
+	if len(visible(m)) != 1 || visible(m)[0].name != "sub" {
+		t.Fatalf("filtered entries %+v", visible(m))
+	}
+	// пустой фильтр = всё: сбросим через ctrl+f + Enter на пустом
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	m = press(m, keyPress(tea.KeyEnter))
+	if len(visible(m)) != 3 {
+		t.Fatalf("entries after empty filter %d", len(visible(m)))
+	}
+}
+
+// Esc во время ввода фильтра отменяет: список полный.
+func TestFilterCancel(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	m = press(m, typeKey('z'), typeKey('e'), typeKey('b'), typeKey('r'), typeKey('a'))
+	if string(m.filterText) != "zebra" {
+		t.Fatalf("filterText %q", string(m.filterText))
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.filterInput || len(m.filterText) != 0 {
+		t.Fatalf("filter not cancelled: input=%v text=%q", m.filterInput, string(m.filterText))
+	}
+	if len(visible(m)) != 3 {
+		t.Fatalf("entries %d after cancel", len(visible(m)))
+	}
+}
+
+// fakeClip — подменяет швы буфера памятью: запись положить, чтение —
+// вернуть то же (как в clipboard_test, но для тестов модели).
+func fakeClip(t *testing.T) {
+	t.Helper()
+	origCopy, origPaste := wlCopyFn, wlPasteFn
+	t.Cleanup(func() { wlCopyFn, wlPasteFn = origCopy, origPaste })
+	var mime string
+	var data []byte
+	wlCopyFn = func(m string, d []byte) error { mime, data = m, d; return nil }
+	wlPasteFn = func(m string) ([]byte, error) {
+		if m == mime {
+			return data, nil
+		}
+		return nil, nil
+	}
+}
+
+func ctrl(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
+
+func alt(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Mod: tea.ModAlt} }
+
+// Ctrl+C копирует (не выходит!), Ctrl+V вставляет в другую папку;
+// вырезание оригинал уносит.
+func TestBufferCopyPaste(t *testing.T) {
+	fakeClip(t)
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress(tea.KeyDown)) // курсор на x.txt (sub — первая строка)
+	m = press(m, ctrl('c'))
+	if m.quit {
+		t.Fatal("ctrl+c вышел — должен копировать")
+	}
+	if m.bufCount != 1 || m.bufCut {
+		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	}
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
+	if m.dir != sub {
+		t.Fatalf("dir %q", m.dir)
+	}
+	m = press(m, ctrl('v'))
+	data, err := os.ReadFile(filepath.Join(sub, "x.txt"))
+	if err != nil || string(data) != "data" {
+		t.Fatalf("paste: %q err %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal("копия: оригинал пропал")
+	}
+}
+
+// Ctrl+X: оригинал уезжает (перемещение), буфер пустеет.
+func TestBufferCutPaste(t *testing.T) {
+	fakeClip(t)
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress(tea.KeyDown))
+	m = press(m, ctrl('x'))
+	if !m.bufCut || m.bufCount != 1 {
+		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	}
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
+	m = press(m, ctrl('v'))
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
+		t.Fatal("оригинал всё ещё на месте — вырезание не сработало")
+	}
+	data, err := os.ReadFile(filepath.Join(sub, "x.txt"))
+	if err != nil || string(data) != "data" {
+		t.Fatalf("paste: %q err %v", data, err)
+	}
+	if m.bufCount != 0 {
+		t.Fatalf("buf после вырезания %d", m.bufCount)
+	}
+}
+
+// Копирование внутри той же папки — сразу keep both (нумерация), без меню.
+func TestBufferSameDirCopy(t *testing.T) {
+	fakeClip(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, ctrl('c'), ctrl('v'))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d — в своей папке меню не должно быть", m.menu)
+	}
+	for _, name := range []string{"x.txt", "x 1.txt"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(data) != "data" {
+			t.Fatalf("%s: %q err %v", name, data, err)
+		}
+	}
+}
+
+// collideSetup — dir/x.txt («from-a») и sub/x.txt («from-b»); модель в dir,
+// курсор на x.txt, в буфере его путь (копия).
+func collideSetup(t *testing.T) model {
+	t.Helper()
+	fakeClip(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "x.txt"), "from-a")
+	write(filepath.Join(sub, "x.txt"), "from-b")
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress(tea.KeyDown)) // x.txt (sub — первая строка)
+	m = press(m, ctrl('c'))
+	if m.bufCount != 1 {
+		t.Fatalf("buf %d", m.bufCount)
+	}
+	return m
+}
+
+// r/replace: вставляемое занимает место, оригинал — в корзину.
+func TestCollideReplace(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
+	m = press(m, ctrl('v'))
+	if m.menu != menuCollide {
+		t.Fatalf("menu %d после ctrl+v", m.menu)
+	}
+	m = press(m, keyPress('r'))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d после r", m.menu)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-a" {
+		t.Fatalf("заменённый файл %q err %v", data, err)
+	}
+	tdir, err := TrashDir(filepath.Join(m.dir, "x.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(tdir, "files", "x.txt"))
+	if err != nil || string(data) != "from-b" {
+		t.Fatalf("корзина %q err %v", data, err)
+	}
+}
+
+// s/skip: ничего не вставлено.
+func TestCollideSkip(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight))
+	m = press(m, ctrl('v'))
+	m = press(m, keyPress('s'))
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-b" {
+		t.Fatalf("skip изменил файл: %q err %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, "x 1.txt")); err == nil {
+		t.Fatal("skip: лишний файл появился")
+	}
+}
+
+// k/keep both: два файла — оригинал и вставка с номером.
+func TestCollideKeep(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight))
+	m = press(m, ctrl('v'))
+	m = press(m, keyPress('k'))
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-b" {
+		t.Fatalf("оригинал %q err %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x 1.txt")); err != nil || string(data) != "from-a" {
+		t.Fatalf("вставка %q err %v", data, err)
+	}
+}
+
+// Esc снимает вопрос вставки: ничего не вставлено.
+func TestCollideCancel(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight))
+	m = press(m, ctrl('v'))
+	if m.menu != menuCollide {
+		t.Fatalf("menu %d", m.menu)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d после esc", m.menu)
+	}
+	if len(m.pendingCollide) != 0 {
+		t.Fatalf("pending %v", m.pendingCollide)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-b" {
+		t.Fatalf("отмена вставила: %q err %v", data, err)
+	}
+}
+
+// Выделение: space переключает; shift/alt/ctrl+space добавляют; enter пишет
+// путь папки (выделение на путь не влияет).
+func TestSelection(t *testing.T) {
+	m, _ := fixture(t)
+	// порядок: sub (папка), Zebra.txt, apple.txt — курсор на sub
+	if visible(m)[0].name != "sub" {
+		t.Fatalf("entries %+v", visible(m))
+	}
+	m = press(m, keyPress(' ')) // space — переключить строку под курсором (sub)
+	if !m.selected("sub") {
+		t.Fatal("sub not selected after space")
+	}
+	m = press(m, keyPress(' ')) // повторный space — убрать
+	if m.selected("sub") {
+		t.Fatal("sub still selected after second space")
+	}
+	// shift+space — добавить к выделению
+	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift})
+	if !m.selected("sub") {
+		t.Fatal("sub not selected after shift+space")
+	}
+	// enter пишет путь текущей папки, не падает
+	out := filepath.Join(t.TempDir(), "out")
+	m.outPath = out
+	m = press(m, keyPress(tea.KeyEnter))
+	if !m.quit {
+		t.Fatal("enter did not quit")
+	}
+	data, err := os.ReadFile(out)
+	if err != nil || string(data) != m.dir+"\n" {
+		t.Fatalf("out file %q err %v", string(data), err)
+	}
+}
+
+// X — удаление в корзину: файла нет в папке, есть в корзине (files/<имя>);
+// запись «deleted» в журнал; Ctrl+Z возвращает файл на место.
+func TestTrashKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress('x'))
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
+		t.Fatal("файл всё ещё в папке — X не удалил")
+	}
+	tdir, err := TrashDir(filepath.Join(dir, "x.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(tdir, "files", "x.txt")); err != nil || string(data) != "data" {
+		t.Fatalf("корзина: %q err %v", data, err)
+	}
+	if len(m.jr.entries) != 1 {
+		t.Fatalf("журнал: %d записей, want 1", len(m.jr.entries))
+	}
+	// Ctrl+Z — файл на месте, запись из журнала снята.
+	m = press(m, ctrl('z'))
+	if data, err := os.ReadFile(filepath.Join(dir, "x.txt")); err != nil || string(data) != "data" {
+		t.Fatalf("после ctrl+z: %q err %v", data, err)
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("запись журнала не снята после отмены")
+	}
+}
+
+// Корзина недоступна (HOME — никуда): X ставит вопрос «delete?», Enter
+// выполняет RemoveAll насовсем; в журнал не попадает.
+func TestTrashNoAccess(t *testing.T) {
+	t.Setenv("HOME", "/nonexistent-home-for-ex-test")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress('x'))
+	if m.confirm != "delete?" {
+		t.Fatalf("confirm %q, want «delete?»", m.confirm)
+	}
+	// Файл на месте: вопрос ещё не подтверждён.
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatalf("файл пропал до подтверждения: %v", err)
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
+		t.Fatal("файл не удалён насовсем после enter")
+	}
+	if m.confirm != "" {
+		t.Fatal("вопрос не снят после подтверждения")
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("удаление насовсем не должно быть в журнале")
+	}
+}
+
+// Внешнее изменение после удаления (файл снова появился на том же месте) —
+// Ctrl+Z отказывается словом с причиной; файл не тронут, запись осталась.
+func TestUndoRefusal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress('x')) // в корзину, запись в журнале
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m = press(m, ctrl('z')) // мир изменился — отказ
+	if m.err == "" {
+		t.Fatal("отмена должна отказаться словом")
+	}
+	if !strings.Contains(m.err, "cannot undo") {
+		t.Fatalf("err %q", m.err)
+	}
+	if len(m.jr.entries) != 1 {
+		t.Fatal("после отказа запись должна остаться в журнале")
+	}
+	// Файл не тронут: отказ не удалил и не вернул корзину.
+	if data, err := os.ReadFile(filepath.Join(dir, "x.txt")); err != nil || string(data) != "new" {
+		t.Fatalf("файл после отказа: %q err %v", data, err)
+	}
+}
+
+// Вопрос «delete?»: повторный X — ничего; Esc снимает вопрос и больше
+// ничего не делает; любая другая клавиша тоже снимает вопрос.
+func TestConfirmEsc(t *testing.T) {
+	t.Setenv("HOME", "/nonexistent-home-for-ex-test")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress('x'))
+	if m.confirm != "delete?" {
+		t.Fatalf("confirm %q", m.confirm)
+	}
+	m = press(m, keyPress('x')) // повторное нажатие — ничего не меняется
+	if m.confirm != "delete?" {
+		t.Fatal("повторный X изменил вопрос")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal("файл пропал при повторном X")
+	}
+	m = press(m, keyPress(tea.KeyEsc)) // Esc снимает вопрос, не выходит
+	if m.confirm != "" {
+		t.Fatal("esc не снял вопрос")
+	}
+	if m.quit {
+		t.Fatal("esc не должен выходить, пока вопрос висит")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal("файл пропал после esc")
+	}
+	// Любая другая клавиша тоже снимает вопрос.
+	m = press(m, keyPress('x'))
+	m = press(m, keyPress(tea.KeyDown))
+	if m.confirm != "" {
+		t.Fatal("вопрос должен сниматься любой клавишей")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal("файл пропал после клавиши, снимавшей вопрос")
+	}
+}
+
+// Замена при вставке (меню совпадения, r) попадает в журнал: Ctrl+Z
+// возвращает старый файл на место (перекрывает вставленный).
+func TestReplaceUndo(t *testing.T) {
+	m := collideSetup(t)
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
+	m = press(m, ctrl('v'))
+	if m.menu != menuCollide {
+		t.Fatalf("menu %d после ctrl+v", m.menu)
+	}
+	m = press(m, keyPress('r')) // заменить: старый «from-b» — в корзину
+	if m.menu != menuNone {
+		t.Fatalf("menu %d после r", m.menu)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-a" {
+		t.Fatalf("после замены: %q err %v", data, err)
+	}
+	m = press(m, ctrl('z'))
+	if data, err := os.ReadFile(filepath.Join(m.dir, "x.txt")); err != nil || string(data) != "from-b" {
+		t.Fatalf("после ctrl+z: %q err %v", data, err)
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("запись журнала не снята после отмены")
+	}
+}
+
+// R — переименование: поле предзаполнено старым именем, буквы — просто
+// буквы, Enter применяет; запись «renamed» в журнале, Ctrl+Z возвращает
+// имя.
+func TestRename(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt (sub — первая строка)
+	m = press(m, keyPress('r'))
+	if !m.renameInput {
+		t.Fatal("поле не открылось после r")
+	}
+	if string(m.renameText) != "Zebra.txt" {
+		t.Fatalf("предзаполнение поля %q", string(m.renameText))
+	}
+	// Ctrl+Backspace стирает всё, буквы — просто буквы
+	m = press(m, ctrl(tea.KeyBackspace))
+	if len(m.renameText) != 0 {
+		t.Fatalf("ctrl+backspace не стёр: %q", string(m.renameText))
+	}
+	m = press(m, typeKey('n'), typeKey('e'), typeKey('w'))
+	if string(m.renameText) != "new" {
+		t.Fatalf("renameText %q", string(m.renameText))
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.renameInput {
+		t.Fatal("поле всё ещё открыто после enter")
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, "new")); err != nil {
+		t.Fatalf("переименованного файла нет: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("старое имя всё ещё на месте")
+	}
+	if len(m.jr.entries) != 1 {
+		t.Fatalf("журнал: %d записей, want 1", len(m.jr.entries))
+	}
+	// Ctrl+Z — имя обратно, запись снята.
+	m = press(m, ctrl('z'))
+	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
+		t.Fatalf("после ctrl+z: %v", err)
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("запись журнала не снята после отмены")
+	}
+}
+
+// Esc во время ввода нового имени отменяет: имя то же, журнала нет.
+func TestRenameCancel(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown))
+	m = press(m, keyPress('r'))
+	m = press(m, typeKey('q')) // часть имени набрана
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.renameInput || len(m.renameText) != 0 {
+		t.Fatalf("ввод не отменён: input=%v text=%q", m.renameInput, string(m.renameText))
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
+		t.Fatalf("имя изменилось после отмены: %v", err)
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("журнал после отмены не пуст")
+	}
+	// пустое поле при Enter — тоже отмена (как Esc)
+	m = press(m, keyPress('r'))
+	m = press(m, ctrl(tea.KeyBackspace))
+	m = press(m, keyPress(tea.KeyEnter))
+	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
+		t.Fatalf("пустое имя удалило файл: %v", err)
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatal("пустое имя не должно быть в журнале")
+	}
+}
+
+// Цель занята: переименование получает номер (UniqueName), оригинал цел.
+func TestRenameCollision(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyDown)) // apple.txt
+	m = press(m, keyPress('r'))
+	m = press(m, ctrl(tea.KeyBackspace))
+	for _, r := range "Zebra.txt" {
+		m = press(m, typeKey(r))
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra 1.txt")); err != nil {
+		t.Fatalf("нет файла с номером: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.dir, "Zebra.txt")); err != nil || string(data) != "x" {
+		t.Fatalf("оригинал изменён: %q err %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(m.dir, "apple.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("старое имя всё ещё на месте")
+	}
+}
+
+// Alt+C: меню n/p; n кладёт имена, p — пути (по одному на строку)
+// в обычный текст (seam wlCopyFn через fakeClip).
+func TestAltCMenu(t *testing.T) {
+	fakeClip(t)
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	m = press(m, alt('c'))
+	if m.menu != menuCopyText {
+		t.Fatalf("menu %d после alt+c", m.menu)
+	}
+	m = press(m, keyPress('n')) // имена
+	if m.menu != menuNone {
+		t.Fatalf("menu %d после n", m.menu)
+	}
+	data, _ := wlPasteFn(mimeText)
+	if string(data) != "Zebra.txt" {
+		t.Fatalf("имена: %q", data)
+	}
+	m = press(m, alt('c'))
+	m = press(m, keyPress('p')) // пути
+	if m.menu != menuNone {
+		t.Fatalf("menu %d после p", m.menu)
+	}
+	data, _ = wlPasteFn(mimeText)
+	if string(data) != filepath.Join(m.dir, "Zebra.txt") {
+		t.Fatalf("пути: %q", data)
+	}
+	// несколько строк — по одному на строку (выделены Zebra.txt и apple.txt)
+	m = press(m, keyPress(' '), keyPress(tea.KeyDown), keyPress(' '))
+	m = press(m, alt('c'), keyPress('n'))
+	data, _ = wlPasteFn(mimeText)
+	if got := strings.Split(string(data), "\n"); len(got) != 2 || got[0] != "Zebra.txt" || got[1] != "apple.txt" {
+		t.Fatalf("несколько имён: %q", data)
+	}
+}
+
+// F на текстовом файле: $EDITOR через editorFn (seam).
+func TestFOpenText(t *testing.T) {
+	orig := editorFn
+	t.Cleanup(func() { editorFn = orig })
+	var gotName string
+	var gotArgs []string
+	editorFn = func(name string, args ...string) error {
+		gotName, gotArgs = name, args
+		return nil
+	}
+	t.Setenv("EDITOR", "stub-editor")
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt — текст
+	m = press(m, keyPress('f'))
+	if gotName != "stub-editor" || len(gotArgs) != 1 || gotArgs[0] != filepath.Join(m.dir, "Zebra.txt") {
+		t.Fatalf("редактор %q args %v", gotName, gotArgs)
+	}
+}
+
+// F на не-тексте и F на тексте с пустым $EDITOR — xdg-open (seam).
+func TestFOpenOther(t *testing.T) {
+	orig := xdgOpenFn
+	t.Cleanup(func() { xdgOpenFn = orig })
+	var got []string
+	xdgOpenFn = func(path string) error { got = append(got, path); return nil }
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "img.bin")
+	if err := os.WriteFile(bin, []byte{0, 1, 2, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	txt := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(txt, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	// порядок: img.bin, note.txt (имена по возрастанию); курсор на 0
+	if len(visible(m)) != 2 || visible(m)[0].name != "img.bin" {
+		t.Fatalf("entries %+v", visible(m))
+	}
+	// img.bin — не текст: даже при заданном $EDITOR — xdg-open
+	t.Setenv("EDITOR", "stub-editor")
+	m = press(m, keyPress('f'))
+	if len(got) != 1 || got[0] != bin {
+		t.Fatalf("xdg-open для не-текста: %v", got)
+	}
+	// note.txt при пустом $EDITOR — xdg-open
+	m = press(m, keyPress(tea.KeyDown))
+	t.Setenv("EDITOR", "")
+	m = press(m, keyPress('f'))
+	if len(got) != 2 || got[1] != txt {
+		t.Fatalf("xdg-open для текста без редактора: %v", got)
+	}
+}
+
+// F на папке — войти в неё (как →).
+func TestFOpenDir(t *testing.T) {
+	m, _ := fixture(t)
+	root := m.dir
+	m = press(m, keyPress('f')) // курсор на sub
+	if m.dir != filepath.Join(root, "sub") || len(m.entries) != 0 || m.cursor != -1 {
+		t.Fatalf("dir %q entries %d cursor %d", m.dir, len(m.entries), m.cursor)
+	}
+}
+
+// msgCollector — шов send: собирает сообщения фоновых операций.
+type msgCollector struct {
+	mu   sync.Mutex
+	msgs []tea.Msg
+}
+
+func (c *msgCollector) send(msg tea.Msg) {
+	c.mu.Lock()
+	c.msgs = append(c.msgs, msg)
+	c.mu.Unlock()
+}
+
+// wait ждёт, пока соберётся не меньше n сообщений (до 2 секунд).
+func (c *msgCollector) wait(n int) []tea.Msg {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		have := len(c.msgs)
+		c.mu.Unlock()
+		if have >= n {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.msgs
+}
+
+// Фоновая операция: runOp считает операции, горутина шлёт прогресс и итог.
+func TestBackgroundOp(t *testing.T) {
+	c := &msgCollector{}
+	m, _ := fixture(t)
+	m.send = c.send
+	release := make(chan struct{})
+	m.runOp("copying", func(prog func(done, total int64)) error {
+		prog(1, 2)
+		<-release
+		return errors.New("boom")
+	})
+	if m.opsRunning != 1 {
+		t.Fatalf("opsRunning %d", m.opsRunning)
+	}
+	close(release)
+	msgs := c.wait(2)
+	if len(msgs) < 2 {
+		t.Fatalf("сообщений %d, want 2", len(msgs))
+	}
+	if p, ok := msgs[0].(opProgressMsg); !ok || p.desc != "copying" || p.done != 1 || p.total != 2 {
+		t.Fatalf("первое сообщение %+v", msgs[0])
+	}
+	d, ok := msgs[1].(opDoneMsg)
+	if !ok || d.err == nil || d.err.Error() != "boom" {
+		t.Fatalf("итог %+v", msgs[1])
+	}
+	// модель обработала итог: счётчик 0, ошибка словом
+	mm, _ := m.Update(d)
+	m = mm.(model)
+	if m.opsRunning != 0 || m.err != "boom" {
+		t.Fatalf("после opDone: opsRunning %d err %q", m.opsRunning, m.err)
+	}
+}
+
+// Esc во время операции — вопрос «wait?»; Enter — выход после последней.
+func TestWaitOnQuit(t *testing.T) {
+	c := &msgCollector{}
+	m, _ := fixture(t)
+	m.send = c.send
+	release := make(chan struct{})
+	m.runOp("copying", func(prog func(done, total int64)) error {
+		<-release
+		return nil
+	})
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.confirm != "wait?" {
+		t.Fatalf("confirm %q", m.confirm)
+	}
+	if m.quit {
+		t.Fatal("выйден во время операции")
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.quit {
+		t.Fatal("выйден до конца операции")
+	}
+	if !m.pendingQuit {
+		t.Fatal("pendingQuit не поставлен")
+	}
+	close(release)
+	msgs := c.wait(1)
+	if len(msgs) != 1 {
+		t.Fatalf("сообщений %d", len(msgs))
+	}
+	mm, _ := m.Update(msgs[0])
+	m = mm.(model)
+	if !m.quit {
+		t.Fatal("не вышел после последней операции")
+	}
+	if m.opsRunning != 0 {
+		t.Fatalf("opsRunning %d", m.opsRunning)
+	}
+}
+
+// inotify: курсор остаётся на своём имени после перечитывания.
+func TestInotifyCursorStays(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	mm, _ := m.Update(dirChangedMsg{})
+	m = mm.(model)
+	if m.cursor < 0 || visible(m)[m.cursor].name != "Zebra.txt" {
+		t.Fatalf("курсор после inotify: %+v", visible(m))
 	}
 }

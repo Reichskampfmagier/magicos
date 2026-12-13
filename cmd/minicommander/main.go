@@ -24,8 +24,39 @@ func main() {
 		fail(err)
 	}
 	m := newModel(theme.New(true), dir, os.Args[1])
+	// tea.NewProgram копирует модель по значению: send надо ставить
+	// замыканием-переходником, иначе внутри программы он останется nil
+	// и inotify-события до модели не дойдут.
+	// release/restore — тот же приём-переходник: программа создаётся
+	// позже, а поля модели копируются по значению.
+	var sendFn func(tea.Msg)
+	var releaseFn, restoreFn func() error
+	m.send = func(msg tea.Msg) {
+		if sendFn != nil {
+			sendFn(msg)
+		}
+	}
+	m.release = func() error {
+		if releaseFn != nil {
+			return releaseFn()
+		}
+		return nil
+	}
+	m.restore = func() error {
+		if restoreFn != nil {
+			return restoreFn()
+		}
+		return nil
+	}
+	p := tea.NewProgram(m)
+	sendFn = p.Send // inotify-горутина шлёт события через программу
+	releaseFn, restoreFn = p.ReleaseTerminal, p.RestoreTerminal
 	// Строчная — без alt-screen: блок рисуется прямо под командой.
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	final, err := p.Run()
+	if fm, ok := final.(model); ok {
+		fm.stopWatch()
+	}
+	if err != nil {
 		fail(err)
 	}
 }

@@ -4,12 +4,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-// entry — строка списка: имя файла или папки и флаг «папка».
+// entry — строка списка: имя файла или папки, флаг «папка», stat-поля
+// (размер, время изменения). size папки = -1 (прочерк): папки не обходим
+// ради цифры.
 type entry struct {
-	name string
-	dir  bool
+	name  string
+	dir   bool
+	size  int64
+	mtime time.Time
 }
 
 // readEntries — список папки: папки всегда первыми, файлы после; внутри
@@ -23,11 +30,15 @@ func readEntries(dir string) ([]entry, error) {
 	}
 	out := make([]entry, 0, len(list))
 	for _, d := range list {
-		e := entry{name: d.Name(), dir: d.IsDir()}
+		e := entry{name: d.Name(), dir: d.IsDir(), size: -1}
 		if !e.dir && d.Type()&os.ModeSymlink != 0 {
 			if st, err := os.Stat(filepath.Join(dir, e.name)); err == nil && st.IsDir() {
 				e.dir = true
+				e.size = -1
 			}
+		}
+		if !e.dir {
+			_ = statEntry(filepath.Join(dir, e.name), &e) // ошибка stat не роняет строку
 		}
 		out = append(out, e)
 	}
@@ -41,4 +52,25 @@ func readEntries(dir string) ([]entry, error) {
 		return 1
 	})
 	return out, nil
+}
+
+// statEntry — размер и время изменения файла (AT_SYMLINK_NOFOLLOW: у
+// симлинка — его собственные метаданные, не цели). Путь должен существовать.
+// Папке размер не ставится (e.dir → size остаётся -1): папки не обходим.
+func statEntry(path string, e *entry) error {
+	var st unix.Statx_t
+	mask := unix.STATX_MTIME
+	if !e.dir {
+		mask |= unix.STATX_SIZE
+	}
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, mask, &st); err != nil {
+		return err
+	}
+	if e.dir {
+		e.size = -1 // папке размер не ставится: не обходим ради цифры
+	} else {
+		e.size = int64(st.Size)
+	}
+	e.mtime = time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec))
+	return nil
 }

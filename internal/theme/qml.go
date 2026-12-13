@@ -38,7 +38,9 @@ func QML() string {
 	prop := func(name string, c color.Color) { fmt.Fprintf(&b, "\treadonly property color %s: %s\n", name, hex(c)) }
 	prop("bg", p.Bg)
 	prop("line", p.Line)
-	prop("notice", p.Notice) // первое предупреждение: синяя рамка
+	prop("notice", p.Notice)   // первое предупреждение: синяя рамка
+	prop("sortKey", p.SortKey) // активная колонка/сортировка (ex)
+	prop("selBg", p.SelBg)     // фон выделенного файла (ex)
 	for i, g := range p.Gray {
 		prop(fmt.Sprintf("gray%d", i), g)
 	}

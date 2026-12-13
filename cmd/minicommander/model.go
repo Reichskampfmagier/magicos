@@ -1,8 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -12,6 +17,20 @@ import (
 // maxRows — максимум строк списка; на низком терминале меньше
 // (WindowSizeMsg: min(15, высота−3) — рамка 2 строки, подсказки 1).
 const maxRows = 15
+
+// menuKind — какое меню открыто (S/V заменяют область списка).
+type menuKind int
+
+const (
+	menuNone     menuKind = iota
+	menuSort              // S: сортировка
+	menuColumns           // V: колонки
+	menuCollide           // вставка при совпадении имён: r/s/k
+	menuCopyText          // Alt+C: скопировать имена/пути
+)
+
+// cols — какие колонки видны (V).
+type cols struct{ size, created, modified bool }
 
 type model struct {
 	st       theme.Styles
@@ -26,36 +45,161 @@ type model struct {
 	help     bool   // h зажата — сетка подсказок вместо содержимого
 	quit     bool
 	err      string // «no access» — папка не читается
+
+	// Вид (этап 2).
+	menu        menuKind        // открытое меню (S/V), иначе menuNone
+	menuSel     int             // выбранная строка меню
+	sortKey     string          // сортировка внутри групп: name, size, mtime
+	sortAsc     bool            // порядок: возрастание
+	cols        cols            // видимые колонки (V)
+	filterText  []rune          // вводимый фильтр (Ctrl+F)
+	filterInput bool            // фильтр сейчас вводится (в верхней линии)
+	filter      string          // применённый фильтр (нижний регистр)
+	renameInput bool            // переименование сейчас вводится (R, в верхней линии)
+	renameText  []rune          // вводимое новое имя (предзаполнено старым)
+	renameOld   string          // старое имя переименоываемого файла
+	sel         map[string]bool // выделенные имена (Space и модификаторы)
+	anchor      int             // якорь выделения (−1 нет): для shift+space
+
+	view []entry // то, что видно: отфильтровано + отсортировано (навигация по нему)
+
+	// Буфер обмена (этап 3): Ctrl+C/X кладёт файлы, Ctrl+V вставляет.
+	bufCount       int      // файлов в буфере (0 — пусто); метка внизу окна
+	bufCut         bool     // буфер — вырезанное (перемещение при вставке)
+	pendingCollide []string // источники, ждущие решения о совпадении имён
+	pendingCut     bool     // эта вставка — вырезанная
+
+	// Операции и отмена (этап 3).
+	jr          journal  // журнал операций для Ctrl+Z (только в памяти)
+	confirm     string   // вопрос у строки («delete?»/«wait?»), пусто — вопроса нет
+	pendRemove  []string // пути, ждущие подтверждения «delete?»
+	opsRunning  int      // сколько фоновых операций идёт сейчас
+	prog        opProg   // прогресс-строка (нижняя линия во время операции)
+	pendingQuit bool     // выйти, когда закончатся все фоновые операции
+
+	// Открытие (этап 3): F — внешний редактор/просмотр.
+	release func() error // снять интерфейс на время внешней программы (main.go: p.ReleaseTerminal)
+	restore func() error // вернуть интерфейс после внешней программы
+
+	watch   *watcher      // inotify-наблюдение за текущей папкой
+	send    func(tea.Msg) // отправка сообщений в программу (Program.Send)
+	started bool          // наблюдение запущено (при первом WindowSizeMsg)
+}
+
+// dirChangedMsg — inotify сообщил об изменении в папке.
+type dirChangedMsg struct{}
+
+// opProgressMsg — ход фоновой операции; opDoneMsg — её итог.
+type opProgressMsg struct {
+	desc        string
+	done, total int64
+}
+
+type opDoneMsg struct {
+	desc string
+	err  error
+}
+
+// opProg — состояние прогресс-строки (нижняя линия, пока идёт операция).
+type opProg struct {
+	active      bool
+	desc        string
+	done, total int64
+}
+
+// text — подпись прогресс-строки: проценты, если total известен, иначе байты.
+func (p opProg) text() string {
+	if p.total > 0 {
+		return fmt.Sprintf("%s %d%%", p.desc, p.done*100/p.total)
+	}
+	return fmt.Sprintf("%s %s", p.desc, formatBytes(p.done))
+}
+
+// formatBytes — число байт по-человечески: B/KiB/MiB/GiB, один знак после запятой.
+func formatBytes(n int64) string {
+	const k = 1024
+	switch {
+	case n < k:
+		return fmt.Sprintf("%d B", n)
+	case n < k*k:
+		return fmt.Sprintf("%.1f KiB", float64(n)/k)
+	case n < k*k*k:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(k*k))
+	default:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(k*k*k))
+	}
+}
+
+// runOp запускает фоновую операцию: считает её в opsRunning и отдаёт
+// результат через send (opProgressMsg — ход, opDoneMsg — итог). send —
+// Program.Send в программе; в тестах его подменяют коллектором.
+func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) {
+	m.opsRunning++
+	send := m.send
+	prog := func(done, total int64) {
+		if send != nil {
+			send(opProgressMsg{desc: desc, done: done, total: total})
+		}
+	}
+	go func() {
+		err := fn(prog)
+		if send != nil {
+			send(opDoneMsg{desc: desc, err: err})
+		}
+	}()
 }
 
 func newModel(st theme.Styles, dir, outPath string) model {
-	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows}
+	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
+		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: -1}
 	m.load()
 	return m
+}
+
+// selected — выделена ли запись с этим именем.
+func (m model) selected(name string) bool { return m.sel[name] }
+
+// applyFilter — применяет фильтр и сортировку: view становится тем, что
+// видно (отфильтровано по подстроке в имени + отсортировано); entries —
+// полный список (не меняется); курсор — на первую видимую строку.
+func (m *model) applyFilter() {
+	src := m.entries
+	if m.filter != "" {
+		out := make([]entry, 0, len(src))
+		for _, e := range src {
+			if strings.Contains(strings.ToLower(e.name), m.filter) {
+				out = append(out, e)
+			}
+		}
+		src = out
+	}
+	m.view = sortEntries(src, m.sortKey, m.sortAsc)
+	m.cursor, m.start = -1, 0
+	if len(m.view) > 0 {
+		m.cursor = 0
+	}
 }
 
 // load читает текущую папку. Не читается — ошибка видна, список пуст.
 func (m *model) load() {
 	entries, err := readEntries(m.dir)
 	if err != nil {
-		m.err, m.entries, m.cursor, m.start = "no access", nil, -1, 0
+		m.err, m.entries, m.view, m.cursor, m.start = "no access", nil, nil, -1, 0
 		return
 	}
 	m.err = ""
 	m.entries = entries
-	m.cursor, m.start = -1, 0
-	if len(entries) > 0 {
-		m.cursor = 0
-	}
+	m.applyFilter() // view = отфильтровано + отсортировано; курсор на первую
 }
 
 // gotoDir переходит в папку: курсор — на landedOn (если она есть в
-// списке), иначе на первую строку.
+// списке), иначе на первую строку. Наблюдение inotify пересоздаётся под
+// новую папку.
 func (m *model) gotoDir(dir, landedOn string) {
 	m.dir = filepath.Clean(dir)
 	m.load()
 	if landedOn != "" {
-		for i, e := range m.entries {
+		for i, e := range m.view {
 			if e.name == landedOn {
 				m.cursor = i
 				break
@@ -63,14 +207,49 @@ func (m *model) gotoDir(dir, landedOn string) {
 		}
 	}
 	m.scroll()
+	m.rewatch()
+}
+
+// rewatch — пересоздать inotify-наблюдение под текущую папку. Наблюдение
+// нужно только реальной программе (send != nil): в тестах send нет, и
+// фоновых горутин не создаётся.
+func (m *model) rewatch() {
+	if m.watch != nil {
+		m.watch.Close()
+		m.watch = nil
+	}
+	if m.send == nil {
+		return
+	}
+	w, err := newWatcher(m.dir, m.onInotify)
+	if err != nil {
+		return // не удалось следить — список просто не обновляется сам
+	}
+	m.watch = w
+}
+
+// onInotify — callback inotify: сообщает модели об изменении (через
+// канал горутине программы). Вызывается из горутки watcher'а.
+func (m *model) onInotify(name string) {
+	if m.send != nil {
+		m.send(dirChangedMsg{})
+	}
+}
+
+// stopWatch — остановить наблюдение при выходе.
+func (m *model) stopWatch() {
+	if m.watch != nil {
+		m.watch.Close()
+		m.watch = nil
+	}
 }
 
 // enterDir — →: войти в папку под курсором. На файле — ничего.
 func (m *model) enterDir() {
-	if m.cursor < 0 || !m.entries[m.cursor].dir {
+	if m.cursor < 0 || !m.view[m.cursor].dir {
 		return
 	}
-	name := m.entries[m.cursor].name
+	name := m.view[m.cursor].name
 	m.gotoDir(filepath.Join(m.dir, name), "")
 }
 
@@ -86,7 +265,7 @@ func (m *model) upDir() {
 
 // move двигает курсор на d строк, у краёв — не выходит.
 func (m *model) move(d int) {
-	n := len(m.entries)
+	n := len(m.view)
 	if n == 0 {
 		return
 	}
@@ -98,14 +277,14 @@ func (m *model) move(d int) {
 func (m *model) page(d int) { m.move(d * m.rows) }
 
 // home/end — первая и последняя строка.
-func (m *model) home() { m.move(-len(m.entries)) }
-func (m *model) end()  { m.move(+len(m.entries)) }
+func (m *model) home() { m.move(-len(m.view)) }
+func (m *model) end()  { m.move(+len(m.view)) }
 
 // size — сколько строк списка показать: когда список длиннее окна, две
 // строки отдаётся указателям «↑ N more» / «↓ N more» сверху и снизу
 // (как в clock).
 func (m model) size() int {
-	if len(m.entries) > m.rows {
+	if len(m.view) > m.rows {
 		return max(m.rows-2, 1)
 	}
 	return m.rows
@@ -114,7 +293,7 @@ func (m model) size() int {
 // scroll — окно следует за курсором минимально: сдвигается только когда
 // курсор ушёл за край.
 func (m *model) scroll() {
-	n := len(m.entries)
+	n := len(m.view)
 	size := m.size()
 	if n == 0 || m.rows <= 0 || m.cursor < 0 {
 		m.start = 0
@@ -131,7 +310,7 @@ func (m *model) scroll() {
 
 // window — диапазон видимых записей [lo, hi).
 func (m model) window() (int, int) {
-	return m.start, min(m.start+m.size(), len(m.entries))
+	return m.start, min(m.start+m.size(), len(m.view))
 }
 
 // finish — Enter: записать текущую папку в файл результата и выйти.
@@ -150,9 +329,49 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.rows = min(maxRows, max(1, msg.Height-3))
 		m.scroll()
+		if !m.started {
+			m.started = true
+			m.rewatch() // наблюдение запускается при первом кадре (program уже работает)
+		}
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
+
+	case dirChangedMsg: // inotify: папка изменилась — перечитать список
+		// Курсор остаётся на том же имени: load() ставит его на первую
+		// строку, здесь возвращаем на прежнюю запись (если она цела).
+		keep := ""
+		if m.cursor >= 0 && m.cursor < len(m.view) {
+			keep = m.view[m.cursor].name
+		}
+		m.load()
+		if keep != "" {
+			for i, e := range m.view {
+				if e.name == keep {
+					m.cursor = i
+					break
+				}
+			}
+		}
+		m.scroll()
+
+	case opProgressMsg: // ход фоновой операции — прогресс-строка
+		m.prog = opProg{active: true, desc: msg.desc, done: msg.done, total: msg.total}
+
+	case opDoneMsg: // итог фоновой операции: счётчик, ошибка, выход по pendingQuit
+		if m.opsRunning > 0 {
+			m.opsRunning--
+		}
+		if msg.err != nil {
+			m.err = msg.err.Error()
+		}
+		if m.prog.active && m.prog.desc == msg.desc {
+			m.prog = opProg{}
+		}
+		if m.pendingQuit && m.opsRunning <= 0 {
+			m.quit = true
+			return m, tea.Quit
+		}
 
 	case tea.KeyReleaseMsg: // отпустили h — сетка подсказок снята
 		if m.help && theme.Key(tea.KeyPressMsg(msg)) == "h" {
@@ -160,12 +379,44 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
+		// Фильтр вводится: буквы — просто буквы, а не команды.
+		if m.filterInput {
+			return m.filterKey(msg)
+		}
+		// Переименование вводится: то же правило для всех клавиш.
+		if m.renameInput {
+			return m.renameKey(msg)
+		}
 		k := theme.Key(msg)
 		if k == "backspace" {
 			k = "esc" // Backspace вне текстовых полей — то же, что Esc
 		}
+		// Вопрос у строки («delete?», «wait?»): Enter подтверждает,
+		// повторное нажатие клавиши действия ничего не меняет, любая
+		// другая клавиша снимает вопрос (общее правило подтверждения).
+		if m.confirm != "" {
+			if k == "enter" {
+				if m.confirm == "wait?" {
+					m.confirm = ""
+					m.pendingQuit = true // выход после последней операции
+				} else {
+					m.confirmRemove()
+				}
+			} else if k != "x" {
+				m.confirm, m.pendRemove = "", nil
+			}
+			return m, nil
+		}
+		// Открытое меню S/V: буква варианта срабатывает сразу.
+		if m.menu != menuNone {
+			return m.menuKey(k)
+		}
 		switch k {
-		case "esc", "q", "ctrl+c":
+		case "esc", "q":
+			if m.opsRunning > 0 {
+				m.confirm = "wait?" // выход — после конца операций
+				return m, nil
+			}
 			m.quit = true
 			return m, tea.Quit
 		case "up":
@@ -189,7 +440,579 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "h":
 			m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
+		case "s":
+			m.openMenu(menuSort)
+		case "v":
+			m.openMenu(menuColumns)
+		case "ctrl+f":
+			m.filterInput, m.filterText = true, m.filterText[:0]
+		case "ctrl+c":
+			m.copyToBuffer(false)
+		case "ctrl+x":
+			m.copyToBuffer(true)
+		case "ctrl+v":
+			m.pasteBuffer()
+		case "x":
+			m.trashTargets()
+		case "r":
+			m.startRename()
+		case "f":
+			m.openTarget()
+		case "alt+c":
+			m.openMenu(menuCopyText)
+		case "ctrl+z":
+			m.undoOp()
+		case "space":
+			m.toggleSelect(m.cursor)
+		case "shift+space", "alt+space", "ctrl+space":
+			m.addSelect(m.cursor)
 		}
 	}
 	return m, nil
+}
+
+// openMenu — открыть меню S/V; курсор — на первом варианте.
+func (m *model) openMenu(k menuKind) {
+	m.menu, m.menuSel, m.help = k, 0, false
+}
+
+// menuKey — клавиша при открытом меню. Буква варианта срабатывает
+// сразу (с Shift — в обратную сторону); Esc закрывает; enter — закрывает.
+// Меню совпадения вставки: r/s/k решают за все совпадения этой вставки
+// и закрывают меню; Esc/enter отменяют вставку.
+func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
+	if m.menu == menuCollide {
+		switch k {
+		case "r", "s", "k":
+			m.resolveCollide(k)
+			m.menu = menuNone
+		case "esc", "enter":
+			m.pendingCollide, m.pendingCut = nil, false
+			m.menu = menuNone
+		}
+		return m, nil
+	}
+	if m.menu == menuCopyText {
+		switch k {
+		case "n", "p":
+			m.copyTextChoice(k)
+			m.menu = menuNone
+		case "esc", "enter":
+			m.menu = menuNone
+		}
+		return m, nil
+	}
+	switch k {
+	case "esc", "enter":
+		m.menu = menuNone
+		return m, nil
+	}
+	if m.menu == menuSort {
+		switch {
+		case k == "n":
+			m.setSort("name", true)
+		case k == "shift+n":
+			m.setSort("name", false)
+		case k == "s":
+			m.setSort("size", true)
+		case k == "shift+s":
+			m.setSort("size", false)
+		case k == "c":
+			m.setSort("mtime", true) // created пока как mtime (этап 2: одна дата)
+		case k == "shift+c":
+			m.setSort("mtime", false)
+		}
+		return m, nil
+	}
+	// menuColumns: s/c/m переключают колонки.
+	switch k {
+	case "s":
+		m.cols.size = !m.cols.size
+	case "c":
+		m.cols.created = !m.cols.created
+	case "m":
+		m.cols.modified = !m.cols.modified
+	}
+	return m, nil
+}
+
+// setSort — задать сортировку и перестроить вид.
+func (m *model) setSort(key string, asc bool) {
+	m.sortKey, m.sortAsc = key, asc
+	m.applyFilter()
+	m.scroll()
+}
+
+// filterKey — клавиша при вводе фильтра: буквы — просто буквы, Backspace
+// стирает знак, Ctrl/Alt+Backspace — всё; Enter применяет, Esc отменяет.
+func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	text, ok := theme.EditText(msg, m.filterText, 256)
+	m.filterText = text
+	if ok {
+		return m, nil // текст поля изменён; команды не выполняем
+	}
+	k := theme.Key(msg)
+	switch k {
+	case "enter":
+		m.filterInput = false
+		m.filter = strings.ToLower(string(m.filterText))
+		m.applyFilter()
+		m.scroll()
+		return m, nil
+	case "esc":
+		m.filterInput, m.filterText = false, m.filterText[:0]
+		m.filter = ""
+		m.applyFilter()
+		m.scroll()
+		return m, nil
+	}
+	return m, nil
+}
+
+// startRename — R: имя файла под курсором становится полем ввода
+// (предзаполнено старым именем); поле видно в верхней линии. Курсора
+// нет — ничего.
+func (m *model) startRename() {
+	if m.cursor < 0 || m.cursor >= len(m.view) {
+		return
+	}
+	m.renameInput = true
+	m.renameOld = m.view[m.cursor].name
+	m.renameText = []rune(m.renameOld)
+}
+
+// renameKey — клавиша при вводе нового имени: буквы — просто буквы,
+// Backspace стирает знак, Ctrl/Alt+Backspace — всё; Enter применяет,
+// Esc отменяет. Пустое имя отменяет ввод как Esc.
+func (m model) renameKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	text, ok := theme.EditText(msg, m.renameText, 256)
+	m.renameText = text
+	if ok {
+		return m, nil // текст поля изменён; команды не выполняем
+	}
+	switch theme.Key(msg) {
+	case "enter":
+		m.renameInput = false
+		m.applyRename()
+	case "esc":
+		m.renameInput, m.renameText, m.renameOld = false, m.renameText[:0], ""
+	}
+	return m, nil
+}
+
+// applyRename — Enter на поле переименования: renameFn в той же папке;
+// цель занята — UniqueName (keep both-нумерация). В журнал — «renamed».
+func (m *model) applyRename() {
+	newName := string(m.renameText)
+	old := m.renameOld
+	m.renameText, m.renameOld = m.renameText[:0], ""
+	if newName == "" || newName == old {
+		return // пустое имя — отмена как у Esc; то же имя — ничего
+	}
+	src, dst := filepath.Join(m.dir, old), filepath.Join(m.dir, newName)
+	if exists(dst) {
+		dst = filepath.Join(m.dir, UniqueName(m.dir, newName))
+	}
+	if err := renameFn(src, dst); err != nil {
+		m.err = err.Error()
+		return
+	}
+	m.jr.push(renamedEntry(src, dst))
+	delete(m.sel, old)
+	m.load()
+	m.scroll()
+}
+
+// renamedEntry — запись журнала переименования: проверка — новый файл
+// на месте, старого нет; отмена — вернуть старое имя.
+func renamedEntry(src, dst string) opEntry {
+	return opEntry{
+		desc: "renamed",
+		check: func() error {
+			if err := goneCheck(src); err != nil {
+				return err
+			}
+			if _, err := os.Lstat(dst); err != nil {
+				return err
+			}
+			return nil
+		},
+		undo: func() error { return renameFn(dst, src) },
+	}
+}
+
+// editorFn / xdgOpenFn — швы для теста: открытие файла клавишей F.
+// По умолчанию — настоящий запуск ($EDITOR в этом терминале; xdg-open).
+var (
+	editorFn = func(name string, args ...string) error {
+		cmd := exec.Command(name, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	xdgOpenFn = func(path string) error {
+		bin, err := exec.LookPath("xdg-open")
+		if err != nil {
+			return fmt.Errorf("no xdg-open: %w", err)
+		}
+		return exec.Command(bin, path).Start()
+	}
+)
+
+// openTarget — F: открыть строку под курсором. Папка — войти (как →);
+// текстовый файл — $EDITOR в этом терминале ($EDITOR пуст — xdg-open);
+// остальное — xdg-open. Курсора нет — ничего.
+func (m *model) openTarget() {
+	if m.cursor < 0 || m.cursor >= len(m.view) {
+		return
+	}
+	e := m.view[m.cursor]
+	if e.dir {
+		m.enterDir()
+		return
+	}
+	path := filepath.Join(m.dir, e.name)
+	if IsTextFile(path) && os.Getenv("EDITOR") != "" {
+		if err := m.runEditor(os.Getenv("EDITOR"), path); err != nil {
+			m.err = err.Error()
+		}
+		return
+	}
+	if err := xdgOpenFn(path); err != nil {
+		m.err = err.Error()
+	}
+}
+
+// runEditor — запустить $EDITOR над файлом: снять интерфейс (терминал
+// принадлежит редактору), дождаться конца, вернуть интерфейс.
+func (m *model) runEditor(ed, path string) error {
+	if m.release != nil {
+		if err := m.release(); err != nil {
+			return err
+		}
+	}
+	err := editorFn(ed, path)
+	if m.restore != nil {
+		m.restore()
+	}
+	return err
+}
+
+// copyTextChoice — меню Alt+C: n — имена, p — пути (по одному на
+// строку) в обычный текстовый буфер.
+func (m *model) copyTextChoice(choice string) {
+	paths := m.targetPaths()
+	if len(paths) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if choice == "n" {
+			parts = append(parts, filepath.Base(p))
+		} else {
+			parts = append(parts, p)
+		}
+	}
+	if err := CopyTextBuffer(strings.Join(parts, "\n")); err != nil {
+		m.err = err.Error()
+	}
+}
+
+// toggleSelect — переключить выделение строки под курсором.
+func (m *model) toggleSelect(i int) {
+	if i < 0 || i >= len(m.view) {
+		return
+	}
+	name := m.view[i].name
+	if m.sel[name] {
+		delete(m.sel, name)
+	} else {
+		m.sel[name] = true
+	}
+	if m.anchor == i {
+		m.anchor = -1
+	}
+}
+
+// addSelect — добавить строку к выделению (shift/alt/ctrl+space).
+func (m *model) addSelect(i int) {
+	if i < 0 || i >= len(m.view) {
+		return
+	}
+	m.sel[m.view[i].name] = true
+	m.anchor = i
+}
+
+// targetPaths — пути файлов, над которыми работает действие: выделенные
+// имена (сортировкой — предсказуемый порядок), иначе строка под курсором.
+func (m model) targetPaths() []string {
+	if len(m.sel) > 0 {
+		out := make([]string, 0, len(m.sel))
+		for name := range m.sel {
+			out = append(out, filepath.Join(m.dir, name))
+		}
+		slices.Sort(out)
+		return out
+	}
+	if m.cursor >= 0 && m.cursor < len(m.view) {
+		return []string{filepath.Join(m.dir, m.view[m.cursor].name)}
+	}
+	return nil
+}
+
+// copyToBuffer — положить targetPaths в буфер обмена Wayland.
+func (m *model) copyToBuffer(cut bool) {
+	paths := m.targetPaths()
+	if len(paths) == 0 {
+		return
+	}
+	if err := CopyBuffer(paths, cut); err != nil {
+		m.err = err.Error()
+		return
+	}
+	m.bufCount, m.bufCut = len(paths), cut
+}
+
+// pasteBuffer — вставить буфер в текущую папку. Копия внутри той же
+// папки — сразу keep both (нумерация); цель занята — меню совпадения
+// (решение r/s/k действует на все совпадения этой вставки); вырезание —
+// перемещение (междустройства — копия+удаление).
+func (m *model) pasteBuffer() {
+	srcs, cut, err := PasteBuffer()
+	if err != nil {
+		m.err = err.Error()
+		return
+	}
+	m.bufCount, m.bufCut = len(srcs), cut
+	var collide []string
+	var fail error
+	for _, src := range srcs {
+		base := filepath.Base(src)
+		dst := filepath.Join(m.dir, base)
+		if filepath.Dir(src) == m.dir {
+			if cut {
+				continue // перемещение на себя — ничего
+			}
+			if cerr := pasteOne(src, filepath.Join(m.dir, UniqueName(m.dir, base)), false); cerr != nil && fail == nil {
+				fail = cerr
+			}
+			continue
+		}
+		if exists(dst) {
+			collide = append(collide, src)
+			continue
+		}
+		if perr := pasteOne(src, dst, cut); perr != nil && fail == nil {
+			fail = perr
+		}
+	}
+	m.afterPaste()
+	if fail != nil {
+		m.err = fail.Error()
+	}
+	if len(collide) > 0 {
+		m.pendingCollide, m.pendingCut = collide, cut
+		m.openMenu(menuCollide)
+	}
+}
+
+// pasteOne — вставка одного источника: вырезанное перемещается, копия
+// файла копируется, копия папки — деревом.
+func pasteOne(src, dst string, cut bool) error {
+	if cut {
+		return Move(src, dst, nil)
+	}
+	if st, err := os.Lstat(src); err == nil && st.IsDir() {
+		return CopyTree(src, dst, nil)
+	}
+	return CopyFile(src, dst, nil)
+}
+
+// resolveCollide — решение о совпадениях имён этой вставки: r — заменить
+// (существующий файл уходит в корзину; замена — одна запись журнала на
+// все замены этого нажатия), s — пропустить, k — оставить оба (вставка
+// получает номер).
+func (m *model) resolveCollide(dec string) {
+	srcs, cut := m.pendingCollide, m.pendingCut
+	m.pendingCollide, m.pendingCut = nil, false
+	var fail error
+	var repl []replacedFile
+	for _, src := range srcs {
+		base := filepath.Base(src)
+		dst := filepath.Join(m.dir, base)
+		var oldName string
+		switch dec {
+		case "s":
+			continue // пропустить: не вставлять
+		case "r":
+			names, err := Trash([]string{dst})
+			if err != nil {
+				fail = err
+				continue
+			}
+			oldName = names[0]
+		case "k":
+			dst = filepath.Join(m.dir, UniqueName(m.dir, base))
+		}
+		perr := pasteOne(src, dst, cut)
+		if perr != nil && fail == nil {
+			fail = perr
+		}
+		if oldName != "" && perr == nil {
+			if st, serr := os.Lstat(dst); serr == nil {
+				repl = append(repl, replacedFile{path: dst, oldName: oldName, size: st.Size(), mtime: st.ModTime()})
+			}
+		}
+	}
+	if len(repl) > 0 {
+		m.jr.push(replacedEntry(repl))
+	}
+	m.afterPaste()
+	if fail != nil {
+		m.err = fail.Error()
+	}
+}
+
+// replacedFile — одна замена при вставке: старый файл в корзине под
+// именем oldName, вставленный — по пути path (снимок для проверки отмены).
+type replacedFile struct {
+	path    string
+	oldName string
+	size    int64
+	mtime   time.Time
+}
+
+// replacedEntry — запись журнала замены при вставке (меню r): проверка —
+// вставленный файл на месте как в снимке, старый — в корзине; отмена —
+// вернуть старый файл из корзины (перекрывает вставленный).
+func replacedEntry(repl []replacedFile) opEntry {
+	return opEntry{
+		desc: "replaced",
+		check: func() error {
+			for _, r := range repl {
+				if err := statCheck(r.path, r.size, r.mtime); err != nil {
+					return err
+				}
+			}
+			names := make([]string, len(repl))
+			for i, r := range repl {
+				names[i] = r.oldName
+			}
+			return inTrash(repl[0].path, names)
+		},
+		undo: func() error {
+			tdir, err := TrashDir(repl[0].path)
+			if err != nil {
+				return err
+			}
+			for _, r := range repl {
+				if err := RestoreFromTrash(tdir, r.oldName); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+}
+
+// deletedEntry — запись журнала удаления в корзину (X): проверка —
+// оригиналы исчезли, копии в корзине на месте; отмена — вернуть из корзины.
+func deletedEntry(paths, names []string) opEntry {
+	return opEntry{
+		desc: "deleted",
+		check: func() error {
+			for _, p := range paths {
+				if err := goneCheck(p); err != nil {
+					return err
+				}
+			}
+			return inTrash(paths[0], names)
+		},
+		undo: func() error {
+			tdir, err := TrashDir(paths[0])
+			if err != nil {
+				return err
+			}
+			for _, n := range names {
+				if err := RestoreFromTrash(tdir, n); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+}
+
+// inTrash — все имена лежат в корзине для пути path.
+func inTrash(path string, names []string) error {
+	tdir, err := TrashDir(path)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if _, err := os.Lstat(filepath.Join(tdir, "files", n)); err != nil {
+			return fmt.Errorf("%s: not in trash", n)
+		}
+	}
+	return nil
+}
+
+// trashTargets — X: targetPaths в корзину (сразу, без подтверждения —
+// обратимо); в журнал — запись «deleted». Корзина недоступна — вопрос
+// «delete?» (удаление насовсем, подтверждается Enter).
+func (m *model) trashTargets() {
+	paths := m.targetPaths()
+	if len(paths) == 0 {
+		return
+	}
+	names, err := Trash(paths)
+	if err != nil {
+		m.confirm, m.pendRemove = "delete?", paths
+		return
+	}
+	m.jr.push(deletedEntry(paths, names))
+	for _, p := range paths {
+		delete(m.sel, filepath.Base(p))
+	}
+	m.load()
+	m.scroll()
+}
+
+// confirmRemove — Enter на вопросе «delete?»: удалить насовсем
+// (RemoveAll; необратимо, в журнал не попадает).
+func (m *model) confirmRemove() {
+	paths := m.pendRemove
+	m.confirm, m.pendRemove = "", nil
+	var fail error
+	for _, p := range paths {
+		if err := RemoveAll(p); err != nil && fail == nil {
+			fail = err
+		}
+		delete(m.sel, filepath.Base(p))
+	}
+	m.load()
+	m.scroll()
+	if fail != nil {
+		m.err = fail.Error()
+	}
+}
+
+// undoOp — Ctrl+Z: отменить последнюю операцию журнала. Отказ — причина
+// словами (m.err, запись остаётся); успех — тихо, список перечитан.
+func (m *model) undoOp() {
+	if err := m.jr.undoLast(); err != nil {
+		m.err = err.Error()
+		return
+	}
+	m.load()
+	m.scroll()
+}
+
+// afterPaste — успешная вставка: вырезанный буфер опустошён (файлы
+// переехали), список перечитан.
+func (m *model) afterPaste() {
+	if m.bufCut {
+		m.bufCount, m.bufCut = 0, false
+	}
+	m.load()
+	m.scroll()
 }

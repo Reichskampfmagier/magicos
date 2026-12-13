@@ -18,6 +18,11 @@ type Styles struct {
 	Header   lipgloss.Style // заголовок группы (например, диск над разделами)
 	Hint     lipgloss.Style // подсказка клавиш внизу
 	Error    lipgloss.Style // текст ошибки
+
+	// SortKey — активная колонка/сортировка (ex): оранжевый текст.
+	SortKey lipgloss.Style
+	// SelBg — фон выделенного файла (ex): оранжевый.
+	SelBg lipgloss.Style
 }
 
 // New собирает стили под тёмный или светлый фон, не зная его точного цвета.
@@ -37,6 +42,8 @@ func ForBackground(isDark bool, bg color.Color) Styles {
 		Header:   fg(1),
 		Hint:     fg(0),
 		Error:    lipgloss.NewStyle().Foreground(p.Error),
+		SortKey:  lipgloss.NewStyle().Foreground(p.SortKey),
+		SelBg:    lipgloss.NewStyle().Background(p.SelBg),
 	}
 }
 

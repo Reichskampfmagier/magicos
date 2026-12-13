@@ -1,0 +1,217 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// renameFn — перемещение имени (переименование). Seam для тестов:
+// подменяется на «всегда EXDEV», чтобы проверить путь междустройства.
+var renameFn = os.Rename
+
+// CopyFile — копирует файл src в dst; режим dst = режим src. prog
+// вызывается с (готово, всего) байт по мере копирования.
+func CopyFile(src, dst string, prog func(done, total int64)) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := copyProgress(in, out, st.Size(), prog); err != nil {
+		out.Close()
+		os.Remove(dst) // неполная копия — мусор
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return os.Chmod(dst, st.Mode().Perm())
+}
+
+// CopyTree — копирует папку рекурсивно: структуру, файлы (с режимами) и
+// симлинки (как симлинки). Прогресс — суммарные байты файлов.
+func CopyTree(src, dst string, prog func(done, total int64)) error {
+	var total int64
+	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			target, terr := os.Readlink(p)
+			if terr != nil {
+				return terr
+			}
+			rel, rerr := filepath.Rel(src, p)
+			if rerr != nil {
+				return rerr
+			}
+			return os.Symlink(target, filepath.Join(dst, rel))
+		}
+		if d.IsDir() {
+			info, ierr := d.Info()
+			if ierr != nil {
+				return ierr
+			}
+			return os.MkdirAll(filepath.Join(dst, relOrEmpty(src, p)), info.Mode().Perm())
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return ierr
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var done int64
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(src, p)
+		if rerr != nil {
+			return rerr
+		}
+		if cerr := CopyFile(p, filepath.Join(dst, rel), func(cd, ct int64) {
+			if prog != nil {
+				prog(done+cd, total)
+			}
+		}); cerr != nil {
+			return cerr
+		}
+		done += fileSize(p)
+		if prog != nil {
+			prog(done, total)
+		}
+		return nil
+	})
+}
+
+// relOrEmpty — относительный путь p от src (для MkdirAll корня — пусто).
+func relOrEmpty(src, p string) string {
+	rel, err := filepath.Rel(src, p)
+	if err != nil {
+		return ""
+	}
+	return rel
+}
+
+// fileSize — размер файла; ошибка — 0 (прогресс не должен падать).
+func fileSize(p string) int64 {
+	if st, err := os.Stat(p); err == nil {
+		return st.Size()
+	}
+	return 0
+}
+
+// Move — перемещение: в пределах диска переименованием (мгновенно);
+// междустройства — копирование и только после успеха удаление оригинала.
+func Move(src, dst string, prog func(done, total int64)) error {
+	err := renameFn(src, dst)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, unix.EXDEV) {
+		return err
+	}
+	st, serr := os.Lstat(src)
+	if serr != nil {
+		return serr
+	}
+	if st.IsDir() {
+		if cerr := CopyTree(src, dst, prog); cerr != nil {
+			return cerr
+		}
+	} else {
+		if cerr := CopyFile(src, dst, prog); cerr != nil {
+			return cerr
+		}
+	}
+	return RemoveAll(src) // оригинал удаляем только после успешной копии
+}
+
+// RemoveAll — удалить файл или папку (насовсем; для корзины есть trash.go).
+func RemoveAll(path string) error { return os.RemoveAll(path) }
+
+// UniqueName — имя, которого ещё нет в dir: при совпадении номер перед
+// расширением («f.txt» → «f 1.txt» → «f 2.txt»; папке — «sub 1»).
+func UniqueName(dir, name string) string {
+	if !exists(filepath.Join(dir, name)) {
+		return name
+	}
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	for i := 1; ; i++ {
+		cand := fmt.Sprintf("%s %d%s", base, i, ext)
+		if !exists(filepath.Join(dir, cand)) {
+			return cand
+		}
+	}
+}
+
+// exists — файл или папка на месте.
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// IsTextFile — текст (для F: $EDITOR против xdg-open): первые 512 байт
+// без NUL. Не читается или бинарный — false.
+func IsTextFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 512)
+	n, _ := f.Read(buf)
+	for _, c := range buf[:n] {
+		if c == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// copyProgress — копирование r в w со счётчиком прогресса.
+func copyProgress(r io.Reader, w io.Writer, total int64, prog func(done, total int64)) (int64, error) {
+	buf := make([]byte, 32*1024)
+	var done int64
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return done, werr
+			}
+			done += int64(n)
+			if prog != nil {
+				prog(done, total)
+			}
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				return done, nil
+			}
+			return done, rerr
+		}
+	}
+}
