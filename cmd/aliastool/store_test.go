@@ -275,3 +275,146 @@ func TestSaveKeepsForeignLines(t *testing.T) {
 		t.Fatalf("mode: %v", fi.Mode().Perm())
 	}
 }
+
+// TestEnsureHookCreatesBlock — блока нет: блок из одной строки подключения
+// в конец файла, чужие строки как есть; повторный вызов ничего не меняет.
+func TestEnsureHookCreatesBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	writeTestFile(t, path, "alias ls='ls --color=auto'\n")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.ensureHook() {
+		t.Fatal("ensureHook: changed = false, want true")
+	}
+	if s.ensureHook() {
+		t.Fatal("second ensureHook: changed = true, want false")
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	want := "alias ls='ls --color=auto'\n# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	if got := fileOf(t, path); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+	if n := len(s.entries()); n != 1 { // строка подключения — не алиас
+		t.Fatalf("entries: %+v", s.entries())
+	}
+}
+
+// TestEnsureHookMissingFile — файла нет: появляется файл из одного блока.
+func TestEnsureHookMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.ensureHook() {
+		t.Fatal("changed = false")
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	want := "# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	if got := fileOf(t, path); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// TestEnsureHookExistingBlock — блок с алиасами: строка встаёт первой в нём;
+// уже стоит (даже с отступом) — второй раз не дописывается.
+func TestEnsureHookExistingBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	writeTestFile(t, path, "alias first='1'\n# magicos alias: start\nalias in='x'\n# magicos alias: end\nalias last='3'\n")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.ensureHook() {
+		t.Fatal("changed = false")
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	want := "alias first='1'\n# magicos alias: start\n" + hookLine + "\nalias in='x'\n# magicos alias: end\nalias last='3'\n"
+	if got := fileOf(t, path); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+
+	writeTestFile(t, path, "# magicos alias: start\nalias in='x'\n  "+hookLine+"\n# magicos alias: end\n")
+	s, err = loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ensureHook() {
+		t.Fatal("hook already in block: changed = true")
+	}
+}
+
+// TestEnsureHookOutsideBlock — строка подключения вне блока не считается:
+// блок — свой, строка ставится в него.
+func TestEnsureHookOutsideBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	writeTestFile(t, path, hookLine+"\n")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.ensureHook() {
+		t.Fatal("changed = false")
+	}
+}
+
+// TestHookKeepsBlock — удаление последнего алиаса не убирает блок, пока в нём
+// строка подключения; новый алиас встаёт после неё.
+func TestHookKeepsBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".bashrc")
+	writeTestFile(t, path, "# magicos alias: start\n"+hookLine+"\nalias only='x'\n# magicos alias: end\n")
+	s, err := loadStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.remove(s.entries()[0])
+	if err := s.add("next", "y"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	want := "# magicos alias: start\n" + hookLine + "\nalias next='y'\n# magicos alias: end\n"
+	if got := fileOf(t, path); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// TestSaveKeepsSymlink — rc-файл — ссылка: сохранение пишет в файл, на который
+// она указывает, а ссылка остаётся ссылкой.
+func TestSaveKeepsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "bashrc")
+	writeTestFile(t, real, "alias a='1'\n")
+	link := filepath.Join(dir, ".bashrc")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadStore(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ensureHook()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("link replaced by a regular file")
+	}
+	want := "alias a='1'\n# magicos alias: start\n" + hookLine + "\n# magicos alias: end\n"
+	if got := fileOf(t, real); got != want {
+		t.Fatalf("file:\n%q\nwant:\n%q", got, want)
+	}
+}

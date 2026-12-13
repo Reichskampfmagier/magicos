@@ -23,6 +23,11 @@ const (
 	blockEnd   = "# magicos alias: end"
 )
 
+// hookLine — подключение оболочки MagicOS (функция ex и что появится потом).
+// Живёт первой строкой блока; ставит её ensureHook (aliastool --ensure при
+// каждом входе в сеанс). Нет файла (пакет удалён) — строка ничего не делает.
+const hookLine = "[ -r /usr/share/magicos/shellrc ] && . /usr/share/magicos/shellrc"
+
 // ErrExists — алиас с таким именем уже есть.
 var ErrExists = errors.New("exists")
 
@@ -102,6 +107,11 @@ type store struct {
 // loadStore читает файл. Нет файла — пустое хранилище: блок появится
 // при первом сохранении.
 func loadStore(path string) (*store, error) {
+	// rc-файл — ссылка (dotfiles в своём каталоге): пишем в сам файл, иначе
+	// переименование при сохранении заменило бы ссылку обычным файлом.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	s := &store{path: path, mode: 0o644}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -162,6 +172,24 @@ func (s *store) add(name, value string) error {
 	}
 	s.lines = append(s.lines, blockStart, aliasLine(e), blockEnd)
 	return nil
+}
+
+// ensureHook — в блоке есть hookLine: блок есть — строка встаёт первой в нём,
+// блока нет — блок из одной этой строки в конец файла. Уже стоит — ничего не
+// меняется, и changed = false: файл тогда не перезаписывается.
+func (s *store) ensureHook() (changed bool) {
+	start, end, ok := findBlock(s.lines)
+	if !ok {
+		s.lines = append(s.lines, blockStart, hookLine, blockEnd)
+		return true
+	}
+	for _, ln := range s.lines[start+1 : end] {
+		if strings.TrimSpace(ln) == hookLine {
+			return false
+		}
+	}
+	s.lines = slices.Insert(s.lines, start+1, hookLine)
+	return true
 }
 
 // aliasAt — на строке idx именно этот алиас. Номер строки может устареть
