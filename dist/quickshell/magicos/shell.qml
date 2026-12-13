@@ -29,5 +29,9 @@ ShellRoot {
 			if (!guard.auth())
 				eye.lock()
 		}
+		function arm(): void {
+			console.info("win+alt+q")
+			guard.armNow()
+		}
 	}
 }

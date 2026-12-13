@@ -23,7 +23,9 @@
 //     idle logout работает (shell.qml передаёт им guard.armed).
 //
 // win+q — общая клавиша: охрана взведена — авторизация, иначе перерыв
-// eye-saver (shell.qml, ipc intrusive winq).
+// eye-saver (shell.qml, ipc intrusive winq). win+alt+q — взвести охрану
+// вручную, сразу (ipc intrusive arm); за ПК «сели» — с первого ввода после
+// секунды тишины, так что отпустить клавиши можно спокойно.
 //
 // Видео, которое не даёт гаснуть экрану, простоем не считается. А «за ПК
 // сели» — только настоящий ввод: блокировка простоя, включившаяся после
@@ -88,6 +90,13 @@ Scope {
 	property bool rememberLayout: false
 
 	onEnabledChanged: if (!enabled) disarm() // выключили — всё снято, без выхода
+
+	// armNow — win+alt+q: взвести сразу, не дожидаясь простоя. Только у
+	// включённой охраны; уже взведённую не трогает.
+	function armNow() {
+		if (enabled && !armed)
+			arm()
+	}
 
 	function arm() {
 		console.info("neugier-guard: armed")
