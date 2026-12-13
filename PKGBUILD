@@ -63,7 +63,8 @@ package() {
 	install -Dm755 "$srcdir/bin/defapp" "$pkgdir/usr/bin/defapp" # приложение по умолчанию для типа файла
 	install -Dm755 "$srcdir/bin/aliastool" "$pkgdir/usr/bin/aliastool" # алиасы шелла: блок-маркер в rc-файле
 	install -Dm755 "$srcdir/bin/minicommander" "$pkgdir/usr/bin/minicommander" # строчный проводник ex
-	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/magicos/ex.bash" # функция ex: автор добавляет source в ~/.bashrc
+	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/magicos/ex.bash" # функция ex (строчный проводник)
+	install -Dm644 dist/bash/shellrc "$pkgdir/usr/share/magicos/shellrc" # оболочка MagicOS: подключает aliastool --ensure
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
 	install -Dm755 "$srcdir/bin/layouttool" "$pkgdir/usr/bin/layouttool"
 	install -Dm755 "$srcdir/bin/intrusive" "$pkgdir/usr/bin/intrusive"

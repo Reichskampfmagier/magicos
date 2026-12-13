@@ -1,0 +1,6 @@
+# Оболочка MagicOS: функции для интерактивного bash и zsh. Подключается одной
+# строкой в блоке MagicOS в ~/.bashrc или ~/.zshrc; ставит её aliastool --ensure
+# при каждом входе в сеанс (/etc/sway/config.d/50-magicos-shellrc.conf).
+# Новое для оболочки — сюда же, а не новой строкой в rc-файлах людей.
+
+. /usr/share/magicos/ex.bash
