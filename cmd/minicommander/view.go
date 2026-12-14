@@ -23,6 +23,8 @@ var timeNow = time.Now
 func hints() []theme.KeyHint {
 	return []theme.KeyHint{
 		{Key: "↑↓", Do: "move"},
+		{Key: "ctrl+↑↓", Do: "5 rows"},
+		{Key: "shift+↑↓", Do: "top/end"},
 		{Key: "←", Do: "up"},
 		{Key: "→", Do: "open"},
 		{Key: "enter", Do: "cd"},

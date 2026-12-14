@@ -1464,3 +1464,30 @@ func TestCutPasteOnce(t *testing.T) {
 		t.Fatalf("вторая вставка: err %q view %+v", m.err, m.view)
 	}
 }
+
+// Ctrl+↑/↓ — сразу на пять строк, Shift+↑/↓ — в самый верх или низ; у
+// краёв курсор не выходит.
+func TestJumpKeys(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 12 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%02d", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	step := func(code rune, mod tea.KeyMod, want int) {
+		t.Helper()
+		m = press(m, tea.KeyPressMsg{Code: code, Mod: mod})
+		if m.cursor != want {
+			t.Fatalf("курсор %d, want %d", m.cursor, want)
+		}
+	}
+	step(tea.KeyDown, tea.ModCtrl, 5)
+	step(tea.KeyDown, tea.ModCtrl, 10)
+	step(tea.KeyDown, tea.ModCtrl, 11) // у края — последняя
+	step(tea.KeyUp, tea.ModCtrl, 6)
+	step(tea.KeyUp, tea.ModShift, 0)
+	step(tea.KeyDown, tea.ModShift, 11)
+}

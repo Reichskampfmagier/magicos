@@ -314,6 +314,9 @@ func (m *model) upDir() {
 	m.gotoDir(parent, filepath.Base(m.dir))
 }
 
+// jumpRows — на сколько строк перематывает Ctrl+↑/↓.
+const jumpRows = 5
+
 // move двигает курсор на d строк, у краёв — не выходит.
 func (m *model) move(d int) {
 	n := len(m.view)
@@ -504,6 +507,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(-1)
 		case "down":
 			m.move(+1)
+		case "ctrl+up": // перемотка сразу на jumpRows строк
+			m.move(-jumpRows)
+		case "ctrl+down":
+			m.move(+jumpRows)
+		case "shift+up": // сразу в самый верх или низ
+			m.home()
+		case "shift+down":
+			m.end()
 		case "pgup":
 			m.page(-1)
 		case "pgdown":
