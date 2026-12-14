@@ -1,6 +1,10 @@
 package theme
 
-import tea "charm.land/bubbletea/v2"
+import (
+	"slices"
+
+	tea "charm.land/bubbletea/v2"
+)
 
 // Текстовые поля — одинаково во всех утилитах:
 //   - буквы в поле — просто буквы, а не команды;
@@ -26,4 +30,35 @@ func EditText(msg tea.KeyPressMsg, text []rune, limit int) (out []rune, ok bool)
 	}
 	text = append(text, []rune(msg.Text)...)
 	return text[:min(len(text), limit)], true
+}
+
+// EditCaret — та же правка, что EditText, но с кареткой, которая ходит
+// ←/→: pos — индекс следующего знака (место вставки), зажат в длине
+// текста. Буквы вставляются на месте каретки, Backspace стирает знак
+// перед кареткой. Возвращает новый текст, новую позицию каретки и ok.
+func EditCaret(msg tea.KeyPressMsg, text []rune, pos int, limit int) (out []rune, newPos int, ok bool) {
+	pos = min(max(pos, 0), len(text))
+	switch Key(msg) {
+	case "left":
+		return text, max(pos-1, 0), true
+	case "right":
+		return text, min(pos+1, len(text)), true
+	case "backspace":
+		if pos > 0 {
+			text = append(text[:pos-1], text[pos:]...)
+			pos--
+		}
+		return text, pos, true
+	case "ctrl+backspace", "alt+backspace":
+		return text[:0], 0, true
+	}
+	if msg.Text == "" || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 {
+		return text, pos, false
+	}
+	r := []rune(msg.Text)
+	text = slices.Insert(text, pos, r...)
+	if len(text) > limit {
+		text = text[:limit]
+	}
+	return text, min(pos+len(r), len(text)), true
 }

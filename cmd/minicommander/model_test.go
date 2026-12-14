@@ -417,6 +417,64 @@ func TestFilterCancel(t *testing.T) {
 	}
 }
 
+// Каретка мигает как в остальных утилитах: открытие поля ставит picked
+// (ритм от момента выбора) и назначает тик; тик двигает now, пока поле
+// открыто; после закрытия поля тик останавливается.
+func TestCaretPulse(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	if !m.filterInput || !m.ticking || m.picked.IsZero() {
+		t.Fatalf("фильтр: поле не открылось с тиком каретки (ticking=%v picked=%v)", m.ticking, m.picked)
+	}
+	before := m.now
+	mm, cmd := m.Update(pulseMsg(before.Add(time.Second)))
+	m = mm.(model)
+	if cmd == nil || !m.ticking || !m.now.After(before) {
+		t.Fatal("тик при открытом поле должен продолжаться и двигать now")
+	}
+	m = press(m, keyPress(tea.KeyEsc)) // поле закрыто
+	mm, cmd = m.Update(pulseMsg(m.now.Add(2 * time.Second)))
+	m = mm.(model)
+	if m.ticking || cmd != nil {
+		t.Fatal("тик должен остановиться после закрытия поля")
+	}
+	m = press(m, keyPress('r')) // переименование: поле открывается с тиком
+	if !m.renameInput || !m.ticking {
+		t.Fatal("переименование: поле не открылось с тиком каретки")
+	}
+}
+
+// Каретка ходит ←/→: знак вставляется на месте каретки, Backspace
+// стирает знак перед кареткой. Так в переименовании и в фильтре.
+func TestFieldCaretMove(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	m = press(m, keyPress('r'))
+	if m.renamePos != len(m.renameText) {
+		t.Fatalf("переименование: каретка %d, не в конце %d", m.renamePos, len(m.renameText))
+	}
+	m = press(m, keyPress(tea.KeyLeft), keyPress(tea.KeyLeft), keyPress(tea.KeyLeft), keyPress(tea.KeyLeft))
+	m = press(m, typeKey('X'))
+	if string(m.renameText) != "ZebraX.txt" || m.renamePos != 6 {
+		t.Fatalf("переименование на месте каретки: %q pos %d", string(m.renameText), m.renamePos)
+	}
+	m = press(m, keyPress(tea.KeyBackspace))
+	if string(m.renameText) != "Zebra.txt" || m.renamePos != 5 {
+		t.Fatalf("backspace на месте каретки: %q pos %d", string(m.renameText), m.renamePos)
+	}
+	m = press(m, keyPress(tea.KeyRight), keyPress(tea.KeyRight))
+	if m.renamePos != 7 {
+		t.Fatalf("вправо: pos %d, want 7", m.renamePos)
+	}
+	// Фильтр: то же правило — знак на месте каретки
+	m = press(m, keyPress(tea.KeyEsc))
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	m = press(m, typeKey('s'), typeKey('u'), typeKey('b'), keyPress(tea.KeyLeft), typeKey('X'))
+	if string(m.filterText) != "suXb" || m.filterPos != 3 {
+		t.Fatalf("фильтр на месте каретки: %q pos %d", string(m.filterText), m.filterPos)
+	}
+}
+
 // fakeClip — подменяет швы буфера памятью: запись положить, чтение —
 // вернуть то же (как в clipboard_test, но для тестов модели).
 func fakeClip(t *testing.T) {

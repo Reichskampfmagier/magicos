@@ -238,12 +238,18 @@ func TestViewRenameInput(t *testing.T) {
 	}
 	found := false
 	for _, l := range lines {
-		if strings.Contains(l, "Zebra.txt"+theme.GlyphCaret) {
+		if strings.Contains(ansi.Strip(l), "Zebra.txt"+theme.GlyphCaret) {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatalf("поля с кареткой в строке файла нет:\n%s", content)
+	}
+	// ← двигает каретку: в поле она в середине имени
+	m = press(m, keyPress(tea.KeyLeft), keyPress(tea.KeyLeft), keyPress(tea.KeyLeft), keyPress(tea.KeyLeft))
+	content = viewAt(t, m, 80, 18)
+	if !strings.Contains(ansi.Strip(content), "Zebra"+theme.GlyphCaret+".txt") {
+		t.Fatalf("каретка не в середине имени:\n%s", content)
 	}
 	// Enter применяет: поле исчезает
 	m = press(m, keyPress(tea.KeyEnter))

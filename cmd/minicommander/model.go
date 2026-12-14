@@ -53,10 +53,12 @@ type model struct {
 	sortAsc     bool            // порядок: возрастание
 	cols        cols            // видимые колонки (V)
 	filterText  []rune          // вводимый фильтр (Ctrl+F)
+	filterPos   int             // каретка фильтра: индекс следующего знака (←/→)
 	filterInput bool            // фильтр сейчас вводится (в верхней линии)
 	filter      string          // применённый фильтр (нижний регистр)
 	renameInput bool            // переименование сейчас вводится (R, в верхней линии)
 	renameText  []rune          // вводимое новое имя (предзаполнено старым)
+	renamePos   int             // каретка переименования: индекс следующего знака (←/→)
 	renameOld   string          // старое имя переименоываемого файла
 	sel         map[string]bool // выделенные имена (Space и модификаторы)
 	anchor      string          // имя последней выделенной строки ("" нет): для shift+space
@@ -81,6 +83,13 @@ type model struct {
 	release func() error // снять интерфейс на время внешней программы (main.go: p.ReleaseTerminal)
 	restore func() error // вернуть интерфейс после внешней программы
 
+	// Каретка полей ввода (фильтр, переименование): мигает, пока поле
+	// открыто; ритм — от момента выбора поля (picked), как в остальных
+	// утилитах.
+	now     time.Time // текущее время: перерисовка мигания
+	picked  time.Time // когда поле получили: каретка коротко гаснет
+	ticking bool      // тик мигания назначен
+
 	watch   *watcher      // inotify-наблюдение за текущей папкой
 	send    func(tea.Msg) // отправка сообщений в программу (Program.Send)
 	started bool          // наблюдение запущено (при первом WindowSizeMsg)
@@ -88,6 +97,9 @@ type model struct {
 
 // dirChangedMsg — inotify сообщил об изменении в папке.
 type dirChangedMsg struct{}
+
+// pulseMsg — тик мигания каретки: перерисовка каждый theme.PulseFrame.
+type pulseMsg time.Time
 
 // opProgressMsg — ход фоновой операции; opDoneMsg — её итог.
 type opProgressMsg struct {
@@ -151,9 +163,24 @@ func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) 
 
 func newModel(st theme.Styles, dir, outPath string) model {
 	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
-		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: ""}
+		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: "", now: time.Now()}
 	m.load()
 	return m
+}
+
+// pulse — тик мигания каретки: кадры theme.PulseFrame, фаза считается
+// от часов (как во всех утилитах).
+func pulse() tea.Cmd {
+	return tea.Every(theme.PulseFrame, func(t time.Time) tea.Msg { return pulseMsg(t) })
+}
+
+// beginPulse — тик мигания каретки: если тик уже назначен, новый не нужен.
+func (m *model) beginPulse() tea.Cmd {
+	if m.ticking {
+		return nil
+	}
+	m.ticking = true
+	return pulse()
 }
 
 // selected — выделена ли запись с этим именем.
@@ -337,6 +364,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
 
+	case pulseMsg:
+		m.now = time.Time(msg)
+		if !m.filterInput && !m.renameInput {
+			m.ticking = false // поля нет — карточке мигать нечем
+			return m, nil
+		}
+		return m, pulse()
+
 	case dirChangedMsg: // inotify: папка изменилась — перечитать список
 		// Курсор остаётся на том же имени: load() ставит его на первую
 		// строку, здесь возвращаем на прежнюю запись (если она цела).
@@ -445,7 +480,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "v":
 			m.openMenu(menuColumns)
 		case "ctrl+f":
-			m.filterInput, m.filterText = true, m.filterText[:0]
+			m.filterInput, m.filterText, m.filterPos = true, m.filterText[:0], 0
+			m.now = time.Now() // ритм каретки — с момента выбора поля
+			m.picked = m.now
+			return m, m.beginPulse()
 		case "ctrl+c":
 			m.copyToBuffer(false)
 		case "ctrl+x":
@@ -455,7 +493,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "x":
 			m.trashTargets()
 		case "r":
-			m.startRename()
+			if m.startRename() {
+				return m, m.beginPulse()
+			}
 		case "f":
 			m.openTarget()
 		case "alt+c":
@@ -572,11 +612,12 @@ func (m *model) setSort(key string, asc bool) {
 	m.scroll()
 }
 
-// filterKey — клавиша при вводе фильтра: буквы — просто буквы, Backspace
-// стирает знак, Ctrl/Alt+Backspace — всё; Enter применяет, Esc отменяет.
+// filterKey — клавиша при вводе фильтра: буквы — просто буквы, ←/→
+// двигают каретку, Backspace стирает знак перед кареткой, Ctrl/Alt+
+// Backspace — всё; Enter применяет, Esc отменяет.
 func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	text, ok := theme.EditText(msg, m.filterText, 256)
-	m.filterText = text
+	text, pos, ok := theme.EditCaret(msg, m.filterText, m.filterPos, 256)
+	m.filterText, m.filterPos = text, pos
 	if ok {
 		return m, nil // текст поля изменён; команды не выполняем
 	}
@@ -599,23 +640,28 @@ func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // startRename — R: имя файла под курсором становится полем ввода
-// (предзаполнено старым именем); поле видно в верхней линии. Курсора
+// (предзаполнено старым именем); каретка мигает (m.picked). Курсора
 // нет — ничего.
-func (m *model) startRename() {
+func (m *model) startRename() bool {
 	if m.cursor < 0 || m.cursor >= len(m.view) {
-		return
+		return false
 	}
 	m.renameInput = true
 	m.renameOld = m.view[m.cursor].name
 	m.renameText = []rune(m.renameOld)
+	m.renamePos = len(m.renameText) // каретка — на месте следующего знака
+	m.now = time.Now()              // ритм каретки — с момента выбора поля
+	m.picked = m.now
+	return true
 }
 
 // renameKey — клавиша при вводе нового имени: буквы — просто буквы,
-// Backspace стирает знак, Ctrl/Alt+Backspace — всё; Enter применяет,
-// Esc отменяет. Пустое имя отменяет ввод как Esc.
+// ←/→ двигают каретку, Backspace стирает знак перед кареткой,
+// Ctrl/Alt+Backspace — всё; Enter применяет, Esc отменяет. Пустое имя
+// отменяет ввод как Esc.
 func (m model) renameKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	text, ok := theme.EditText(msg, m.renameText, 256)
-	m.renameText = text
+	text, pos, ok := theme.EditCaret(msg, m.renameText, m.renamePos, 256)
+	m.renameText, m.renamePos = text, pos
 	if ok {
 		return m, nil // текст поля изменён; команды не выполняем
 	}

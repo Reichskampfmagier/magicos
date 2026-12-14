@@ -155,7 +155,8 @@ func (m model) topLine(st theme.Styles, w int) string {
 	var left string
 	switch {
 	case m.filterInput:
-		left = string(m.filterText) + theme.GlyphCaret
+		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
+		left = string(m.filterText[:m.filterPos]) + caret + string(m.filterText[m.filterPos:])
 	default:
 		left = displayPath(m.dir)
 	}
@@ -269,8 +270,10 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 	e := m.view[i]
 	cursor := i == m.cursor
 	if m.renameInput && cursor {
-		// Переименование: в строке только имя — поле ввода с кареткой.
-		field := string(m.renameText) + theme.GlyphCaret
+		// Переименование: в строке только имя — поле ввода с кареткой
+		// на месте ввода (←/→ двигают её).
+		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
+		field := string(m.renameText[:m.renamePos]) + caret + string(m.renameText[m.renamePos:])
 		if n := ansi.StringWidth(field) - (w - 2); n > 0 {
 			field = ansi.TruncateLeft(field, w-2, "…")
 		}
