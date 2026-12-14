@@ -365,8 +365,9 @@ func TestColumnsMenu(t *testing.T) {
 	}
 }
 
-// Фильтр: ctrl+f открывает ввод; буквы — просто буквы; Enter применяет;
-// Esc отменяет; пустой ввод = без фильтра.
+// Поиск: ctrl+f открывает поле; список фильтруется сразу по ходу ввода;
+// буквы — просто буквы; ↓ уводит к файлам, текст остаётся; ↑ с верхней
+// строки возвращает в поле; Esc снимает поиск.
 func TestFilter(t *testing.T) {
 	m, _ := fixture(t)
 	if len(visible(m)) != 3 {
@@ -376,37 +377,57 @@ func TestFilter(t *testing.T) {
 	if !m.filterInput {
 		t.Fatal("filter not open after ctrl+f")
 	}
-	// буквы в фильтре — просто буквы, не команды: s не открывает меню
-	m = press(m, typeKey('s'), typeKey('u'), typeKey('b'))
-	if string(m.filterText) != "sub" {
-		t.Fatalf("filterText %q", string(m.filterText))
+	// по ходу ввода: после «s» — sub (и только он: s есть лишь в sub)
+	m = press(m, typeKey('s'))
+	if len(visible(m)) != 1 || visible(m)[0].name != "sub" {
+		t.Fatalf("после «s» не отфильтровано: %+v", visible(m))
 	}
+	// буквы в поле — просто буквы, не команды: s не открывает меню
 	if m.menu != menuNone {
 		t.Fatalf("s opened menu %d during filter input", m.menu)
 	}
-	// Enter применяет: список сужен до «sub»
-	m = press(m, keyPress(tea.KeyEnter))
-	if m.filterInput {
-		t.Fatal("filter still open after enter")
-	}
-	if len(visible(m)) != 1 || visible(m)[0].name != "sub" {
-		t.Fatalf("filtered entries %+v", visible(m))
-	}
-	// пустой фильтр = всё: сбросим через ctrl+f + Enter на пустом
-	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
-	m = press(m, keyPress(tea.KeyEnter))
+	// Backspace — список снова полный, сразу
+	m = press(m, keyPress(tea.KeyBackspace))
 	if len(visible(m)) != 3 {
-		t.Fatalf("entries after empty filter %d", len(visible(m)))
+		t.Fatalf("после backspace %d строк", len(visible(m)))
+	}
+	m = press(m, typeKey('t'), typeKey('x'), typeKey('t'))
+	if len(visible(m)) != 2 {
+		t.Fatalf("«txt»: %+v", visible(m))
+	}
+	// ↓ — к файлам: поле без фокуса, текст и фильтр остаются
+	m = press(m, keyPress(tea.KeyDown))
+	if m.filterInput || string(m.filterText) != "txt" || len(visible(m)) != 2 || m.cursor != 0 {
+		t.Fatalf("после ↓: input=%v text=%q view=%d cursor=%d", m.filterInput, string(m.filterText), len(visible(m)), m.cursor)
+	}
+	m = press(m, keyPress(tea.KeyDown)) // вторая строка
+	if m.cursor != 1 {
+		t.Fatalf("курсор %d", m.cursor)
+	}
+	// ↑ со второй — на первую, ↑ с первой — в поле, каретка в конце
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyUp))
+	if !m.filterInput || m.filterPos != 3 {
+		t.Fatalf("↑ с верхней строки: input=%v pos=%d", m.filterInput, m.filterPos)
+	}
+	// Enter в поле — тоже к файлам
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.filterInput || len(visible(m)) != 2 {
+		t.Fatalf("enter в поле: input=%v view=%d", m.filterInput, len(visible(m)))
+	}
+	// Esc в списке сначала снимает поиск, а не закрывает
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.quit || m.filter != "" || len(m.filterText) != 0 || len(visible(m)) != 3 {
+		t.Fatalf("esc в списке: quit=%v filter=%q view=%d", m.quit, m.filter, len(visible(m)))
 	}
 }
 
-// Esc во время ввода фильтра отменяет: список полный.
+// Esc в поле поиска снимает поиск: список полный, текста нет.
 func TestFilterCancel(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	m = press(m, typeKey('z'), typeKey('e'), typeKey('b'), typeKey('r'), typeKey('a'))
-	if string(m.filterText) != "zebra" {
-		t.Fatalf("filterText %q", string(m.filterText))
+	if string(m.filterText) != "zebra" || len(visible(m)) != 1 {
+		t.Fatalf("filterText %q view %d", string(m.filterText), len(visible(m)))
 	}
 	m = press(m, keyPress(tea.KeyEsc))
 	if m.filterInput || len(m.filterText) != 0 {
@@ -414,6 +435,16 @@ func TestFilterCancel(t *testing.T) {
 	}
 	if len(visible(m)) != 3 {
 		t.Fatalf("entries %d after cancel", len(visible(m)))
+	}
+}
+
+// Переход в папку снимает поиск: в новой папке список полный.
+func TestFilterClearedOnEnter(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	m = press(m, typeKey('s'), typeKey('u'), keyPress(tea.KeyDown), keyPress(tea.KeyRight))
+	if m.filter != "" || len(m.filterText) != 0 {
+		t.Fatalf("поиск остался в новой папке: %q", m.filter)
 	}
 }
 

@@ -52,10 +52,10 @@ type model struct {
 	sortKey     string          // сортировка внутри групп: name, size, mtime
 	sortAsc     bool            // порядок: возрастание
 	cols        cols            // видимые колонки (V)
-	filterText  []rune          // вводимый фильтр (Ctrl+F)
-	filterPos   int             // каретка фильтра: индекс следующего знака (←/→)
-	filterInput bool            // фильтр сейчас вводится (в верхней линии)
-	filter      string          // применённый фильтр (нижний регистр)
+	filterText  []rune          // текст поиска (Ctrl+F); остаётся, пока поиск не снят
+	filterPos   int             // каретка поиска: индекс следующего знака (←/→)
+	filterInput bool            // фокус в поле поиска (верхняя линия), а не в списке
+	filter      string          // действующий поиск (нижний регистр) — по ходу ввода
 	renameInput bool            // переименование сейчас вводится (R, в верхней линии)
 	renameText  []rune          // вводимое новое имя (предзаполнено старым)
 	renamePos   int             // каретка переименования: индекс следующего знака (←/→)
@@ -224,6 +224,7 @@ func (m *model) load() {
 // новую папку.
 func (m *model) gotoDir(dir, landedOn string) {
 	m.dir = filepath.Clean(dir)
+	m.clearSearch() // поиск — внутри папки: в другой папке он снят
 	m.load()
 	if landedOn != "" {
 		for i, e := range m.view {
@@ -448,6 +449,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch k {
 		case "esc", "q":
+			if k == "esc" && m.filter != "" {
+				m.clearSearch() // Esc сначала снимает поиск, потом закрывает
+				m.applyFilter()
+				m.scroll()
+				return m, nil
+			}
 			if m.opsRunning > 0 {
 				m.confirm = "wait?" // выход — после конца операций
 				return m, nil
@@ -455,6 +462,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quit = true
 			return m, tea.Quit
 		case "up":
+			if m.cursor <= 0 && m.filter != "" {
+				return m, m.focusSearch() // с верхней строки — обратно в поиск
+			}
 			m.move(-1)
 		case "down":
 			m.move(+1)
@@ -480,10 +490,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "v":
 			m.openMenu(menuColumns)
 		case "ctrl+f":
-			m.filterInput, m.filterText, m.filterPos = true, m.filterText[:0], 0
-			m.now = time.Now() // ритм каретки — с момента выбора поля
-			m.picked = m.now
-			return m, m.beginPulse()
+			return m, m.focusSearch()
 		case "ctrl+c":
 			m.copyToBuffer(false)
 		case "ctrl+x":
@@ -612,31 +619,51 @@ func (m *model) setSort(key string, asc bool) {
 	m.scroll()
 }
 
-// filterKey — клавиша при вводе фильтра: буквы — просто буквы, ←/→
-// двигают каретку, Backspace стирает знак перед кареткой, Ctrl/Alt+
-// Backspace — всё; Enter применяет, Esc отменяет.
+// filterKey — клавиша в поле поиска. Список фильтруется сразу по ходу
+// ввода. Буквы — просто буквы, ←/→ двигают каретку, Backspace стирает
+// знак перед кареткой, Ctrl/Alt+Backspace — всё. ↓ или Enter — вниз, к
+// файлам: текст поиска остаётся в поле, список остаётся отфильтрованным.
+// Esc снимает поиск.
 func (m model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	text, pos, ok := theme.EditCaret(msg, m.filterText, m.filterPos, 256)
 	m.filterText, m.filterPos = text, pos
 	if ok {
+		if f := strings.ToLower(string(m.filterText)); f != m.filter {
+			m.filter = f
+			m.applyFilter() // курсор — на первую найденную строку
+			m.scroll()
+		}
 		return m, nil // текст поля изменён; команды не выполняем
 	}
-	k := theme.Key(msg)
-	switch k {
-	case "enter":
-		m.filterInput = false
-		m.filter = strings.ToLower(string(m.filterText))
-		m.applyFilter()
-		m.scroll()
-		return m, nil
+	switch theme.Key(msg) {
+	case "down", "enter":
+		m.filterInput = false // фокус — в список, на первую строку
+		if m.filter == "" {
+			m.filterText, m.filterPos = m.filterText[:0], 0
+		}
 	case "esc":
-		m.filterInput, m.filterText = false, m.filterText[:0]
-		m.filter = ""
+		m.clearSearch()
 		m.applyFilter()
 		m.scroll()
-		return m, nil
 	}
 	return m, nil
+}
+
+// focusSearch — фокус в поле поиска (Ctrl+F или ↑ с верхней строки):
+// прежний текст остаётся, каретка — в конце; каретка мигает с момента
+// выбора поля.
+func (m *model) focusSearch() tea.Cmd {
+	m.filterInput = true
+	m.filterPos = len(m.filterText)
+	m.now = time.Now()
+	m.picked = m.now
+	return m.beginPulse()
+}
+
+// clearSearch — снять поиск: поле закрыто, текст стёрт. Список
+// перестраивает вызывающий (applyFilter).
+func (m *model) clearSearch() {
+	m.filterInput, m.filterText, m.filterPos, m.filter = false, m.filterText[:0], 0, ""
 }
 
 // startRename — R: имя файла под курсором становится полем ввода

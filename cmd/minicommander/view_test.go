@@ -207,21 +207,23 @@ func TestViewMenuReplacesList(t *testing.T) {
 	}
 }
 
-// Фильтр при вводе виден в верхней линии (вместо пути).
+// Поиск виден в верхней линии вместо пути: с кареткой, пока фокус в
+// поле, и без неё, когда фокус ушёл к файлам; снят — снова путь.
 func TestViewFilterInput(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	m = press(m, typeKey('z'))
-	content := viewAt(t, m, 80, 18)
-	if !strings.Contains(content, "z") {
-		t.Fatalf("filter input not in top line:\n%s", content)
+	top := func() string { return ansi.Strip(strings.Split(viewAt(t, m, 80, 18), "\n")[0]) }
+	if l := top(); !strings.Contains(l, "find z"+theme.GlyphCaret) {
+		t.Fatalf("поле поиска не в верхней линии: %q", l)
 	}
-	// после применения фильтр убран из верхней линии (путь вернулся)
-	m = press(m, keyPress(tea.KeyEnter))
-	content = viewAt(t, m, 80, 18)
-	if strings.Contains(strings.Split(content, "\n")[0], "z") && !strings.Contains(strings.Split(content, "\n")[0], "/") {
-		// верхняя линия — путь, не фильтр
-		t.Fatalf("top line shows filter after apply:\n%s", content)
+	m = press(m, keyPress(tea.KeyDown))
+	if l := top(); !strings.Contains(l, "find z") || strings.Contains(l, theme.GlyphCaret) {
+		t.Fatalf("после ↓ текст поиска должен остаться без каретки: %q", l)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if l := top(); strings.Contains(l, "find") {
+		t.Fatalf("поиск снят, а в верхней линии он: %q", l)
 	}
 }
 

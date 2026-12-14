@@ -29,7 +29,7 @@ func hints() []theme.KeyHint {
 		{Key: "esc", Do: "quit"},
 		{Key: "s", Do: "sort"},
 		{Key: "v", Do: "columns"},
-		{Key: "ctrl+f", Do: "filter"},
+		{Key: "ctrl+f", Do: "find"},
 		{Key: "space", Do: "select"},
 		{Key: "x", Do: "trash"},
 		{Key: "r", Do: "rename"},
@@ -82,6 +82,8 @@ func (m model) View() tea.View {
 	switch {
 	case m.confirm != "":
 		h = []theme.KeyHint{{Key: "enter", Do: "confirm"}, {Key: "esc", Do: "cancel"}}
+	case m.filterInput:
+		h = []theme.KeyHint{{Key: "↓", Do: "files"}, {Key: "esc", Do: "clear"}}
 	case m.menu != menuNone:
 		h = m.menuHints()
 	}
@@ -149,15 +151,18 @@ func (m model) View() tea.View {
 // topLine — верхняя линия: путь (~ вместо дома, длинный путь обрезается
 // слева) и позиция справа; между ними — линия «─». Слева черта «─» и
 // пробел, справа от текста — тоже пробел: отступы симметричны (как у
-// superfetch: «─ путь ─»). Пока фильтр вводится, вместо пути — сам
-// фильтр (с кареткой); имя при переименовании рисуется в строке файла.
+// superfetch: «─ путь ─»). Пока поиск не снят, вместо пути — поле
+// поиска: «find» и текст; с кареткой, пока фокус в поле, без неё — когда
+// фокус в списке. Имя при переименовании рисуется в строке файла.
 func (m model) topLine(st theme.Styles, w int) string {
 	pos := fmt.Sprintf("%d/%d", m.cursor+1, len(m.view))
 	var left string
 	switch {
 	case m.filterInput:
 		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
-		left = string(m.filterText[:m.filterPos]) + caret + string(m.filterText[m.filterPos:])
+		left = st.Dim.Render("find") + " " + string(m.filterText[:m.filterPos]) + caret + string(m.filterText[m.filterPos:])
+	case m.filter != "":
+		left = st.Dim.Render("find") + " " + string(m.filterText)
 	default:
 		left = displayPath(m.dir)
 	}
