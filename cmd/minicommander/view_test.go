@@ -553,3 +553,46 @@ func TestViewColumnsFit(t *testing.T) {
 		}
 	}
 }
+
+// Индикатор сортировки — в верхней линии левее позиции: ключ («A-z» для
+// имени) и стрелка направления.
+func TestViewSortIndicator(t *testing.T) {
+	m, _ := fixture(t)
+	top := func() string { return ansi.Strip(strings.Split(viewAt(t, m, 80, 18), "\n")[0]) }
+	if l := top(); !strings.Contains(l, " A-z "+theme.GlyphAsc+" ─ 1/3 ─") {
+		t.Fatalf("нет индикатора A-z ⬆ левее позиции: %q", l)
+	}
+	m = press(m, keyPress('s'), keyPress('s'))
+	if l := top(); !strings.Contains(l, " size "+theme.GlyphDesc+" ─ 1/3 ─") {
+		t.Fatalf("нет индикатора size ↓: %q", l)
+	}
+	if w := ansi.StringWidth(strings.Split(viewAt(t, m, 30, 18), "\n")[0]); w > 30 {
+		t.Fatalf("верхняя линия шире окна: %d", w)
+	}
+}
+
+// В kitty стрелка сортировки — картинка: пока её нет у терминала — знак,
+// после доставки — заполнитель картинки в одну клетку; ширина верхней
+// линии не меняется.
+func TestViewSortArrowPicture(t *testing.T) {
+	m, _ := fixture(t)
+	m.cw, m.ch = 10, 20
+	cmd := m.syncPics()
+	if cmd == nil {
+		t.Fatal("картинки не отправляются")
+	}
+	top := func() string { return strings.Split(viewAt(t, m, 60, 18), "\n")[0] }
+	before := top()
+	if !strings.Contains(ansi.Strip(before), "A-z "+theme.GlyphAsc) {
+		t.Fatalf("до доставки — знак: %q", ansi.Strip(before))
+	}
+	mm, _ := m.Update(cmd()) // tea.RawMsg — картинки дошли
+	m = mm.(model)
+	after := top()
+	if strings.Contains(ansi.Strip(after), theme.GlyphAsc) || !strings.Contains(after, "\U0010EEEE") {
+		t.Fatalf("после доставки — картинка: %q", after)
+	}
+	if ansi.StringWidth(after) != ansi.StringWidth(before) {
+		t.Fatalf("ширина линии: %d, было %d", ansi.StringWidth(after), ansi.StringWidth(before))
+	}
+}

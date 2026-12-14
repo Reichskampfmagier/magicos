@@ -151,7 +151,7 @@ func (m model) View() tea.View {
 }
 
 // topLine — верхняя линия: путь (~ вместо дома, длинный путь обрезается
-// слева) и позиция справа; между ними — линия «─». Слева черта «─» и
+// слева), справа — индикатор сортировки и позиция; между ними — линия «─». Слева черта «─» и
 // пробел, справа от текста — тоже пробел: отступы симметричны (как у
 // superfetch: «─ путь ─»). Пока поиск не снят, вместо пути — поле
 // поиска: «find» и текст; с кареткой, пока фокус в поле, без неё — когда
@@ -168,12 +168,26 @@ func (m model) topLine(st theme.Styles, w int) string {
 	default:
 		left = displayPath(m.dir)
 	}
-	maxPath := max(w-7-ansi.StringWidth(pos), 1) // две крайние черты, пробелы, путь и средняя «─»
+	// Справа — индикатор сортировки и, через черту, позиция.
+	right := m.sortIndicator(st) + " " + st.FrameLine(1) + " " + pos
+	rw := ansi.StringWidth(right)
+	maxPath := max(w-7-rw, 1) // две крайние черты, пробелы, путь и средняя «─»
 	if n := ansi.StringWidth(left) - maxPath + 1; n > 0 {
 		left = ansi.TruncateLeft(left, n, "…")
 	}
-	gap := max(w-6-ansi.StringWidth(left)-ansi.StringWidth(pos), 0)
-	return st.FrameLine(1) + " " + left + " " + st.FrameLine(gap) + " " + pos + " " + st.FrameLine(1)
+	gap := max(w-6-ansi.StringWidth(left)-rw, 0)
+	return st.FrameLine(1) + " " + left + " " + st.FrameLine(gap) + " " + right + " " + st.FrameLine(1)
+}
+
+// sortIndicator — индикатор сортировки в верхней линии: ключ и стрелка
+// направления (sortArrow: в kitty — картинкой). Ключ имени — «A-z», размера и
+// даты — как в меню S (size, mtime). Оранжевый — роль SortKey.
+func (m model) sortIndicator(st theme.Styles) string {
+	key := m.sortKey
+	if key == "name" {
+		key = "A-z"
+	}
+	return st.SortKey.Render(key+" ") + m.sortArrow(st)
 }
 
 // body — строки содержимого. При открытом меню S/V — варианты меню вместо

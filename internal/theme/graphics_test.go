@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	stdimage "image"
+	"image/color"
 	"image/png"
 	"math/rand/v2"
 	"testing"
@@ -59,3 +60,24 @@ func BenchmarkFrameStreamGrid(b *testing.B)  { benchStream(b, false) }
 func BenchmarkFrameStreamNoisy(b *testing.B) { benchStream(b, true) }
 func BenchmarkFrameShmGrid(b *testing.B)     { benchShm(b, false) }
 func BenchmarkFrameShmNoisy(b *testing.B)    { benchShm(b, true) }
+
+// Стрелка сортировки: картинка нужного размера, вниз — внизу у середины
+// закрашено (наконечник), вверх — наоборот.
+func TestSortArrow(t *testing.T) {
+	for _, down := range []bool{true, false} {
+		img, err := png.Decode(bytes.NewReader(SortArrow(10, 20, color.White, down)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 10 || b.Dy() != 20 {
+			t.Fatalf("размер %v", b)
+		}
+		// у края клетки по бокам — только широкий наконечник: у стрелки
+		// вниз он ниже середины, у стрелки вверх — выше
+		_, _, _, topA := img.At(1, 9).RGBA()
+		_, _, _, botA := img.At(1, 10).RGBA()
+		if down && (botA == 0 || topA != 0) || !down && (topA == 0 || botA != 0) {
+			t.Fatalf("down=%v: верх %d низ %d", down, topA, botA)
+		}
+	}
+}

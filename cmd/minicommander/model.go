@@ -62,6 +62,11 @@ type model struct {
 	quit     bool
 	err      string // «no access» — папка не читается
 
+	// Картинки kitty: стрелка сортировки (sortpic.go). cw, ch — размер
+	// клетки в пикселях; 0 — картинок нет, стрелка — знаком.
+	cw, ch int
+	pics   *theme.Pics
+
 	// Вид (этап 2).
 	menu        menuKind        // открытое меню (S/V), иначе menuNone
 	menuSel     int             // выбранная строка меню
@@ -179,7 +184,8 @@ func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) 
 
 func newModel(st theme.Styles, dir, outPath string) model {
 	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
-		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: "", now: time.Now()}
+		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: "", now: time.Now(),
+		pics: theme.NewPics(sortPicID)}
 	m.load()
 	return m
 }
@@ -357,6 +363,12 @@ func (m model) window() (int, int) {
 	return m.start, min(m.start+m.size(), len(m.view))
 }
 
+// quitCmd — выход: картинки убираются из терминала, потом программа
+// завершается.
+func (m model) quitCmd() tea.Cmd {
+	return tea.Sequence(tea.Raw(m.pics.Forget()), tea.Quit)
+}
+
 // finish — Enter: записать текущую папку в файл результата и выйти.
 func (m *model) finish() {
 	m.quit = true
@@ -377,6 +389,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.started = true
 			m.rewatch() // наблюдение запускается при первом кадре (program уже работает)
 		}
+		if theme.GraphicsOK() {
+			m.cw, m.ch = theme.CellSize() // шрифт могли сменить вместе с размером
+		}
+		return m, m.syncPics()
+
+	case tea.RawMsg: // картинки ушли в терминал
+		m.pics.Delivered(msg)
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()
@@ -422,7 +441,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.pendingQuit && m.opsRunning <= 0 {
 			m.quit = true
-			return m, tea.Quit
+			return m, m.quitCmd()
 		}
 
 	case tea.KeyReleaseMsg: // отпустили h — сетка подсказок снята
@@ -476,7 +495,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.quit = true
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "up":
 			if m.cursor <= 0 && m.filter != "" {
 				return m, m.focusSearch() // с верхней строки — обратно в поиск
@@ -498,7 +517,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.enterDir()
 		case "enter":
 			m.finish()
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "h":
 			m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		case "s":

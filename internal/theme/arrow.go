@@ -59,3 +59,41 @@ const (
 	ArrowTip  = 0.7
 	ArrowHalf = 0.4
 )
+
+// SortArrow — стрелка направления сортировки картинкой на одну клетку w×h
+// пикселей (PNG): толстое древко и широкий наконечник, вниз (down) или
+// вверх. Картинкой — потому что стрелки из шрифта мелкие (⬇ в
+// моноширинном шрифте нет, он берётся из запасного) или тонкие (↓, ⇓).
+// Без картинок — знак GlyphDesc/GlyphAsc.
+func SortArrow(w, h int, c color.Color, down bool) []byte {
+	fw, fh := float64(w), float64(h)
+	cx := fw / 2
+	top, bot := fh*SortArrowTop, fh*SortArrowBottom
+	headH := (bot - top) * SortArrowHead
+	headHalf, shaftHalf := fw*SortArrowHalf, fw*SortArrowShaft
+	base := bot - headH // основание наконечника, если стрелка вниз
+	inside := func(x, y float64) bool {
+		if !down {
+			y = top + bot - y // вверх — та же стрелка, отражённая
+		}
+		if y < top || y > bot {
+			return false
+		}
+		if y <= base {
+			return math.Abs(x-cx) <= shaftHalf // древко
+		}
+		return math.Abs(x-cx) <= headHalf*(bot-y)/headH // наконечник
+	}
+	return triangle(w, h, c, 0, top, fw, bot, inside)
+}
+
+// Размер стрелки сортировки в долях клетки: от SortArrowTop до
+// SortArrowBottom высоты (как заглавная буква), наконечник — SortArrowHead
+// длины стрелки, полуширина наконечника и древка — доли ширины. Пробные.
+const (
+	SortArrowTop    = 0.22
+	SortArrowBottom = 0.78
+	SortArrowHead   = 0.5
+	SortArrowHalf   = 0.46
+	SortArrowShaft  = 0.15
+)
