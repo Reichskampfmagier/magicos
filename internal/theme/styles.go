@@ -21,7 +21,7 @@ type Styles struct {
 
 	// SortKey — активная колонка/сортировка (ex): оранжевый текст.
 	SortKey lipgloss.Style
-	// SelBg — фон выделенного файла (ex): оранжевый.
+	// SelBg — строка выделенного файла (ex): инверсия — SelFg на SelBg.
 	SelBg lipgloss.Style
 }
 
@@ -43,7 +43,7 @@ func ForBackground(isDark bool, bg color.Color) Styles {
 		Hint:     fg(0),
 		Error:    lipgloss.NewStyle().Foreground(p.Error),
 		SortKey:  lipgloss.NewStyle().Foreground(p.SortKey),
-		SelBg:    lipgloss.NewStyle().Background(p.SelBg),
+		SelBg:    lipgloss.NewStyle().Background(p.SelBg).Foreground(p.SelFg),
 	}
 }
 

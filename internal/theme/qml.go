@@ -41,6 +41,7 @@ func QML() string {
 	prop("notice", p.Notice)   // первое предупреждение: синяя рамка
 	prop("sortKey", p.SortKey) // активная колонка/сортировка (ex)
 	prop("selBg", p.SelBg)     // фон выделенного файла (ex)
+	prop("selFg", p.SelFg)     // текст выделенного файла (ex): инверсия
 	for i, g := range p.Gray {
 		prop(fmt.Sprintf("gray%d", i), g)
 	}

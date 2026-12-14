@@ -96,9 +96,13 @@ type Palette struct {
 	// Оттенок пробный.
 	SortKey color.Color
 
-	// SelBg — фон выделенного файла (ex): оранжевый, как SortKey. Оттенок
-	// пробный.
+	// SelBg — фон выделенного файла: инверсия — белый фон, всегда, без
+	// ветвления по теме (тёмной и светлой темы нет). Пара с SelFg.
 	SelBg color.Color
+
+	// SelFg — текст выделенного файла: чёрный, всегда; у папок rowLine
+	// перекрывает синим.
+	SelFg color.Color
 
 	// Accent — первый акцент: цифры-клавиши у вкладок. Оттенок пробный.
 	Accent color.Color
@@ -198,7 +202,8 @@ func NewPalette(isDark bool, bg color.Color) Palette {
 	p.Accent2 = ld(c("#B02BB5"), c("#E35FE8"))   // маджента-орхидея (пробный)
 	p.Notice = ld(c("#2F6FD6"), c("#5C9DFF"))    // синий (пробный)
 	p.SortKey = ld(c("#C76A12"), c("#F2A65A"))   // оранжевый (пробный) — как Progress
-	p.SelBg = ld(c("#E8A87C"), c("#8A5A2A"))     // оранжевый фон (пробный)
+	p.SelBg = c("#FFFFFF")                       // инверсия: белый фон, всегда
+	p.SelFg = c("#000000")                       // инверсия: чёрный текст, всегда
 	p.Crosshair = ld(c("#C8102E"), c("#F04D4D")) // красный из макета карты
 	p.LogoTop = ld(c("#7A3FD6"), c("#A85CFF"))   // фиолетовый (пробный)
 	p.LogoShine = c("#FFFFFF")                   // блик — белый и на светлом фоне: буквы цветные

@@ -59,7 +59,7 @@ type model struct {
 	renameText  []rune          // вводимое новое имя (предзаполнено старым)
 	renameOld   string          // старое имя переименоываемого файла
 	sel         map[string]bool // выделенные имена (Space и модификаторы)
-	anchor      int             // якорь выделения (−1 нет): для shift+space
+	anchor      string          // имя последней выделенной строки ("" нет): для shift+space
 
 	view []entry // то, что видно: отфильтровано + отсортировано (навигация по нему)
 
@@ -151,7 +151,7 @@ func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) 
 
 func newModel(st theme.Styles, dir, outPath string) model {
 	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
-		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: -1}
+		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: ""}
 	m.load()
 	return m
 }
@@ -463,9 +463,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+z":
 			m.undoOp()
 		case "space":
+			m.onlySelect(m.cursor)
+		case "ctrl+space":
 			m.toggleSelect(m.cursor)
-		case "shift+space", "alt+space", "ctrl+space":
-			m.addSelect(m.cursor)
+		case "shift+space", "alt+space":
+			m.rangeSelect(m.cursor)
 		}
 	}
 	return m, nil
@@ -503,9 +505,14 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch k {
-	case "esc", "enter":
+	case "up":
+		m.menuSel = max(m.menuSel-1, 0)
+	case "down":
+		m.menuSel = min(m.menuSel+1, len(m.menuItems())-1)
+	case "esc":
 		m.menu = menuNone
-		return m, nil
+	case "enter":
+		m.applyMenuSel()
 	}
 	if m.menu == menuSort {
 		switch {
@@ -534,6 +541,28 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 		m.cols.modified = !m.cols.modified
 	}
 	return m, nil
+}
+
+// applyMenuSel — Enter в меню S/V: применить подсвеченный вариант.
+// Меню настроек после выбора не закрывается (закрывает Esc).
+func (m *model) applyMenuSel() {
+	items := m.menuItems()
+	if m.menuSel < 0 || m.menuSel >= len(items) {
+		return
+	}
+	switch m.menu {
+	case menuSort:
+		m.setSort(items[m.menuSel].name, true)
+	case menuColumns:
+		switch items[m.menuSel].key {
+		case "s":
+			m.cols.size = !m.cols.size
+		case "c":
+			m.cols.created = !m.cols.created
+		case "m":
+			m.cols.modified = !m.cols.modified
+		}
+	}
 }
 
 // setSort — задать сортировку и перестроить вид.
@@ -728,30 +757,59 @@ func (m *model) toggleSelect(i int) {
 	} else {
 		m.sel[name] = true
 	}
-	if m.anchor == i {
-		m.anchor = -1
-	}
+	m.anchor = name
 }
 
-// addSelect — добавить строку к выделению (shift/alt/ctrl+space).
-func (m *model) addSelect(i int) {
+// onlySelect — обычный Space: выделение — ровно строка под курсором,
+// всё предыдущее снято.
+func (m *model) onlySelect(i int) {
 	if i < 0 || i >= len(m.view) {
 		return
 	}
-	m.sel[m.view[i].name] = true
-	m.anchor = i
+	m.sel = map[string]bool{m.view[i].name: true}
+	m.anchor = m.view[i].name
+}
+
+// rangeSelect — Shift+Space: всё между последней выделенной строкой
+// (anchor) и текущей, включая обе. Диапазон добавляется к уже имеющемуся
+// выделению: несколько диапазонов сосуществуют.
+func (m *model) rangeSelect(i int) {
+	if i < 0 || i >= len(m.view) {
+		return
+	}
+	a := i
+	if m.anchor != "" {
+		for j := range m.view {
+			if m.view[j].name == m.anchor {
+				a = j
+			}
+		}
+	}
+	for j := min(a, i); j <= max(a, i); j++ {
+		m.sel[m.view[j].name] = true
+	}
+	m.anchor = m.view[i].name
+}
+
+// selPaths — пути выделенных файлов (сортировкой — предсказуемый
+// порядок); выделения нет — nil.
+func (m model) selPaths() []string {
+	if len(m.sel) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m.sel))
+	for name := range m.sel {
+		out = append(out, filepath.Join(m.dir, name))
+	}
+	slices.Sort(out)
+	return out
 }
 
 // targetPaths — пути файлов, над которыми работает действие: выделенные
-// имена (сортировкой — предсказуемый порядок), иначе строка под курсором.
+// имена, иначе строка под курсором (для X — удаление под курсором).
 func (m model) targetPaths() []string {
-	if len(m.sel) > 0 {
-		out := make([]string, 0, len(m.sel))
-		for name := range m.sel {
-			out = append(out, filepath.Join(m.dir, name))
-		}
-		slices.Sort(out)
-		return out
+	if paths := m.selPaths(); len(paths) > 0 {
+		return paths
 	}
 	if m.cursor >= 0 && m.cursor < len(m.view) {
 		return []string{filepath.Join(m.dir, m.view[m.cursor].name)}
@@ -759,9 +817,10 @@ func (m model) targetPaths() []string {
 	return nil
 }
 
-// copyToBuffer — положить targetPaths в буфер обмена Wayland.
+// copyToBuffer — положить выделенное в буфер обмена Wayland. Без активного
+// выделения копирование и вырезание не происходят: буфер не трогаем.
 func (m *model) copyToBuffer(cut bool) {
-	paths := m.targetPaths()
+	paths := m.selPaths()
 	if len(paths) == 0 {
 		return
 	}
@@ -775,7 +834,8 @@ func (m *model) copyToBuffer(cut bool) {
 // pasteBuffer — вставить буфер в текущую папку. Копия внутри той же
 // папки — сразу keep both (нумерация); цель занята — меню совпадения
 // (решение r/s/k действует на все совпадения этой вставки); вырезание —
-// перемещение (междустройства — копия+удаление).
+// перемещение (междустройства — копия+удаление). Вырезанное, переехавшее
+// в другую папку, отменяется Ctrl+Z (запись журнала «moved»).
 func (m *model) pasteBuffer() {
 	srcs, cut, err := PasteBuffer()
 	if err != nil {
@@ -785,6 +845,7 @@ func (m *model) pasteBuffer() {
 	m.bufCount, m.bufCut = len(srcs), cut
 	var collide []string
 	var fail error
+	var moved []movedFile
 	for _, src := range srcs {
 		base := filepath.Base(src)
 		dst := filepath.Join(m.dir, base)
@@ -801,9 +862,19 @@ func (m *model) pasteBuffer() {
 			collide = append(collide, src)
 			continue
 		}
-		if perr := pasteOne(src, dst, cut); perr != nil && fail == nil {
-			fail = perr
+		perr := pasteOne(src, dst, cut)
+		if perr != nil {
+			if fail == nil {
+				fail = perr
+			}
+			continue
 		}
+		if cut {
+			moved = append(moved, movedFile{src: src, dst: dst})
+		}
+	}
+	if len(moved) > 0 {
+		m.jr.push(movedEntry(moved))
 	}
 	m.afterPaste()
 	if fail != nil {
@@ -812,6 +883,37 @@ func (m *model) pasteBuffer() {
 	if len(collide) > 0 {
 		m.pendingCollide, m.pendingCut = collide, cut
 		m.openMenu(menuCollide)
+	}
+}
+
+// movedFile — одно перемещение при вырезанной вставке: src → dst.
+type movedFile struct{ src, dst string }
+
+// movedEntry — запись журнала вырезанной вставки: проверка — вставленные
+// файлы на месте в dst, оригиналы исчезли; отмена — вернуть каждый файл
+// на своё место.
+func movedEntry(moved []movedFile) opEntry {
+	return opEntry{
+		desc: "moved",
+		check: func() error {
+			for _, mv := range moved {
+				if err := goneCheck(mv.src); err != nil {
+					return err
+				}
+				if _, err := os.Lstat(mv.dst); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		undo: func() error {
+			for _, mv := range moved {
+				if err := Move(mv.dst, mv.src, nil); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
 	}
 }
 
@@ -836,6 +938,7 @@ func (m *model) resolveCollide(dec string) {
 	m.pendingCollide, m.pendingCut = nil, false
 	var fail error
 	var repl []replacedFile
+	var moved []movedFile
 	for _, src := range srcs {
 		base := filepath.Base(src)
 		dst := filepath.Join(m.dir, base)
@@ -854,10 +957,16 @@ func (m *model) resolveCollide(dec string) {
 			dst = filepath.Join(m.dir, UniqueName(m.dir, base))
 		}
 		perr := pasteOne(src, dst, cut)
-		if perr != nil && fail == nil {
-			fail = perr
+		if perr != nil {
+			if fail == nil {
+				fail = perr
+			}
+			continue
 		}
-		if oldName != "" && perr == nil {
+		if cut {
+			moved = append(moved, movedFile{src: src, dst: dst})
+		}
+		if oldName != "" {
 			if st, serr := os.Lstat(dst); serr == nil {
 				repl = append(repl, replacedFile{path: dst, oldName: oldName, size: st.Size(), mtime: st.ModTime()})
 			}
@@ -865,6 +974,9 @@ func (m *model) resolveCollide(dec string) {
 	}
 	if len(repl) > 0 {
 		m.jr.push(replacedEntry(repl))
+	}
+	if len(moved) > 0 {
+		m.jr.push(movedEntry(moved))
 	}
 	m.afterPaste()
 	if fail != nil {

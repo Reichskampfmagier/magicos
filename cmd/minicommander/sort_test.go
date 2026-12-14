@@ -43,7 +43,7 @@ func TestSortEntries(t *testing.T) {
 	}
 }
 
-// fmtDate: моложе дня — относительное («3 h ago»), старше — абсолютное.
+// fmtDate: моложе двух дней — относительное («3 h ago»), старше — день.месяц.год.
 func TestFmtDate(t *testing.T) {
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -54,7 +54,7 @@ func TestFmtDate(t *testing.T) {
 		{now.Add(-3 * time.Hour), "3 h ago"},
 		{now.Add(-48 * time.Hour), "2 d ago"},
 		{now.Add(-48 * time.Hour), "2 d ago"},
-		{now.AddDate(0, 0, -365), "2025-12-12 12:00"},
+		{now.AddDate(0, 0, -365), "12.12.2025"},
 	}
 	for _, c := range cases {
 		if got := fmtDate(c.d, now); got != c.want {

@@ -60,7 +60,7 @@ func cmpString(a, b string) int {
 }
 
 // fmtDate — дата для колонки: моложе дня — относительная («3 h ago»,
-// «2 d ago»), старше — абсолютная («2026-12-12 14:30»).
+// «2 d ago»), старше — день.месяц.год («12.12.2026»).
 func fmtDate(t, now time.Time) string {
 	if t.IsZero() {
 		return "—"
@@ -74,6 +74,6 @@ func fmtDate(t, now time.Time) string {
 	case d <= 48*time.Hour:
 		return fmt.Sprintf("%d d ago", int(d.Hours()/24))
 	default:
-		return t.Format("2006-01-02 15:04")
+		return t.Format("02.01.2006")
 	}
 }

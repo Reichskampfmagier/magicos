@@ -296,6 +296,44 @@ func TestSortMenu(t *testing.T) {
 	}
 }
 
+// Стрелки в меню S/V двигают подсветку, Enter применяет подсвеченный
+// вариант и оставляет меню открытым (закрывает Esc).
+func TestMenuArrowsEnter(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress('s'))
+	m = press(m, keyPress(tea.KeyDown)) // size
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.sortKey != "size" {
+		t.Fatalf("sortKey %q after down+enter", m.sortKey)
+	}
+	if m.menu != menuSort {
+		t.Fatalf("menu closed after enter: %d", m.menu)
+	}
+	m = press(m, keyPress(tea.KeyUp)) // name
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.sortKey != "name" {
+		t.Fatalf("sortKey %q after up+enter", m.sortKey)
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d after esc", m.menu)
+	}
+	m = press(m, keyPress('v'))
+	m = press(m, keyPress(tea.KeyEnter)) // подсвечен первый вариант — size
+	if !m.cols.size {
+		t.Fatal("size column off after enter in V menu")
+	}
+	m = press(m, keyPress(tea.KeyDown)) // второй вариант — created
+	m = press(m, keyPress(tea.KeyEnter))
+	if !m.cols.created {
+		t.Fatal("created column off after down+enter in V menu")
+	}
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone {
+		t.Fatalf("menu %d after esc", m.menu)
+	}
+}
+
 // V: меню колонок; s/c/m переключают колонки; Esc закрывает.
 func TestColumnsMenu(t *testing.T) {
 	m, _ := fixture(t)
@@ -415,7 +453,7 @@ func TestBufferCopyPaste(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress(tea.KeyDown)) // курсор на x.txt (sub — первая строка)
+	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // курсор на x.txt, выделить (sub — первая строка)
 	m = press(m, ctrl('c'))
 	if m.quit {
 		t.Fatal("ctrl+c вышел — должен копировать")
@@ -451,7 +489,7 @@ func TestBufferCutPaste(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress(tea.KeyDown))
+	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // курсор на x.txt, выделить
 	m = press(m, ctrl('x'))
 	if !m.bufCut || m.bufCount != 1 {
 		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
@@ -470,6 +508,71 @@ func TestBufferCutPaste(t *testing.T) {
 	}
 }
 
+// Копирование и вырезание без активного выделения не происходят: буфер
+// остаётся пустым, ошибки нет.
+func TestCopyWithoutSelectionNoop(t *testing.T) {
+	fakeClip(t)
+	m, _ := fixture(t)
+	m = press(m, ctrl('c'))
+	if m.bufCount != 0 || m.bufCut {
+		t.Fatalf("buf %d cut %v — без выделения копирование не должно происходить", m.bufCount, m.bufCut)
+	}
+	if m.err != "" {
+		t.Fatalf("ошибка без выделения: %s", m.err)
+	}
+	m = press(m, ctrl('x'))
+	if m.bufCount != 0 || m.bufCut {
+		t.Fatalf("buf %d cut %v — без выделения вырезание не должно происходить", m.bufCount, m.bufCut)
+	}
+	if m.err != "" {
+		t.Fatalf("ошибка без выделения: %s", m.err)
+	}
+}
+
+// Ctrl+Z после вырезанной вставки в другую папку: файл возвращается на
+// своё место, журнал пуст.
+func TestCutPasteUndo(t *testing.T) {
+	fakeClip(t)
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt, выделить
+	m = press(m, ctrl('x'))
+	if !m.bufCut || m.bufCount != 1 {
+		t.Fatalf("buf %d cut %v", m.bufCount, m.bufCut)
+	}
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в sub
+	m = press(m, ctrl('v'))
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
+		t.Fatal("оригинал всё ещё на месте — вырезание не сработало")
+	}
+	if _, err := os.Lstat(filepath.Join(sub, "x.txt")); err != nil {
+		t.Fatalf("файл не переехал в sub: %v", err)
+	}
+	m = press(m, ctrl('z'))
+	if m.err != "" {
+		t.Fatalf("ctrl+z: %s", m.err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "x.txt"))
+	if err != nil || string(data) != "data" {
+		t.Fatalf("файл не вернулся: %q err %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(sub, "x.txt")); err == nil {
+		t.Fatal("файл остался в sub после отмены")
+	}
+	if len(m.jr.entries) != 0 {
+		t.Fatalf("журнал %d записей после отмены", len(m.jr.entries))
+	}
+}
+
 // Копирование внутри той же папки — сразу keep both (нумерация), без меню.
 func TestBufferSameDirCopy(t *testing.T) {
 	fakeClip(t)
@@ -480,7 +583,7 @@ func TestBufferSameDirCopy(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, ctrl('c'), ctrl('v'))
+	m = press(m, keyPress(' '), ctrl('c'), ctrl('v')) // выделить x.txt и скопировать
 	if m.menu != menuNone {
 		t.Fatalf("menu %d — в своей папке меню не должно быть", m.menu)
 	}
@@ -513,7 +616,7 @@ func collideSetup(t *testing.T) model {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress(tea.KeyDown)) // x.txt (sub — первая строка)
+	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt (sub — первая строка), выделить
 	m = press(m, ctrl('c'))
 	if m.bufCount != 1 {
 		t.Fatalf("buf %d", m.bufCount)
@@ -594,26 +697,87 @@ func TestCollideCancel(t *testing.T) {
 	}
 }
 
-// Выделение: space переключает; shift/alt/ctrl+space добавляют; enter пишет
-// путь папки (выделение на путь не влияет).
+// Два диапазона накапливаются: shift+space берёт диапазон 4..8, ctrl+space
+// добавляет 10, shift+space — диапазон 10..12; первый диапазон остаётся,
+// строка 9 между ними не выделена.
+func TestSelectionTwoRanges(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 15 {
+		name := fmt.Sprintf("f%02d", i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	down := func(n int) {
+		for range n {
+			m = press(m, keyPress(tea.KeyDown))
+		}
+	}
+	up := func(n int) {
+		for range n {
+			m = press(m, keyPress(tea.KeyUp))
+		}
+	}
+	down(7) // строка 8
+	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift})
+	up(4)                                                       // строка 4
+	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift}) // диапазон 4..8
+	if len(m.sel) != 5 {
+		t.Fatalf("первый диапазон: %+v", m.sel)
+	}
+	down(6)                 // строка 10
+	m = press(m, ctrl(' ')) // ctrl+space — добавить 10
+	if len(m.sel) != 6 || !m.selected("f09") {
+		t.Fatalf("ctrl+space не добавил 10: %+v", m.sel)
+	}
+	down(2)                                                     // строка 12
+	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift}) // диапазон 10..12
+	want := map[string]bool{"f03": true, "f04": true, "f05": true, "f06": true, "f07": true,
+		"f09": true, "f10": true, "f11": true}
+	if len(m.sel) != len(want) {
+		t.Fatalf("два диапазона: %+v", m.sel)
+	}
+	for name := range want {
+		if !m.selected(name) {
+			t.Fatalf("нет в выделении %s: %+v", name, m.sel)
+		}
+	}
+	if m.selected("f08") {
+		t.Fatalf("строка 9 не должна быть выделена: %+v", m.sel)
+	}
+}
+
+// Выделение: space выделяет только текущую строку и снимает предыдущие;
+// ctrl+space добавляет или убирает текущую; shift+space — диапазон от
+// последней выделенной; enter пишет путь папки (выделение на путь не влияет).
 func TestSelection(t *testing.T) {
 	m, _ := fixture(t)
 	// порядок: sub (папка), Zebra.txt, apple.txt — курсор на sub
 	if visible(m)[0].name != "sub" {
 		t.Fatalf("entries %+v", visible(m))
 	}
-	m = press(m, keyPress(' ')) // space — переключить строку под курсором (sub)
-	if !m.selected("sub") {
-		t.Fatal("sub not selected after space")
+	m = press(m, keyPress(' ')) // space — только строка под курсором (sub)
+	if len(m.sel) != 1 || !m.selected("sub") {
+		t.Fatalf("after space sel %+v", m.sel)
 	}
-	m = press(m, keyPress(' ')) // повторный space — убрать
-	if m.selected("sub") {
-		t.Fatal("sub still selected after second space")
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	m = press(m, keyPress(' '))         // space — sub снят, выделена только Zebra
+	if len(m.sel) != 1 || !m.selected("Zebra.txt") || m.selected("sub") {
+		t.Fatalf("after second space sel %+v", m.sel)
 	}
-	// shift+space — добавить к выделению
-	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift})
-	if !m.selected("sub") {
-		t.Fatal("sub not selected after shift+space")
+	m = press(m, ctrl(' ')) // ctrl+space — убрать текущую (Zebra)
+	if len(m.sel) != 0 {
+		t.Fatalf("ctrl+space не убрал: %+v", m.sel)
+	}
+	m = press(m, ctrl(' ')) // ctrl+space — вернуть
+	if !m.selected("Zebra.txt") {
+		t.Fatalf("ctrl+space не вернул: %+v", m.sel)
+	}
+	m = press(m, keyPress(tea.KeyDown))                         // apple.txt
+	m = press(m, tea.KeyPressMsg{Code: ' ', Mod: tea.ModShift}) // shift+space — диапазон Zebra..apple
+	if len(m.sel) != 2 || !m.selected("Zebra.txt") || !m.selected("apple.txt") || m.selected("sub") {
+		t.Fatalf("after shift+space sel %+v", m.sel)
 	}
 	// enter пишет путь текущей папки, не падает
 	out := filepath.Join(t.TempDir(), "out")
@@ -914,8 +1078,9 @@ func TestAltCMenu(t *testing.T) {
 	if string(data) != filepath.Join(m.dir, "Zebra.txt") {
 		t.Fatalf("пути: %q", data)
 	}
-	// несколько строк — по одному на строку (выделены Zebra.txt и apple.txt)
-	m = press(m, keyPress(' '), keyPress(tea.KeyDown), keyPress(' '))
+	// несколько строк — по одному на строку (выделены Zebra.txt и apple.txt:
+	// space берёт Zebra, ctrl+space добавляет apple)
+	m = press(m, keyPress(' '), keyPress(tea.KeyDown), ctrl(' '))
 	m = press(m, alt('c'), keyPress('n'))
 	data, _ = wlPasteFn(mimeText)
 	if got := strings.Split(string(data), "\n"); len(got) != 2 || got[0] != "Zebra.txt" || got[1] != "apple.txt" {

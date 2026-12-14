@@ -39,16 +39,21 @@ func TestViewShowsRows(t *testing.T) {
 	}
 }
 
-// Верхняя и нижняя линии имеют отступы с обеих сторон: надписи не
-// касаются краёв терминала.
+// Верхняя и нижняя линии замыкают строку чертами у обоих краёв: «─ … ─»,
+// вокруг текста — по одному пробелу с каждой стороны.
 func TestViewEdgeMargins(t *testing.T) {
 	m, _ := fixture(t)
 	content := viewAt(t, m, 80, 18)
 	lines := strings.Split(content, "\n")
-	top := lines[0]
-	if !strings.HasPrefix(top, "  ") || !strings.HasSuffix(top, "  ") {
-		t.Fatalf("верхняя линия без отступов: %q", top)
+	starts := func(name, raw string) {
+		t.Helper()
+		plain := ansi.Strip(raw)
+		// Слева: черта и один пробел.
+		if !strings.HasPrefix(plain, "─ ") || strings.HasPrefix(plain, "─  ") {
+			t.Fatalf("%s: черта и отступ не симметричны: %q", name, raw)
+		}
 	}
+	starts("верхняя линия", lines[0])
 	var hints string
 	for _, l := range lines {
 		if strings.Contains(l, "move") || strings.Contains(l, "h help") {
@@ -59,8 +64,15 @@ func TestViewEdgeMargins(t *testing.T) {
 	if hints == "" {
 		t.Fatalf("строки подсказок нет:\n%s", content)
 	}
-	if !strings.HasPrefix(hints, "  ") || !strings.HasSuffix(hints, "  ") {
-		t.Fatalf("строка подсказок без отступов: %q", hints)
+	starts("строка подсказок", hints)
+	// Справа: верхняя линия кончается позицией, пробелом и чертой; строка
+	// подсказок без хвоста замыкается самой линией.
+	top := ansi.Strip(lines[0])
+	if !strings.HasSuffix(top, " ─") || strings.HasSuffix(top, "  ─") {
+		t.Fatalf("верхняя линия не замыкается чертой: %q", lines[0])
+	}
+	if !strings.HasSuffix(ansi.Strip(hints), "─") {
+		t.Fatalf("строка подсказок не замыкается чертой: %q", hints)
 	}
 }
 
@@ -213,24 +225,35 @@ func TestViewFilterInput(t *testing.T) {
 	}
 }
 
-// Поле переименования видно в верхней линии (вместо пути).
+// Поле переименования — в строке файла: во время редактирования в строке
+// только имя; верхняя линия показывает путь, а не поле.
 func TestViewRenameInput(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
 	m = press(m, keyPress('r'))
-	top := strings.Split(viewAt(t, m, 80, 18), "\n")[0]
-	if !strings.Contains(top, "Zebra.txt") {
-		t.Fatalf("поля переименования нет в верхней линии:\n%s", top)
+	content := viewAt(t, m, 80, 18)
+	lines := strings.Split(content, "\n")
+	if strings.Contains(lines[0], theme.GlyphCaret) {
+		t.Fatalf("поле переименования в верхней линии:\n%s", content)
 	}
-	// Enter применяет: путь вернулся
+	found := false
+	for _, l := range lines {
+		if strings.Contains(l, "Zebra.txt"+theme.GlyphCaret) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("поля с кареткой в строке файла нет:\n%s", content)
+	}
+	// Enter применяет: поле исчезает
 	m = press(m, keyPress(tea.KeyEnter))
-	top = strings.Split(viewAt(t, m, 80, 18), "\n")[0]
-	if strings.Contains(top, "Zebra.txt") {
-		t.Fatalf("верхняя линия всё ещё поле:\n%s", top)
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, theme.GlyphCaret) {
+		t.Fatalf("поле осталось после Enter:\n%s", content)
 	}
 }
 
-// Выделение: строка с ▌ и оранжевым фоном; счётчик в нижнем правом углу.
+// Выделение: строка с ▌ и инверсией; счётчик в нижнем правом углу.
 func TestViewSelection(t *testing.T) {
 	m, _ := fixture(t)
 	// sub — первая строка (папки первыми); курсор на ней
@@ -243,10 +266,16 @@ func TestViewSelection(t *testing.T) {
 	if !strings.Contains(content, "1") {
 		t.Fatalf("selection count missing:\n%s", content)
 	}
-	// уберём выделение — счётчика нет
+	// повторный пробел выделение не снимает (space — всегда одна строка);
+	// снимает ctrl+space
 	m = press(m, keyPress(' '))
 	content = viewAt(t, m, 80, 18)
-	if strings.Contains(content, "1 selected") {
+	if !strings.Contains(content, "1 sel") {
+		t.Fatalf("space снял выделение:\n%s", content)
+	}
+	m = press(m, ctrl(' '))
+	content = viewAt(t, m, 80, 18)
+	if strings.Contains(content, "1 sel") {
 		t.Fatalf("count still shown after deselect:\n%s", content)
 	}
 }
@@ -259,7 +288,7 @@ func TestViewSelCount(t *testing.T) {
 	if !strings.Contains(content, "1 sel") {
 		t.Fatalf("view without «1 sel»:\n%s", content)
 	}
-	m = press(m, keyPress(' ')) // снять выделение
+	m = press(m, ctrl(' ')) // ctrl+space снимает выделение
 	content = viewAt(t, m, 80, 18)
 	if strings.Contains(content, "1 sel") {
 		t.Fatalf("«1 sel» остался после снятия:\n%s", content)
@@ -284,7 +313,7 @@ func TestViewColumns(t *testing.T) {
 func TestViewBufferMark(t *testing.T) {
 	m, _ := fixture(t)
 	fakeClip(t)
-	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
+	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // Zebra.txt, выделить
 	content := viewAt(t, m, 80, 18)
 	if strings.Contains(content, "copied") {
 		t.Fatalf("метка до копирования:\n%s", content)
@@ -370,5 +399,64 @@ func TestViewDeleteConfirm(t *testing.T) {
 	content = viewAt(t, m, 80, 18)
 	if strings.Contains(content, "delete?") {
 		t.Fatalf("чип всё ещё после esc:\n%s", content)
+	}
+}
+
+// Список рисуется в отсортированном порядке: порядок строк следует
+// sortKey, а не порядку чтения каталога.
+func TestViewSortOrder(t *testing.T) {
+	dir := t.TempDir()
+	for name, size := range map[string]int{"a.txt": 9, "b.txt": 1, "c.txt": 5} {
+		if err := os.WriteFile(filepath.Join(dir, name), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	line := func(content, name string) int {
+		for i, l := range strings.Split(content, "\n") {
+			if strings.Contains(ansi.Strip(l), name) {
+				return i
+			}
+		}
+		return -1
+	}
+	byName := func(content string) bool {
+		return line(content, "a.txt") < line(content, "b.txt") && line(content, "b.txt") < line(content, "c.txt")
+	}
+	content := viewAt(t, m, 80, 18)
+	if !byName(content) {
+		t.Fatalf("default order not by name:\n%s", content)
+	}
+	m = press(m, keyPress('s'))
+	m = press(m, keyPress(tea.KeyDown)) // size
+	m = press(m, keyPress(tea.KeyEnter))
+	content = viewAt(t, m, 80, 18)
+	if byName(content) || line(content, "b.txt") > line(content, "c.txt") || line(content, "c.txt") > line(content, "a.txt") {
+		t.Fatalf("size order wrong:\n%s", content)
+	}
+}
+
+// Глиф ▌ отмечает строку под курсором, а не выделенную: выделение —
+// только фон. Выделенная строка без курсора глифа не имеет.
+func TestViewCursorGlyph(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(' '))         // выделить строку 0 (sub), курсор на ней
+	m = press(m, keyPress(tea.KeyDown)) // курсор на строку 1 (Zebra.txt)
+	content := viewAt(t, m, 80, 18)
+	var cursorLine, selLine string
+	for _, l := range strings.Split(content, "\n") {
+		plain := ansi.Strip(l)
+		if strings.Contains(plain, "Zebra") {
+			cursorLine = plain
+		}
+		if strings.Contains(plain, "sub") {
+			selLine = plain
+		}
+	}
+	if !strings.Contains(cursorLine, "▌") {
+		t.Fatalf("глифа нет у строки под курсором: %q", cursorLine)
+	}
+	if strings.Contains(selLine, "▌") {
+		t.Fatalf("глиф у выделенной строки: %q", selLine)
 	}
 }

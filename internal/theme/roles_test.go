@@ -5,7 +5,7 @@ import (
 )
 
 // Роли ex (этап 2): SortKey — оранжевая колонка активной сортировки;
-// SelBg — оранжевый фон выделенного файла. Обе — цветные, не nil, и
+// SelBg — инверсия выделенного файла (SelFg на SelBg). Обе — цветные, не nil, и
 // попадают в Theme.qml (TestThemeQML следит за совпадением).
 func TestExRoles(t *testing.T) {
 	p := NewPalette(true, nil)
