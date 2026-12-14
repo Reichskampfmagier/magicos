@@ -532,11 +532,12 @@ func TestFieldCaretMove(t *testing.T) {
 // вернуть то же (как в clipboard_test, но для тестов модели).
 func fakeClip(t *testing.T) {
 	t.Helper()
-	origCopy, origPaste := wlCopyFn, wlPasteFn
-	t.Cleanup(func() { wlCopyFn, wlPasteFn = origCopy, origPaste })
+	origCopy, origPaste, origClear := wlCopyFn, wlPasteFn, wlClearFn
+	t.Cleanup(func() { wlCopyFn, wlPasteFn, wlClearFn = origCopy, origPaste, origClear })
 	var mime string
 	var data []byte
 	wlCopyFn = func(m string, d []byte) error { mime, data = m, d; return nil }
+	wlClearFn = func() error { mime, data = "", nil; return nil }
 	wlPasteFn = func(m string) ([]byte, error) {
 		if m == mime {
 			return data, nil
@@ -914,7 +915,7 @@ func TestTrashKey(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress('x'))
+	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
 		t.Fatal("файл всё ещё в папке — X не удалил")
 	}
@@ -949,7 +950,7 @@ func TestTrashNoAccess(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress('x'))
+	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
 	if m.confirm != "delete?" {
 		t.Fatalf("confirm %q, want «delete?»", m.confirm)
 	}
@@ -980,7 +981,7 @@ func TestUndoRefusal(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress('x')) // в корзину, запись в журнале
+	m = press(m, keyPress(' '), keyPress('x')) // выделить и в корзину, запись в журнале
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("new"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1011,7 +1012,7 @@ func TestConfirmEsc(t *testing.T) {
 	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress('x'))
+	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
 	if m.confirm != "delete?" {
 		t.Fatalf("confirm %q", m.confirm)
 	}
@@ -1413,5 +1414,53 @@ func TestCollideMenuKeys(t *testing.T) {
 	m = press(m, keyPress(tea.KeyEsc))
 	if m.menu != menuNone || read(m) != "from-b" || len(m.pendingCollide) != 0 {
 		t.Fatalf("esc: menu %d x.txt %q pending %v", m.menu, read(m), m.pendingCollide)
+	}
+}
+
+// X, Ctrl+C, Ctrl+X без выделения ничего не делают: файл под курсором не
+// удаляется и в буфер не попадает.
+func TestActionsNeedSelection(t *testing.T) {
+	fakeClip(t)
+	m, _ := fixture(t)
+	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt, не выделен
+	m = press(m, keyPress('x'), ctrl('c'), ctrl('x'))
+	if _, err := os.Stat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
+		t.Fatalf("X без выделения удалил файл: %v", err)
+	}
+	if m.bufCount != 0 || m.confirm != "" {
+		t.Fatalf("без выделения: buf %d confirm %q", m.bufCount, m.confirm)
+	}
+}
+
+// Вырезанное вставляется один раз: после вставки буфер пуст, вторая
+// вставка ничего не делает и не даёт ошибки.
+func TestCutPasteOnce(t *testing.T) {
+	fakeClip(t)
+	dir := t.TempDir()
+	for _, d := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a", "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(theme.New(true), filepath.Join(dir, "a"), filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	m = press(m, keyPress(' '), ctrl('x'))                      // вырезать f.txt
+	m = press(m, keyPress(tea.KeyLeft))                         // в dir
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyRight)) // в b
+	if filepath.Base(m.dir) != "b" {
+		t.Fatalf("не в b: %s", m.dir)
+	}
+	m = press(m, ctrl('v'))
+	if _, err := os.Stat(filepath.Join(dir, "b", "f.txt")); err != nil || m.err != "" {
+		t.Fatalf("первая вставка: %v err %q", err, m.err)
+	}
+	m = press(m, keyPress(tea.KeyLeft), keyPress(tea.KeyUp), keyPress(tea.KeyRight)) // в a
+	m = press(m, ctrl('v'))
+	if m.err != "" || len(m.view) != 0 {
+		t.Fatalf("вторая вставка: err %q view %+v", m.err, m.view)
 	}
 }

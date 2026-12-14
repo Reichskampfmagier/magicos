@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -928,8 +929,9 @@ func (m model) selPaths() []string {
 	return out
 }
 
-// targetPaths — пути файлов, над которыми работает действие: выделенные
-// имена, иначе строка под курсором (для X — удаление под курсором).
+// targetPaths — пути файлов для Alt+C (скопировать имена или пути):
+// выделенные имена, иначе строка под курсором. Копирование, вырезание и
+// удаление работают только с выделенным (selPaths).
 func (m model) targetPaths() []string {
 	if paths := m.selPaths(); len(paths) > 0 {
 		return paths
@@ -959,11 +961,25 @@ func (m *model) copyToBuffer(cut bool) {
 // (решение r/s/k действует на все совпадения этой вставки); вырезание —
 // перемещение (междустройства — копия+удаление). Вырезанное, переехавшее
 // в другую папку, отменяется Ctrl+Z (запись журнала «moved»).
+//
+// Вырезанное вставляется один раз: сразу после чтения буфер обмена
+// опустошается, и вторая вставка не находит в нём ничего — тихо, без
+// ошибки.
 func (m *model) pasteBuffer() {
 	srcs, cut, err := PasteBuffer()
+	if errors.Is(err, errClipEmpty) {
+		m.bufCount, m.bufCut = 0, false
+		return // вставлять нечего — не ошибка
+	}
 	if err != nil {
 		m.err = err.Error()
 		return
+	}
+	if cut {
+		if cerr := ClearBuffer(); cerr != nil {
+			m.err = cerr.Error()
+			return // не опустошить — не вставляем: иначе вставка повторится
+		}
 	}
 	m.bufCount, m.bufCut = len(srcs), cut
 	var collide []string
@@ -1191,11 +1207,12 @@ func inTrash(path string, names []string) error {
 	return nil
 }
 
-// trashTargets — X: targetPaths в корзину (сразу, без подтверждения —
-// обратимо); в журнал — запись «deleted». Корзина недоступна — вопрос
-// «delete?» (удаление насовсем, подтверждается Enter).
+// trashTargets — X: выделенное в корзину (сразу, без подтверждения —
+// обратимо); в журнал — запись «deleted». Без выделения ничего не
+// происходит: строка под курсором не удаляется. Корзина недоступна —
+// вопрос «delete?» (удаление насовсем, подтверждается Enter).
 func (m *model) trashTargets() {
-	paths := m.targetPaths()
+	paths := m.selPaths()
 	if len(paths) == 0 {
 		return
 	}

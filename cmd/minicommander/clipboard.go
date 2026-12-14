@@ -39,7 +39,21 @@ var (
 		}
 		return exec.Command(bin, "--type", mime).Output()
 	}
+	wlClearFn = func() error {
+		bin, err := exec.LookPath("wl-copy")
+		if err != nil {
+			return fmt.Errorf("no wl-copy: %w", err)
+		}
+		return exec.Command(bin, "--clear").Run()
+	}
 )
+
+// errClipEmpty — в буфере нет путей: вставлять нечего.
+var errClipEmpty = errors.New("clipboard empty")
+
+// ClearBuffer — опустошить буфер обмена: вырезанное вставляется один раз,
+// после этого вставлять его снова нечего.
+func ClearBuffer() error { return wlClearFn() }
 
 // ParseURIs — разобрать text/uri-list: строки file://…, комментарии «#»,
 // пустые строки и не-URI пропускаются; percent-encoding раскодирован
@@ -135,7 +149,7 @@ func PasteBuffer() (paths []string, cut bool, err error) {
 	if missing {
 		return nil, false, errors.New("no wl-copy")
 	}
-	return nil, false, errors.New("clipboard empty")
+	return nil, false, errClipEmpty
 }
 
 // CopyTextBuffer — положить обычный текст в буфер (Alt+C: имя/путь).

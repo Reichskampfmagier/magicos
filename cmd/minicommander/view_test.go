@@ -397,7 +397,7 @@ func TestViewCollideMenu(t *testing.T) {
 func TestViewDeleteConfirm(t *testing.T) {
 	t.Setenv("HOME", "/nonexistent-home-for-ex-test") // корзина недоступна
 	m, _ := fixture(t)
-	m = press(m, keyPress('x'))
+	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
 	content := viewAt(t, m, 80, 18)
 	if !strings.Contains(content, "delete?") {
 		t.Fatalf("вид без «delete?»:\n%s", content)
