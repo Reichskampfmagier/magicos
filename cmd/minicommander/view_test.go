@@ -259,13 +259,15 @@ func TestViewRenameInput(t *testing.T) {
 	}
 }
 
-// Выделение: строка с ▌ и инверсией; счётчик в нижнем правом углу.
+// Выделение файла: глиф GlyphSelect в начале строки; счётчик в нижнем
+// правом углу.
 func TestViewSelection(t *testing.T) {
 	m, _ := fixture(t)
-	// sub — первая строка (папки первыми); курсор на ней
+	// sub — первая строка (папки первыми); курсор на Zebra.txt
+	m = press(m, keyPress(tea.KeyDown))
 	m = press(m, keyPress(' '))
 	content := viewAt(t, m, 80, 18)
-	if !strings.Contains(content, "▌") {
+	if !strings.Contains(content, theme.GlyphSelect) {
 		t.Fatalf("selected glyph missing:\n%s", content)
 	}
 	// счётчик выделенных — оранжевый текст; проверим, что он есть (1)
@@ -442,27 +444,78 @@ func TestViewSortOrder(t *testing.T) {
 	}
 }
 
-// Глиф ▌ отмечает строку под курсором, а не выделенную: выделение —
-// только фон. Выделенная строка без курсора глифа не имеет.
+// Отступ: у всех колонка глифа в один знак (у невыделенных — пробел);
+// имена не сдвигаются ни от курсора, ни от выделения. У строки под курсором своего глифа нет; папка — с «/».
 func TestViewCursorGlyph(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(' '))         // выделить строку 0 (sub), курсор на ней
 	m = press(m, keyPress(tea.KeyDown)) // курсор на строку 1 (Zebra.txt)
 	content := viewAt(t, m, 80, 18)
-	var cursorLine, selLine string
+	var cursorLine, selLine, plainLine string
 	for _, l := range strings.Split(content, "\n") {
 		plain := ansi.Strip(l)
-		if strings.Contains(plain, "Zebra") {
+		switch {
+		case strings.Contains(plain, "Zebra"):
 			cursorLine = plain
-		}
-		if strings.Contains(plain, "sub") {
+		case strings.Contains(plain, "sub"):
 			selLine = plain
+		case strings.Contains(plain, "apple"):
+			plainLine = plain
 		}
 	}
-	if !strings.Contains(cursorLine, "▌") {
-		t.Fatalf("глифа нет у строки под курсором: %q", cursorLine)
+	if !strings.HasPrefix(cursorLine, " Zebra.txt") {
+		t.Fatalf("строка под курсором: %q", cursorLine)
 	}
-	if strings.Contains(selLine, "▌") {
-		t.Fatalf("глиф у выделенной строки: %q", selLine)
+	if !strings.HasPrefix(selLine, theme.GlyphSelect+"sub/") {
+		t.Fatalf("отмеченная строка: %q", selLine)
+	}
+	if !strings.HasPrefix(plainLine, " apple.txt") {
+		t.Fatalf("обычная строка: %q", plainLine)
+	}
+	// курсор под отметкой: глиф внутри инверсии, имя на том же месте
+	m = press(m, keyPress(tea.KeyUp))
+	for _, l := range strings.Split(viewAt(t, m, 80, 18), "\n") {
+		if plain := ansi.Strip(l); strings.Contains(plain, "sub") && !strings.HasPrefix(plain, theme.GlyphSelect+"sub/") {
+			t.Fatalf("курсор на отмеченной строке: %q", plain)
+		}
+	}
+}
+
+// Цвета строк: курсор — чёрный текст на белом (настоящая инверсия),
+// выделение — подложка ListSelBg и глиф, «/» папки — жирный; чистого белого
+// текста нет.
+func TestViewListColors(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress(' '))         // выделить sub (курсор на ней)
+	m = press(m, keyPress(tea.KeyDown)) // курсор на Zebra.txt
+	lines := map[string]string{}
+	for _, l := range strings.Split(viewAt(t, m, 80, 18), "\n") {
+		for _, n := range []string{"sub/", "Zebra.txt", "apple.txt"} {
+			if strings.Contains(ansi.Strip(l), n) {
+				lines[n] = l
+			}
+		}
+	}
+	if !strings.Contains(lines["Zebra.txt"], "38;2;0;0;0") || !strings.Contains(lines["Zebra.txt"], "48;2;255;255;255") {
+		t.Fatalf("курсор не инверсия: %q", lines["Zebra.txt"])
+	}
+	if !strings.Contains(lines["sub/"], "48;2;42;42;42") || !strings.Contains(lines["sub/"], theme.GlyphSelect) {
+		t.Fatalf("выделение без подложки или глифа: %q", lines["sub/"])
+	}
+	// жирный только «/»: имя папки — без жирности
+	if !strings.Contains(lines["sub/"], "\x1b[1;48;2;42;42;42m/") && !strings.Contains(lines["sub/"], "1m/") {
+		t.Fatalf("«/» не жирный: %q", lines["sub/"])
+	}
+	if strings.Contains(lines["sub/"], "1;48;2;42;42;42msub") || strings.Contains(lines["sub/"], "1msub") {
+		t.Fatalf("имя папки жирное: %q", lines["sub/"])
+	}
+	// файл — самый яркий серый (на ступень тусклее), имя папки — без цвета
+	if !strings.Contains(lines["apple.txt"], "38;2;208;208;208mapple.txt") {
+		t.Fatalf("файл не Gray[3]: %q", lines["apple.txt"])
+	}
+	for _, n := range []string{"sub/", "apple.txt"} {
+		if strings.Contains(lines[n], "38;2;255;255;255") {
+			t.Fatalf("белый текст: %q", lines[n])
+		}
 	}
 }

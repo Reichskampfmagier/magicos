@@ -21,8 +21,19 @@ type Styles struct {
 
 	// SortKey — активная колонка/сортировка (ex): оранжевый текст.
 	SortKey lipgloss.Style
-	// SelBg — строка выделенного файла (ex): инверсия — SelFg на SelBg.
-	SelBg lipgloss.Style
+	// List — роли списка файлов (minicommander).
+	List ListStyles
+}
+
+// ListStyles — роли списка файлов. Признаки разнесены по разным
+// средствам: курсор — инверсия, тип — цвет и жирность имени, выделение —
+// глиф и подложка.
+type ListStyles struct {
+	Cursor     lipgloss.Style // строка под курсором: инверсия, SelFg на SelBg
+	Selected   lipgloss.Style // подложка выделенной строки, на всю ширину
+	SelectMark lipgloss.Style // глиф выделения (GlyphSelect)
+	Dir        lipgloss.Style // «/» в конце имени папки: жирно; имя папки — цвет текста терминала
+	File       lipgloss.Style // обычный файл: на ступень тусклее папки — самый яркий серый
 }
 
 // New собирает стили под тёмный или светлый фон, не зная его точного цвета.
@@ -43,7 +54,13 @@ func ForBackground(isDark bool, bg color.Color) Styles {
 		Hint:     fg(0),
 		Error:    lipgloss.NewStyle().Foreground(p.Error),
 		SortKey:  lipgloss.NewStyle().Foreground(p.SortKey),
-		SelBg:    lipgloss.NewStyle().Background(p.SelBg).Foreground(p.SelFg),
+		List: ListStyles{
+			Cursor:     lipgloss.NewStyle().Background(p.SelBg).Foreground(p.SelFg),
+			Selected:   lipgloss.NewStyle().Background(p.ListSelBg),
+			SelectMark: fg(3),
+			Dir:        lipgloss.NewStyle().Bold(true),
+			File:       fg(3),
+		},
 	}
 }
 

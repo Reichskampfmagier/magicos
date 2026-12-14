@@ -86,18 +86,19 @@ func (m model) View() tea.View {
 		h = m.menuHints()
 	}
 	// Справа внизу — счётчик выделения («N sel») и метка буфера
-	// («N copied»/«N cut»): только когда есть что показать. Забирают у
+	// («N copied»/«N cut»): только когда есть что показать, нейтральным
+	// серым (оранжевый — только сортировка и фоновые операции). Забирают у
 	// подсказок столько места, сколько нужно.
 	var tailParts []string
 	if n := len(m.sel); n > 0 {
-		tailParts = append(tailParts, st.SortKey.Render(fmt.Sprintf("%d sel", n)))
+		tailParts = append(tailParts, st.Row.Render(fmt.Sprintf("%d sel", n)))
 	}
 	if m.bufCount > 0 {
 		mark := fmt.Sprintf("%d copied", m.bufCount)
 		if m.bufCut {
 			mark = fmt.Sprintf("%d cut", m.bufCount)
 		}
-		tailParts = append(tailParts, st.SortKey.Render(mark))
+		tailParts = append(tailParts, st.Row.Render(mark))
 	}
 	tail, tailW := "", 0
 	if len(tailParts) > 0 {
@@ -190,9 +191,9 @@ func (m model) body(st theme.Styles, w int) []string {
 	}
 	switch {
 	case m.err != "":
-		rows = append(rows, "  "+st.Error.Render(m.err))
+		rows = append(rows, indent+st.Error.Render(m.err))
 	case len(m.view) == 0:
-		rows = append(rows, "  "+st.Dim.Render("empty"))
+		rows = append(rows, indent+st.Dim.Render("empty"))
 	}
 	return rows
 }
@@ -259,11 +260,19 @@ func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
 	return "  " + st.Row.Render(text)
 }
 
-// rowLine — строка списка: имя; папки — синим; выделенные — инверсия
-// (SelFg на SelBg), у выделенной папки имя остаётся синим; строка под
-// курсором — глиф ▌ и фон (как в mnt), фон до правого края. При
-// переименовании строка файла показывает только поле имени — всё
-// остальное скрыто.
+// rowLine — строка списка. Признаки разнесены по разным средствам:
+//   - тип — «/» в конце имени папки, жирный (List.Dir); само имя папки
+//     цветом текста терминала, как путь в верхней линии; имя файла — на
+//     ступень тусклее (List.File);
+//   - выделение — глиф GlyphSelect в колонке глифа и подложка на всю
+//     ширину строки (List.Selected); стиль имени не меняется;
+//   - курсор — инверсия на всю ширину рамки (List.Cursor); у выделенной
+//     строки глиф виден внутри инверсии.
+//
+// Слева у каждой строки колонка глифа в один знак (indent), у
+// невыделенных — пробел. Имена не сдвигаются ни от курсора, ни от
+// выделения. При переименовании строка
+// показывает только поле имени.
 // Колонки (V): имя слева, размер и дата справа, выровнены по ширине
 // всей view (colWidths).
 func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
@@ -274,42 +283,101 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 		// на месте ввода (←/→ двигают её).
 		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
 		field := string(m.renameText[:m.renamePos]) + caret + string(m.renameText[m.renamePos:])
-		if n := ansi.StringWidth(field) - (w - 2); n > 0 {
-			field = ansi.TruncateLeft(field, w-2, "…")
+		in := indent
+		if n := ansi.StringWidth(field) - (w - len(in)); n > 0 {
+			field = ansi.TruncateLeft(field, w-len(in), "…")
 		}
-		return "  " + field
+		return in + field
 	}
-	name := e.name
+	in := indent
+	var name, cols string
 	if m.cols.size || m.cols.created || m.cols.modified {
-		name = m.columnLine(st, e, w, cw)
+		name, cols = m.columnLine(e, w, cw)
 	} else {
-		name = ansi.Truncate(name, w-2, "…")
+		name = fitName(e, w-len(in))
 	}
-	text := name
+	selected := m.sel[e.name]
+	glyph := in // колонка глифа
+	if selected {
+		glyph = theme.GlyphSelect
+	}
 	if cursor {
-		text = "▌" + name // глиф отмечает строку под курсором
-	}
-	switch {
-	case m.sel[e.name]:
-		s := st.SelBg
-		if e.dir {
-			s = s.Foreground(st.Notice) // выделенная папка: имя остаётся синим
-		}
-		return m.padRow(s, text, w) // выделенная: инверсия
-	case cursor:
-		hl := st.Highlight(theme.Inactive)
-		if e.dir {
-			hl = hl.Foreground(st.Notice)
-		}
-		l := m.padRow(hl, text, w)
+		s := st.List.Cursor
+		chip := ""
 		if m.confirm != "" {
-			l += " " + st.Chip(theme.Alert, m.confirm) // «delete?» — красный
+			chip = " " + st.Chip(theme.Alert, m.confirm) // «delete?» — красный
 		}
-		return l
-	case e.dir:
-		return "  " + st.Row.Foreground(st.Notice).Render(name)
+		room := max(w-ansi.StringWidth(chip), 1)
+		text := ansi.Truncate(glyph+name+cols, room, "…")
+		text += strings.Repeat(" ", max(room-ansi.StringWidth(text), 0))
+		if !e.dir {
+			return s.Render(text) + chip
+		}
+		pre, post := splitSlash(text, ansi.StringWidth(glyph+name))
+		return renderName(s, s.Inherit(st.List.Dir), pre, post) + chip
 	}
-	return "  " + st.Row.Render(name)
+	colStyle := st.Row
+	pad := strings.Repeat(" ", max(w-len(in)-ansi.StringWidth(name+cols), 0))
+	file := st.List.File
+	dir := lipgloss.NewStyle() // имя папки — цвет текста терминала
+	if selected {
+		bg := st.ListSelBg
+		glyph = st.List.SelectMark.Background(bg).Render(theme.GlyphSelect)
+		file = file.Background(bg)
+		dir = dir.Background(bg)
+		colStyle = colStyle.Background(bg)
+		cols += pad
+	}
+	if cols != "" {
+		cols = colStyle.Render(cols)
+	}
+	if !e.dir {
+		return glyph + file.Render(name) + cols
+	}
+	pre, post := splitSlash(name, ansi.StringWidth(name))
+	return glyph + renderName(dir, dir.Inherit(st.List.Dir), pre, post) + cols
+}
+
+// splitSlash — текст строки папки до и после её «/»: «/» — последний
+// знак имени, которое кончается на ширине end (дальше — пробелы и
+// колонки). post начинается с «/».
+func splitSlash(text string, end int) (pre, post string) {
+	head := ansi.Truncate(text, end, "")
+	i := strings.LastIndex(head, "/")
+	if i < 0 {
+		return text, ""
+	}
+	return text[:i], text[i:]
+}
+
+// renderName — строка папки: всё обычным стилем base, только «/» в конце
+// имени — стилем dir (List.Dir: жирно).
+func renderName(base, dir lipgloss.Style, pre, post string) string {
+	if post == "" {
+		return base.Render(pre)
+	}
+	out := dir.Render("/")
+	if pre != "" {
+		out = base.Render(pre) + out
+	}
+	if rest := post[1:]; rest != "" {
+		out += base.Render(rest)
+	}
+	return out
+}
+
+// Отступ слева у строк списка — колонка глифа в один знак: у выделенной
+// строки в ней GlyphSelect, у остальных пробел. Указатели «↑ N more»,
+// «empty» и ошибка стоят с тем же отступом.
+const indent = " "
+
+// fitName — имя строки шириной не больше n: у папки «/» в конце, он не
+// обрезается.
+func fitName(e entry, n int) string {
+	if !e.dir {
+		return ansi.Truncate(e.name, max(n, 1), "…")
+	}
+	return ansi.Truncate(e.name, max(n-1, 1), "…") + "/"
 }
 
 // colWidths — ширины включённых колонок: максимумы по всей view, чтобы
@@ -334,11 +402,12 @@ func (m model) colWidths() colWidths {
 	return cw
 }
 
-// columnLine — строка с колонками: имя слева, размер и дата справа,
-// выровнены по правому краю окна (ширины — colWidths, выключенные —
-// пусто). Имя папки обрезается так же, как у файлов; цвет (синий)
-// применит rowLine.
-func (m model) columnLine(st theme.Styles, e entry, w int, cw colWidths) string {
+// columnLine — строка с колонками: имя слева (дополнено пробелами до
+// своей ширины) и колонки размера и даты справа, выровненные по правому
+// краю окна (ширины — colWidths, выключенные — пусто). Имя папки
+// обрезается так же, как у файлов, «/» остаётся. Имя и колонки — отдельно:
+// rowLine красит их по-разному.
+func (m model) columnLine(e entry, w int, cw colWidths) (name, cols string) {
 	size := "—"
 	if !e.dir && e.size >= 0 {
 		size = fmt.Sprintf("%d", e.size)
@@ -354,29 +423,22 @@ func (m model) columnLine(st theme.Styles, e entry, w int, cw colWidths) string 
 	if m.cols.created || m.cols.modified {
 		colsW += 2 + cw.date // разделитель между колонками
 	}
-	nameW := max(w-2-colsW, 1)
-	name := ansi.Truncate(e.name, nameW, "…")
-	name += strings.Repeat(" ", nameW-ansi.StringWidth(name))
+	nameW := max(w-len(indent)-colsW, 1)
+	name = fitName(e, nameW)
+	name += strings.Repeat(" ", max(nameW-ansi.StringWidth(name), 0))
 	var b strings.Builder
-	b.WriteString(name)
 	if m.cols.size {
 		b.WriteString("  " + strings.Repeat(" ", cw.size-ansi.StringWidth(size)) + size)
 	}
 	if m.cols.created || m.cols.modified {
 		b.WriteString("  " + strings.Repeat(" ", cw.date-ansi.StringWidth(date)) + date)
 	}
-	return b.String()
-}
-
-// padRow — строка с фоном до правого края окна.
-func (m model) padRow(style lipgloss.Style, text string, w int) string {
-	pad := max(w-2-ansi.StringWidth(text), 0)
-	return "  " + style.Render(text+strings.Repeat(" ", pad))
+	return name, b.String()
 }
 
 // moreLine — указатель скрытых строк: «↑ 3 more» (как в clock).
 func moreLine(st theme.Styles, arrow string, n int) string {
-	return "  " + st.Dim.Render(fmt.Sprintf("%s %d more", arrow, n))
+	return indent + st.Dim.Render(fmt.Sprintf("%s %d more", arrow, n))
 }
 
 // displayPath — путь для верхней строки: дом показывается как ~/,
