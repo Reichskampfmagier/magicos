@@ -80,3 +80,18 @@ func TestReadEntriesBrokenSymlink(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// У папки есть дата изменения (для колонки и сортировки), размера нет.
+func TestDirMtime(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	es, err := readEntries(dir)
+	if err != nil || len(es) != 1 {
+		t.Fatalf("entries %+v err %v", es, err)
+	}
+	if es[0].mtime.IsZero() || es[0].size != -1 {
+		t.Fatalf("папка: mtime %v size %d", es[0].mtime, es[0].size)
+	}
+}

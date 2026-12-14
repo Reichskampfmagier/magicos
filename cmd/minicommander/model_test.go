@@ -258,7 +258,8 @@ func TestHelp(t *testing.T) {
 	}
 }
 
-// S: меню сортировки; буква срабатывает сразу, Shift — убыв.; Esc закрывает.
+// S: меню сортировки; буква срабатывает сразу и закрывает меню, Shift —
+// убывание; Esc закрывает без выбора.
 func TestSortMenu(t *testing.T) {
 	m, _ := fixture(t)
 	if m.menu != menuNone {
@@ -268,26 +269,50 @@ func TestSortMenu(t *testing.T) {
 	if m.menu != menuSort {
 		t.Fatalf("menu %d after s", m.menu)
 	}
-	// буква name срабатывает сразу (возрастание), меню остаётся открытым
+	// буква name срабатывает сразу (возрастание), меню закрывается
 	m = press(m, keyPress('n'))
 	if m.sortKey != "name" || !m.sortAsc {
 		t.Fatalf("sortKey %q asc %v", m.sortKey, m.sortAsc)
 	}
-	if m.menu != menuSort {
-		t.Fatalf("menu closed after letter: %d", m.menu)
+	if m.menu != menuNone {
+		t.Fatalf("menu open after letter: %d", m.menu)
 	}
 	// Shift+буква — убывание
-	m = press(m, tea.KeyPressMsg{Code: 'n', Mod: tea.ModShift})
-	if m.sortAsc {
-		t.Fatalf("shift+n should be desc")
+	m = press(m, keyPress('s'), tea.KeyPressMsg{Code: 'n', Mod: tea.ModShift})
+	if m.sortAsc || m.menu != menuNone {
+		t.Fatalf("shift+n: asc %v menu %d", m.sortAsc, m.menu)
 	}
-	// size
-	m = press(m, keyPress('s')) // s в меню — вариант size (буква пункта)
-	if m.sortKey != "size" {
-		t.Fatalf("sortKey %q after s-in-menu", m.sortKey)
+	// size и дата — по умолчанию сначала больше и новее (убывание),
+	// с Shift — наоборот
+	m = press(m, keyPress('s'), keyPress('s')) // s в меню — вариант size (буква пункта)
+	if m.sortKey != "size" || m.sortAsc {
+		t.Fatalf("s: sortKey %q asc %v", m.sortKey, m.sortAsc)
 	}
+	m = press(m, keyPress('s'), tea.KeyPressMsg{Code: 'c', Mod: tea.ModShift})
+	if m.sortKey != "mtime" || !m.sortAsc {
+		t.Fatalf("shift+c: sortKey %q asc %v", m.sortKey, m.sortAsc)
+	}
+	// пробел выбирает подсвеченный вариант, как Enter
+	m = press(m, keyPress('s'), keyPress(tea.KeyDown), keyPress(' '))
+	if m.sortKey != "size" || m.menu != menuNone {
+		t.Fatalf("space в S: sortKey %q menu %d", m.sortKey, m.menu)
+	}
+	// Shift+Enter и Shift+пробел — то же в обратную сторону
+	m = press(m, keyPress('s'), keyPress(tea.KeyDown), tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	if m.sortKey != "size" || !m.sortAsc || m.menu != menuNone {
+		t.Fatalf("shift+enter в S: sortKey %q asc %v menu %d", m.sortKey, m.sortAsc, m.menu)
+	}
+	m = press(m, keyPress('s'), tea.KeyPressMsg{Code: tea.KeySpace, Mod: tea.ModShift})
+	if m.sortKey != "name" || m.sortAsc || m.menu != menuNone {
+		t.Fatalf("shift+space в S: sortKey %q asc %v menu %d", m.sortKey, m.sortAsc, m.menu)
+	}
+	m = press(m, keyPress('v'), keyPress(tea.KeyDown), keyPress(' '))
+	if !m.cols.created || m.menu != menuColumns {
+		t.Fatalf("space в V: created %v menu %d", m.cols.created, m.menu)
+	}
+	m = press(m, keyPress(tea.KeyEsc), keyPress('s'), keyPress('s'))
 	// Esc закрывает меню, сортировка сохраняется
-	m = press(m, keyPress(tea.KeyEsc))
+	m = press(m, keyPress('s'), keyPress(tea.KeyEsc))
 	if m.menu != menuNone {
 		t.Fatalf("menu %d after esc", m.menu)
 	}
@@ -297,7 +322,8 @@ func TestSortMenu(t *testing.T) {
 }
 
 // Стрелки в меню S/V двигают подсветку, Enter применяет подсвеченный
-// вариант и оставляет меню открытым (закрывает Esc).
+// вариант. Сортировка после Enter закрывается, колонки — нет (закрывает
+// Esc).
 func TestMenuArrowsEnter(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress('s'))
@@ -306,17 +332,13 @@ func TestMenuArrowsEnter(t *testing.T) {
 	if m.sortKey != "size" {
 		t.Fatalf("sortKey %q after down+enter", m.sortKey)
 	}
-	if m.menu != menuSort {
-		t.Fatalf("menu closed after enter: %d", m.menu)
-	}
-	m = press(m, keyPress(tea.KeyUp)) // name
-	m = press(m, keyPress(tea.KeyEnter))
-	if m.sortKey != "name" {
-		t.Fatalf("sortKey %q after up+enter", m.sortKey)
-	}
-	m = press(m, keyPress(tea.KeyEsc))
 	if m.menu != menuNone {
-		t.Fatalf("menu %d after esc", m.menu)
+		t.Fatalf("sort menu open after enter: %d", m.menu)
+	}
+	// вернуть name: иначе колонка size видна принудительно
+	m = press(m, keyPress('s'), keyPress('n'))
+	if m.sortKey != "name" {
+		t.Fatalf("sortKey %q", m.sortKey)
 	}
 	m = press(m, keyPress('v'))
 	m = press(m, keyPress(tea.KeyEnter)) // подсвечен первый вариант — size

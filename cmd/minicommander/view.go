@@ -54,9 +54,11 @@ func (m model) menuHints() []theme.KeyHint {
 	case menuCopyText:
 		keys, names = []string{"n", "p"}, []string{"name", "path"}
 	}
-	h := []theme.KeyHint{
-		{Key: "esc", Do: "close"},
-		{Key: "enter", Do: "close"},
+	h := []theme.KeyHint{{Key: "esc", Do: "close"}}
+	if m.menu == menuSort || m.menu == menuColumns {
+		h = append(h, theme.KeyHint{Key: "space", Do: "pick"}) // Enter — то же
+	} else {
+		h = append(h, theme.KeyHint{Key: "enter", Do: "close"})
 	}
 	for i := range keys {
 		h = append(h, theme.KeyHint{Key: keys[i], Do: names[i]})
@@ -230,10 +232,11 @@ func (m model) menuItems() []menuOption {
 			{key: "c", name: "mtime", on: m.sortKey == "mtime"},
 		}
 	case menuColumns:
+		shown := m.shownCols() // колонка сортировки видна всегда — и в меню включена
 		return []menuOption{
-			{key: "s", name: "size", on: m.cols.size},
-			{key: "c", name: "created", on: m.cols.created},
-			{key: "m", name: "modified", on: m.cols.modified},
+			{key: "s", name: "size", on: shown.size},
+			{key: "c", name: "created", on: shown.created},
+			{key: "m", name: "modified", on: shown.modified},
 		}
 	case menuCollide:
 		return []menuOption{
@@ -296,7 +299,7 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 	}
 	in := indent
 	var name, cols string
-	if m.cols.size || m.cols.created || m.cols.modified {
+	if m.shownCols().any() {
 		name, cols = m.columnLine(e, w, cw)
 	} else {
 		name = fitName(e, w-len(in))
@@ -385,23 +388,21 @@ func fitName(e entry, n int) string {
 	return ansi.Truncate(e.name, max(n-1, 1), "…") + "/"
 }
 
-// colWidths — ширины включённых колонок: максимумы по всей view, чтобы
+// colWidths — ширины видимых колонок: максимумы по всей view, чтобы
 // колонки стояли столбиком.
 type colWidths struct{ size, date int }
 
-// colWidths — максимумы ширин включённых колонок по строкам view.
+// colWidths — максимумы ширин видимых колонок (shownCols) по строкам
+// view. Не меньше знака «—», которым показано отсутствие значения.
 func (m model) colWidths() colWidths {
-	var cw colWidths
+	c := m.shownCols()
+	cw := colWidths{size: 1, date: 1}
 	for _, e := range m.view {
-		if m.cols.size && !e.dir && e.size >= 0 {
-			if n := ansi.StringWidth(fmt.Sprintf("%d", e.size)); n > cw.size {
-				cw.size = n
-			}
+		if c.size && !e.dir && e.size >= 0 {
+			cw.size = max(cw.size, ansi.StringWidth(fmtSize(e.size)))
 		}
-		if m.cols.created || m.cols.modified {
-			if n := ansi.StringWidth(fmtDate(e.mtime, timeNow())); n > cw.date {
-				cw.date = n
-			}
+		if c.created || c.modified {
+			cw.date = max(cw.date, ansi.StringWidth(fmtDate(e.mtime, timeNow())))
 		}
 	}
 	return cw
@@ -409,36 +410,31 @@ func (m model) colWidths() colWidths {
 
 // columnLine — строка с колонками: имя слева (дополнено пробелами до
 // своей ширины) и колонки размера и даты справа, выровненные по правому
-// краю окна (ширины — colWidths, выключенные — пусто). Имя папки
-// обрезается так же, как у файлов, «/» остаётся. Имя и колонки — отдельно:
-// rowLine красит их по-разному.
+// краю окна (ширины — colWidths). Перед каждой колонкой — разделитель в
+// два пробела; он входит в ширину колонок, поэтому строка ровно в ширину
+// окна и колонки не обрезаются. Имя папки обрезается так же, как у
+// файлов, «/» остаётся. Имя и колонки — отдельно: rowLine красит их
+// по-разному.
 func (m model) columnLine(e entry, w int, cw colWidths) (name, cols string) {
-	size := "—"
-	if !e.dir && e.size >= 0 {
-		size = fmt.Sprintf("%d", e.size)
+	const sep = "  "
+	c := m.shownCols()
+	var b strings.Builder
+	if c.size {
+		size := "—"
+		if !e.dir && e.size >= 0 {
+			size = fmtSize(e.size)
+		}
+		b.WriteString(sep + strings.Repeat(" ", max(cw.size-ansi.StringWidth(size), 0)) + size)
 	}
-	date := ""
-	if m.cols.created || m.cols.modified {
-		date = fmtDate(e.mtime, timeNow())
+	if c.created || c.modified {
+		date := fmtDate(e.mtime, timeNow())
+		b.WriteString(sep + strings.Repeat(" ", max(cw.date-ansi.StringWidth(date), 0)) + date)
 	}
-	colsW := 0
-	if m.cols.size {
-		colsW += cw.size
-	}
-	if m.cols.created || m.cols.modified {
-		colsW += 2 + cw.date // разделитель между колонками
-	}
-	nameW := max(w-len(indent)-colsW, 1)
+	cols = b.String()
+	nameW := max(w-len(indent)-ansi.StringWidth(cols), 1)
 	name = fitName(e, nameW)
 	name += strings.Repeat(" ", max(nameW-ansi.StringWidth(name), 0))
-	var b strings.Builder
-	if m.cols.size {
-		b.WriteString("  " + strings.Repeat(" ", cw.size-ansi.StringWidth(size)) + size)
-	}
-	if m.cols.created || m.cols.modified {
-		b.WriteString("  " + strings.Repeat(" ", cw.date-ansi.StringWidth(date)) + date)
-	}
-	return name, b.String()
+	return name, cols
 }
 
 // moreLine — указатель скрытых строк: «↑ 3 more» (как в clock).

@@ -37,9 +37,7 @@ func readEntries(dir string) ([]entry, error) {
 				e.size = -1
 			}
 		}
-		if !e.dir {
-			_ = statEntry(filepath.Join(dir, e.name), &e) // ошибка stat не роняет строку
-		}
+		_ = statEntry(filepath.Join(dir, e.name), &e) // дата — и у папок; ошибка stat не роняет строку
 		out = append(out, e)
 	}
 	slices.SortStableFunc(out, func(a, b entry) int {

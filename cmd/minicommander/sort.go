@@ -77,3 +77,23 @@ func fmtDate(t, now time.Time) string {
 		return t.Format("02.01.2006")
 	}
 }
+
+// fmtSize — размер для колонки, округлённый: до килобайта — байты
+// («512»), дальше — K, M, G, T по 1024; меньше 10 — с одним знаком
+// после точки («1.5K»), иначе целое («34M»).
+func fmtSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d", n)
+	}
+	v := float64(n)
+	for _, u := range []string{"K", "M", "G", "T", "P"} {
+		v /= 1024
+		if v < 1024 || u == "P" {
+			if v < 10 {
+				return fmt.Sprintf("%.1f%s", v, u)
+			}
+			return fmt.Sprintf("%.0f%s", v, u)
+		}
+	}
+	return ""
+}

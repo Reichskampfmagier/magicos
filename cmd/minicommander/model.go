@@ -32,6 +32,22 @@ const (
 // cols — какие колонки видны (V).
 type cols struct{ size, created, modified bool }
 
+// shownCols — колонки, которые видны на деле: выбранные в V и та, по
+// которой идёт сортировка (размер или дата) — она видна всегда.
+func (m model) shownCols() cols {
+	c := m.cols
+	switch m.sortKey {
+	case "size":
+		c.size = true
+	case "mtime":
+		c.modified = true
+	}
+	return c
+}
+
+// any — видна ли хоть одна колонка.
+func (c cols) any() bool { return c.size || c.created || c.modified }
+
 type model struct {
 	st       theme.Styles
 	entries  []entry
@@ -526,7 +542,8 @@ func (m *model) openMenu(k menuKind) {
 }
 
 // menuKey — клавиша при открытом меню. Буква варианта срабатывает
-// сразу (с Shift — в обратную сторону); Esc закрывает; enter — закрывает.
+// сразу (с Shift — в обратную сторону); Enter или пробел выбирают
+// подсвеченный вариант; Esc закрывает.
 // Меню совпадения вставки: r/s/k решают за все совпадения этой вставки
 // и закрывают меню; Esc/enter отменяют вставку.
 func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
@@ -558,24 +575,29 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 		m.menuSel = min(m.menuSel+1, len(m.menuItems())-1)
 	case "esc":
 		m.menu = menuNone
-	case "enter":
-		m.applyMenuSel()
+	case "enter", "space", "shift+enter", "shift+space": // выбор — Enter или пробел; с Shift — обратный порядок
+		m.applyMenuSel(strings.HasPrefix(k, "shift+"))
+		if m.menu == menuSort {
+			m.menu = menuNone // сортировка закрывается сразу после выбора
+		}
+		return m, nil
 	}
 	if m.menu == menuSort {
-		switch {
-		case k == "n":
-			m.setSort("name", true)
-		case k == "shift+n":
-			m.setSort("name", false)
-		case k == "s":
-			m.setSort("size", true)
-		case k == "shift+s":
-			m.setSort("size", false)
-		case k == "c":
-			m.setSort("mtime", true) // created пока как mtime (этап 2: одна дата)
-		case k == "shift+c":
-			m.setSort("mtime", false)
+		// Сортировка — не меню настроек: после выбора сразу закрывается.
+		// Буква — порядок по умолчанию (sortDefaultAsc), с Shift — обратный.
+		key, rev := "", strings.HasPrefix(k, "shift+")
+		switch strings.TrimPrefix(k, "shift+") {
+		case "n":
+			key = "name"
+		case "s":
+			key = "size"
+		case "c":
+			key = "mtime" // created пока как mtime (этап 2: одна дата)
+		default:
+			return m, nil
 		}
+		m.setSort(key, sortDefaultAsc(key) != rev)
+		m.menu = menuNone
 		return m, nil
 	}
 	// menuColumns: s/c/m переключают колонки.
@@ -590,16 +612,18 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// applyMenuSel — Enter в меню S/V: применить подсвеченный вариант.
-// Меню настроек после выбора не закрывается (закрывает Esc).
-func (m *model) applyMenuSel() {
+// applyMenuSel — Enter или пробел в меню S/V: применить подсвеченный
+// вариант; rev (с Shift) — сортировка в обратную сторону.
+// Меню колонок после выбора не закрывается (закрывает Esc), сортировка —
+// закрывается (menuKey).
+func (m *model) applyMenuSel(rev bool) {
 	items := m.menuItems()
 	if m.menuSel < 0 || m.menuSel >= len(items) {
 		return
 	}
 	switch m.menu {
 	case menuSort:
-		m.setSort(items[m.menuSel].name, true)
+		m.setSort(items[m.menuSel].name, sortDefaultAsc(items[m.menuSel].name) != rev)
 	case menuColumns:
 		switch items[m.menuSel].key {
 		case "s":
@@ -611,6 +635,10 @@ func (m *model) applyMenuSel() {
 		}
 	}
 }
+
+// sortDefaultAsc — порядок сортировки по умолчанию: имя — по алфавиту,
+// размер и дата — сначала больше и новее (по убыванию). Shift — обратный.
+func sortDefaultAsc(key string) bool { return key == "name" }
 
 // setSort — задать сортировку и перестроить вид.
 func (m *model) setSort(key string, asc bool) {

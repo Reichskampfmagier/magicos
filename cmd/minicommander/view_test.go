@@ -437,12 +437,19 @@ func TestViewSortOrder(t *testing.T) {
 	if !byName(content) {
 		t.Fatalf("default order not by name:\n%s", content)
 	}
+	// размер по умолчанию — сначала больше: a (9) > c (5) > b (1)
 	m = press(m, keyPress('s'))
 	m = press(m, keyPress(tea.KeyDown)) // size
 	m = press(m, keyPress(tea.KeyEnter))
 	content = viewAt(t, m, 80, 18)
-	if byName(content) || line(content, "b.txt") > line(content, "c.txt") || line(content, "c.txt") > line(content, "a.txt") {
-		t.Fatalf("size order wrong:\n%s", content)
+	if line(content, "a.txt") > line(content, "c.txt") || line(content, "c.txt") > line(content, "b.txt") {
+		t.Fatalf("size order wrong (want bigger first):\n%s", content)
+	}
+	// Shift — обратно: сначала меньше
+	m = press(m, keyPress('s'), tea.KeyPressMsg{Code: 's', Mod: tea.ModShift})
+	content = viewAt(t, m, 80, 18)
+	if line(content, "b.txt") > line(content, "c.txt") || line(content, "c.txt") > line(content, "a.txt") {
+		t.Fatalf("shift+s order wrong (want smaller first):\n%s", content)
 	}
 }
 
@@ -518,6 +525,31 @@ func TestViewListColors(t *testing.T) {
 	for _, n := range []string{"sub/", "apple.txt"} {
 		if strings.Contains(lines[n], "38;2;255;255;255") {
 			t.Fatalf("белый текст: %q", lines[n])
+		}
+	}
+}
+
+// Колонки не выходят за ширину окна: строка с колонками ровно в ширину,
+// на любой ширине; колонка сортировки видна, даже если в V выключена.
+func TestViewColumnsFit(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, keyPress('s'), keyPress('s')) // сортировка по размеру
+	if m.cols.size || !m.shownCols().size {
+		t.Fatalf("колонка сортировки: cols=%+v shown=%+v", m.cols, m.shownCols())
+	}
+	m = press(m, keyPress('v'), keyPress('m'), keyPress(tea.KeyEsc)) // + дата
+	for _, w := range []int{20, 40, 80} {
+		for _, l := range strings.Split(viewAt(t, m, w, 18), "\n") {
+			if got := ansi.StringWidth(l); got > w {
+				t.Fatalf("ширина %d: строка %d знаков: %q", w, got, ansi.Strip(l))
+			}
+		}
+	}
+	// в строке файла — округлённый размер и он у правого края
+	for _, l := range strings.Split(viewAt(t, m, 60, 18), "\n") {
+		p := ansi.Strip(l)
+		if strings.Contains(p, "apple.txt") && !strings.Contains(p, "  1  ") {
+			t.Fatalf("размер apple.txt: %q", p)
 		}
 	}
 }

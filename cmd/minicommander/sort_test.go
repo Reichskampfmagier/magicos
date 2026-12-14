@@ -98,3 +98,19 @@ func TestStatEntry(t *testing.T) {
 		t.Fatal("expected error for missing file")
 	}
 }
+
+// Размер в колонке округлён: байты до килобайта, дальше K/M/G по 1024,
+// меньше 10 — с одним знаком после точки.
+func TestFmtSize(t *testing.T) {
+	for _, tc := range []struct {
+		n    int64
+		want string
+	}{
+		{0, "0"}, {512, "512"}, {1023, "1023"}, {1024, "1.0K"}, {1536, "1.5K"},
+		{34 * 1024, "34K"}, {5 << 20, "5.0M"}, {120 << 20, "120M"}, {3 << 30, "3.0G"},
+	} {
+		if got := fmtSize(tc.n); got != tc.want {
+			t.Errorf("fmtSize(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
