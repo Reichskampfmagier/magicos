@@ -145,7 +145,7 @@ func TestWifiQR(t *testing.T) {
 			t.Errorf("%q: %q, want %q", c.name, got, c.want)
 		}
 	}
-	lines, err := qrLines(theme.New(true), "WIFI:T:WPA;S:home;P:hunter22;;")
+	lines, err := qrLines(theme.New(), "WIFI:T:WPA;S:home;P:hunter22;;")
 	if err != nil {
 		t.Fatal(err)
 	}

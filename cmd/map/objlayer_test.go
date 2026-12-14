@@ -84,7 +84,7 @@ func TestObjLayerQuery(t *testing.T) {
 // Правка объекта сбрасывает только его тайлы; выбор — тайлы прежнего и
 // нового выбранного; выбранный в тайле не рисуется.
 func TestObjLayerInvalidate(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	a := object{ID: 1, Rev: 1, Kind: kindPoint, Pts: []lonLat{{10, 10}}}
 	b := object{ID: 2, Rev: 1, Kind: kindPoint, Pts: []lonLat{{-10, -10}}}
 	l := newObjLayer()
@@ -162,7 +162,7 @@ func TestTilePixelsSimplify(t *testing.T) {
 // Замеры на 10 000 объектах: тайл слоя (первый раз — рисуется, дальше —
 // из памяти), кадр после сдвига.
 func BenchmarkObjLayerTile(b *testing.B) {
-	st := theme.New(true)
+	st := theme.New()
 	objs := randomObjects(10000, 33.5, 44.6, 3)
 	l := newObjLayer()
 	l.sync(objs, nil, "s", "")
@@ -177,7 +177,7 @@ func BenchmarkObjLayerTile(b *testing.B) {
 }
 
 func BenchmarkObjLayerPan(b *testing.B) {
-	st := theme.New(true)
+	st := theme.New()
 	objs := randomObjects(10000, 33.5, 44.6, 3)
 	l := newObjLayer()
 	l.sync(objs, nil, "s", "")
@@ -214,7 +214,7 @@ func BenchmarkObjLayerSync(b *testing.B) {
 
 // Первый показ плотного района: все тайлы экрана с нуля (на всех ядрах).
 func BenchmarkObjLayerCold(b *testing.B) {
-	st := theme.New(true)
+	st := theme.New()
 	objs := randomObjects(10000, 33.5, 44.6, 3)
 	l := newObjLayer()
 	l.sync(objs, nil, "s", "")

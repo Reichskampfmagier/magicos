@@ -44,7 +44,7 @@ func fixture(t *testing.T) (model, string) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "out")
-	m := newModel(theme.New(true), dir, out)
+	m := newModel(theme.New(), dir, out)
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18}) // rows=15
 	return mm.(model), out
 }
@@ -74,7 +74,7 @@ func TestScrollWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 
@@ -131,7 +131,7 @@ func TestPageKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyPgDown))
@@ -218,7 +218,7 @@ func TestNoAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
-	m := newModel(theme.New(true), sub, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), sub, filepath.Join(t.TempDir(), "out"))
 	if m.err == "" || m.cursor != -1 || len(m.entries) != 0 {
 		t.Fatalf("err %q cursor %d entries %d", m.err, m.cursor, len(m.entries))
 	}
@@ -562,7 +562,7 @@ func TestBufferCopyPaste(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // курсор на x.txt, выделить (sub — первая строка)
@@ -598,7 +598,7 @@ func TestBufferCutPaste(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // курсор на x.txt, выделить
@@ -653,7 +653,7 @@ func TestCutPasteUndo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt, выделить
@@ -692,7 +692,7 @@ func TestBufferSameDirCopy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), ctrl('c'), ctrl('v')) // выделить x.txt и скопировать
@@ -725,7 +725,7 @@ func collideSetup(t *testing.T) model {
 	}
 	write(filepath.Join(dir, "x.txt"), "from-a")
 	write(filepath.Join(sub, "x.txt"), "from-b")
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(tea.KeyDown), keyPress(' ')) // x.txt (sub — первая строка), выделить
@@ -820,7 +820,7 @@ func TestSelectionTwoRanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	down := func(n int) {
 		for range n {
 			m = press(m, keyPress(tea.KeyDown))
@@ -912,7 +912,7 @@ func TestTrashKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
@@ -947,7 +947,7 @@ func TestTrashNoAccess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
@@ -978,7 +978,7 @@ func TestUndoRefusal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // выделить и в корзину, запись в журнале
@@ -1009,7 +1009,7 @@ func TestConfirmEsc(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
@@ -1234,7 +1234,7 @@ func TestFOpenOther(t *testing.T) {
 	if err := os.WriteFile(txt, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	// порядок: img.bin, note.txt (имена по возрастанию); курсор на 0
@@ -1445,7 +1445,7 @@ func TestCutPasteOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a", "f.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(theme.New(true), filepath.Join(dir, "a"), filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), filepath.Join(dir, "a"), filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), ctrl('x'))                      // вырезать f.txt
@@ -1474,7 +1474,7 @@ func TestJumpKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	step := func(code rune, mod tea.KeyMod, want int) {
@@ -1501,7 +1501,7 @@ func TestCursorMemo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	cur := func() string { return m.view[m.cursor].name }

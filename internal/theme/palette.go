@@ -97,8 +97,7 @@ type Palette struct {
 	SortKey color.Color
 
 	// SelBg — фон строки под курсором в списке файлов: инверсия — белый
-	// фон, всегда, без ветвления по теме (тёмной и светлой темы нет). Пара
-	// с SelFg.
+	// фон. Пара с SelFg.
 	SelBg color.Color
 
 	// SelFg — текст строки под курсором: чёрный, всегда.
@@ -170,58 +169,53 @@ type Palette struct {
 	Bg color.Color
 }
 
-// Фон терминала, если узнать настоящий не удалось.
-var (
-	fallbackDark  = lipgloss.Color("#000000")
-	fallbackLight = lipgloss.Color("#FFFFFF")
-)
+// fallbackBg — фон терминала, если узнать настоящий не удалось.
+var fallbackBg = lipgloss.Color("#000000")
 
-// NewPalette возвращает палитру под фон терминала. bg — настоящий цвет фона
-// (может быть nil, тогда берётся чёрный или белый по isDark).
+// NewPalette возвращает палитру под фон терминала. Тема всегда тёмная.
+// bg — настоящий цвет фона (может быть nil, тогда берётся чёрный).
 //
 // ОТТЕНКИ ЕЩЁ НЕ ВЫБРАНЫ — это временные значения. Менять их только здесь.
-func NewPalette(isDark bool, bg color.Color) Palette {
-	ld := lipgloss.LightDark(isDark)
+func NewPalette(bg color.Color) Palette {
 	c := lipgloss.Color
 	p := Palette{
-		//               светлый фон      тёмный фон
-		Active:   ld(c("#2E8B47"), c("#7FD18B")),
-		Busy:     ld(c("#7A4FD6"), c("#B48EFF")),
-		Progress: ld(c("#C76A12"), c("#F2A65A")),
-		Error:    ld(c("#D9483B"), c("#FF7F6E")),
-		Paused:   ld(c("#C76A12"), c("#F2A65A")), // пока как Progress, но отдельно
-		Alert:    ld(c("#C8102E"), c("#FF4D5E")),
-		Seen:     ld(c("#C8102E"), c("#FF4D5E")), // пока как Alert, но отдельно
-		Off:      ld(c("#C8102E"), c("#FF4D5E")), // пока как Alert, но отдельно
+		Active:   c("#7FD18B"),
+		Busy:     c("#B48EFF"),
+		Progress: c("#F2A65A"),
+		Error:    c("#FF7F6E"),
+		Paused:   c("#F2A65A"), // пока как Progress, но отдельно
+		Alert:    c("#FF4D5E"),
+		Seen:     c("#FF4D5E"), // пока как Alert, но отдельно
+		Off:      c("#FF4D5E"), // пока как Alert, но отдельно
 		Gray: [4]color.Color{
-			ld(c("#B8B8B8"), c("#4A4A4A")), // 0 — тусклый
-			ld(c("#8C8C8C"), c("#6E6E6E")), // 1
-			ld(c("#5E5E5E"), c("#9A9A9A")), // 2 — обычный текст
-			ld(c("#2A2A2A"), c("#D0D0D0")), // 3 — яркий
+			c("#4A4A4A"), // 0 — тусклый
+			c("#6E6E6E"), // 1
+			c("#9A9A9A"), // 2 — обычный текст
+			c("#D0D0D0"), // 3 — яркий
 		},
 	}
 	// Рамка — серая. Первый акцент — насыщенный и чуть темнее, чем «активно».
 	p.Line = p.Gray[1]
-	p.Accent = ld(c("#1E7A36"), c("#2BB04F"))
-	p.Accent2 = ld(c("#B02BB5"), c("#E35FE8"))   // маджента-орхидея (пробный)
-	p.Notice = ld(c("#2F6FD6"), c("#5C9DFF"))    // синий (пробный)
-	p.SortKey = ld(c("#C76A12"), c("#F2A65A"))   // оранжевый (пробный) — как Progress
-	p.SelBg = c("#FFFFFF")                       // инверсия: белый фон, всегда
-	p.SelFg = c("#000000")                       // инверсия: чёрный текст, всегда
-	p.ListSelBg = ld(c("#E4E4E4"), c("#2A2A2A")) // подложка выделения (пробный)
-	p.Crosshair = ld(c("#C8102E"), c("#F04D4D")) // красный из макета карты
-	p.LogoTop = ld(c("#7A3FD6"), c("#A85CFF"))   // фиолетовый (пробный)
-	p.LogoShine = c("#FFFFFF")                   // блик — белый и на светлом фоне: буквы цветные
-	p.BusyDeep = ld(c("#3A1285"), c("#6528D8"))  // тёмный насыщенный фиолетовый (пробный)
-	p.MapInk = p.Gray[2]                         // приглушённые тайлы (пробный)
+	p.Accent = c("#2BB04F")
+	p.Accent2 = c("#E35FE8")   // маджента-орхидея (пробный)
+	p.Notice = c("#5C9DFF")    // синий (пробный)
+	p.SortKey = c("#F2A65A")   // оранжевый (пробный) — как Progress
+	p.SelBg = c("#FFFFFF")     // инверсия: белый фон
+	p.SelFg = c("#000000")     // инверсия: чёрный текст
+	p.ListSelBg = c("#2A2A2A") // подложка выделения (пробный)
+	p.Crosshair = c("#F04D4D") // красный из макета карты
+	p.LogoTop = c("#A85CFF")   // фиолетовый (пробный)
+	p.LogoShine = c("#FFFFFF") // блик — белый
+	p.BusyDeep = c("#6528D8")  // тёмный насыщенный фиолетовый (пробный)
+	p.MapInk = p.Gray[2]       // приглушённые тайлы (пробный)
 	if bg == nil {
-		bg = ld(fallbackLight, fallbackDark)
+		bg = fallbackBg
 	}
 	p.Bg = bg
-	p.Map = newMapColors(isDark, p) // от фона: Bg уже есть
+	p.Map = newMapColors(p) // от фона: Bg уже есть
 	p.Night = Mix(bg, p.Busy, NightAmount)
 	p.MeterOff = Mix(bg, p.Gray[3], MeterOffAmount)
-	p.Day = Mix(bg, ld(c("#B8A570"), c("#E8DCA8")), DayAmount) // бледный солнечный (пробный)
+	p.Day = Mix(bg, c("#E8DCA8"), DayAmount) // бледный солнечный (пробный)
 	for st := range nStates {
 		c, tint := p.Color(st), TintAmount
 		if st == Inactive {
@@ -334,65 +328,48 @@ type NamedColor struct {
 // MapArea — как закрашена площадь: заливка и узор (nil — без).
 type MapArea struct{ Fill, Mark color.Color }
 
-func newMapColors(isDark bool, p Palette) MapColors {
+func newMapColors(p Palette) MapColors {
 	c := lipgloss.Color
 	bg := p.Bg
-	// Цвета макета — для тёмного фона. На светлом серые переворачиваются
-	// по яркости, цветные темнеют.
-	pick := func(hex string) color.Color {
-		col := c(hex)
-		if isDark {
-			return col
-		}
-		r, g, b, _ := col.RGBA()
-		if r == g && g == b {
-			v := uint8(255 - r>>8)
-			return color.RGBA{v, v, v, 0xFF}
-		}
-		return Mix(col, color.Black, 0.25)
-	}
 	// Акцент rail: главные пути — красные (линия светлее, шпалы — сам
 	// цвет), метро — лиловое (макет).
-	red, metro := pick("#E5534B"), pick("#A989F5")
+	red, metro := c("#E5534B"), c("#A989F5")
 	rl := Mix(red, color.White, 0.25)
-	if !isDark {
-		rl = Mix(red, color.Black, 0.2)
-	}
 	// Суша — тёмно-серая; площади и здания — доля своего цвета на ней.
 	land := Mix(bg, p.Gray[3], 0.10)
 	return MapColors{
 		Land:  land,
-		Water: Mix(bg, pick("#4F88B0"), 0.40),
-		Ocean: Mix(bg, pick("#2A5A8C"), 0.30),
-		Coast: Mix(bg, pick("#FFFFFF"), 0.55),
-		Areas: mapAreas(land, p.Gray[3], pick),
+		Water: Mix(bg, c("#4F88B0"), 0.40),
+		Ocean: Mix(bg, c("#2A5A8C"), 0.30),
+		Coast: Mix(bg, c("#FFFFFF"), 0.55),
+		Areas: mapAreas(land, p.Gray[3], c),
 		Buildings: map[string]color.Color{
 			"":           Mix(land, p.Gray[3], 0.12),
-			"industrial": Mix(land, pick("#9A7A9A"), 0.18),
-			"religious":  Mix(land, pick("#B0A07A"), 0.24),
-			"public":     Mix(land, pick("#B08A6A"), 0.18),
+			"industrial": Mix(land, c("#9A7A9A"), 0.18),
+			"religious":  Mix(land, c("#B0A07A"), 0.24),
+			"public":     Mix(land, c("#B08A6A"), 0.18),
 			"minor":      Mix(land, p.Gray[3], 0.08),
 		},
 		Shadow: Mix(bg, color.Black, 0.5),
-		Misc:   mapMisc(bg, p.Gray[3], pick),
-		Border: Mix(bg, pick("#FFFFFF"), 0.85),
+		Misc:   mapMisc(bg, p.Gray[3], c),
+		Border: Mix(bg, c("#FFFFFF"), 0.85),
 		Casing: bg,
 
-		Lines:      mapLines(bg, pick, red, rl, metro),
+		Lines:      mapLines(bg, c, red, rl, metro),
 		RailTie:    [3]color.Color{bg, red, nil},
 		RailGlow:   Mix(bg, red, 0.2),
 		BridgeEdge: Mix(bg, p.Gray[3], 0.45),
 		Arrow:      Mix(bg, p.Gray[3], 0.12),
 		Label: [11]color.Color{p.Gray[3], p.Gray[3], p.Gray[2], p.Gray[2], p.Gray[1],
-			Mix(bg, pick("#7FB0D8"), 0.9), Mix(bg, pick("#9CC090"), 0.8), p.Gray[3], p.Gray[3],
-			Mix(bg, pick("#9CC090"), 0.8), p.Gray[3]},
+			Mix(bg, c("#7FB0D8"), 0.9), Mix(bg, c("#9CC090"), 0.8), p.Gray[3], p.Gray[3],
+			Mix(bg, c("#9CC090"), 0.8), p.Gray[3]},
 		RouteFill: Mix(bg, p.Gray[3], 0.16),
 		RouteEdge: Mix(bg, p.Gray[3], 0.45),
 		LabelHalo: land,
 		Draw: []NamedColor{
-			{"yellow", pick("#F2C94C")}, {"orange", pick("#F2994A")}, {"red", pick("#EB5757")},
-			{"pink", pick("#E879B9")}, {"violet", pick("#A98AF5")}, {"blue", pick("#56A8F0")},
-			{"cyan", pick("#4FD1C5")}, {"green", pick("#6FCF7A")}, {"white", pick("#F2F2F2")},
+			{"yellow", c("#F2C94C")}, {"orange", c("#F2994A")}, {"red", c("#EB5757")},
+			{"pink", c("#E879B9")}, {"violet", c("#A98AF5")}, {"blue", c("#56A8F0")},
+			{"cyan", c("#4FD1C5")}, {"green", c("#6FCF7A")}, {"white", c("#F2F2F2")},
 		},
 		DrawEdge: bg,
 	}
@@ -402,38 +379,38 @@ func newMapColors(isDark bool, p Palette) MapColors {
 // важности ярче, железные — тихие серые; [1] rail — дороги тусклые,
 // железные яркие: пути красные, трамвай бледно-красный, метро лиловое;
 // [2] roads — дороги цветом по классу, железные тусклые.
-func mapLines(bg color.Color, pick func(string) color.Color, red, railLine, metro color.Color) map[string][3]color.Color {
+func mapLines(bg color.Color, c func(string) color.Color, red, railLine, metro color.Color) map[string][3]color.Color {
 	return map[string][3]color.Color{
 		//                         normal              rail                roads
-		"motorway":  {pick("#EBD9B4"), pick("#6E6E6E"), pick("#F08A4B")},
-		"trunk":     {pick("#E2DCCD"), pick("#666666"), pick("#F0A35A")},
-		"primary":   {pick("#CFC8B8"), pick("#606060"), pick("#F7BE6E")},
-		"secondary": {pick("#B4AEA1"), pick("#5A5A5A"), pick("#F7D488")},
-		"tertiary":  {pick("#A09A8E"), pick("#525252"), pick("#EDE0B0")},
-		"local":     {pick("#8C877C"), pick("#4A4A4A"), pick("#D7CFBD")},
-		"street":    {pick("#55524B"), pick("#3E3E3E"), pick("#8F897C")},
-		"track":     {pick("#4E4638"), nil, pick("#7A6A50")},
-		"path":      {pick("#3A3833"), nil, pick("#5A5244")},
-		"steps":     {pick("#4A4740"), nil, pick("#6A6458")},
-		"rail":      {pick("#858585"), railLine, pick("#6A6A6A")},
-		"narrow":    {pick("#666666"), railLine, pick("#646464")},
-		"yard":      {pick("#555555"), Mix(bg, red, 0.7), pick("#5E5E5E")},
-		"tram":      {pick("#5C5853"), Mix(bg, red, 0.55), pick("#555555")},
-		"light":     {pick("#605C58"), Mix(bg, red, 0.55), pick("#555555")},
-		"subway":    {pick("#56506A"), metro, pick("#4A4A4A")},
-		"disused":   {pick("#3A3A3A"), Mix(bg, red, 0.3), pick("#3A3A3A")},
-		"platform":  {pick("#5A5A5A"), pick("#5A5A5A"), pick("#4A4A4A")},
+		"motorway":  {c("#EBD9B4"), c("#6E6E6E"), c("#F08A4B")},
+		"trunk":     {c("#E2DCCD"), c("#666666"), c("#F0A35A")},
+		"primary":   {c("#CFC8B8"), c("#606060"), c("#F7BE6E")},
+		"secondary": {c("#B4AEA1"), c("#5A5A5A"), c("#F7D488")},
+		"tertiary":  {c("#A09A8E"), c("#525252"), c("#EDE0B0")},
+		"local":     {c("#8C877C"), c("#4A4A4A"), c("#D7CFBD")},
+		"street":    {c("#55524B"), c("#3E3E3E"), c("#8F897C")},
+		"track":     {c("#4E4638"), nil, c("#7A6A50")},
+		"path":      {c("#3A3833"), nil, c("#5A5244")},
+		"steps":     {c("#4A4740"), nil, c("#6A6458")},
+		"rail":      {c("#858585"), railLine, c("#6A6A6A")},
+		"narrow":    {c("#666666"), railLine, c("#646464")},
+		"yard":      {c("#555555"), Mix(bg, red, 0.7), c("#5E5E5E")},
+		"tram":      {c("#5C5853"), Mix(bg, red, 0.55), c("#555555")},
+		"light":     {c("#605C58"), Mix(bg, red, 0.55), c("#555555")},
+		"subway":    {c("#56506A"), metro, c("#4A4A4A")},
+		"disused":   {c("#3A3A3A"), Mix(bg, red, 0.3), c("#3A3A3A")},
+		"platform":  {c("#5A5A5A"), c("#5A5A5A"), c("#4A4A4A")},
 	}
 }
 
 // mapMisc — цвета прочих линий и точек: серые по яркости; вода (паром)
 // — синим, изгородь — зелёным, станции — как железная дорога.
-func mapMisc(bg, gray color.Color, pick func(string) color.Color) map[string]color.Color {
+func mapMisc(bg, gray color.Color, c func(string) color.Color) map[string]color.Color {
 	g := func(a float64) color.Color { return Mix(bg, gray, a) }
 	return map[string]color.Color{
 		"runway":      g(0.30),
 		"taxiway":     g(0.20),
-		"ferry":       Mix(bg, pick("#4F88B0"), 0.7),
+		"ferry":       Mix(bg, c("#4F88B0"), 0.7),
 		"power":       g(0.32),
 		"power_minor": g(0.22),
 		"tower":       g(0.45),
@@ -444,11 +421,11 @@ func mapMisc(bg, gray color.Color, pick func(string) color.Color) map[string]col
 		"dam":         g(0.30),
 		"wall":        g(0.34),
 		"fence":       g(0.24),
-		"hedge":       Mix(bg, pick("#5E8A5A"), 0.5),
+		"hedge":       Mix(bg, c("#5E8A5A"), 0.5),
 		"peak":        g(0.60),
 		"saddle":      g(0.45),
 		"station":     g(0.75),
-		"metro":       pick("#A989F5"),
+		"metro":       c("#A989F5"),
 		"halt":        g(0.55),
 		"tram_stop":   g(0.40),
 	}
@@ -457,8 +434,8 @@ func mapMisc(bg, gray color.Color, pick func(string) color.Color) map[string]col
 // mapAreas — цвета площадей: доля цвета на суше bg. Зелень — от тёмного леса
 // к светлой траве, жилое и промышленное — еле заметно, чтобы не спорить
 // с дорогами; узоры — у болот, садов, кладбищ, скал и военных.
-func mapAreas(bg, gray color.Color, pick func(string) color.Color) map[string]MapArea {
-	on := func(hex string, a float64) color.Color { return Mix(bg, pick(hex), a) }
+func mapAreas(bg, gray color.Color, c func(string) color.Color) map[string]MapArea {
+	on := func(hex string, a float64) color.Color { return Mix(bg, c(hex), a) }
 	g := func(a float64) color.Color { return Mix(bg, gray, a) }
 	return map[string]MapArea{
 		"forest":      {Fill: on("#4E7A4A", 0.30)},
@@ -481,7 +458,7 @@ func mapAreas(bg, gray color.Color, pick func(string) color.Color) map[string]Ma
 		"civic":       {Fill: on("#B0A07A", 0.08)},
 		"military":    {Fill: on("#C06060", 0.05), Mark: on("#C06060", 0.22)},
 		"platform":    {Fill: g(0.22)},
-		"airport":     {Fill: Mix(bg, pick("#8A8AA0"), 0.06)},
+		"airport":     {Fill: Mix(bg, c("#8A8AA0"), 0.06)},
 		"apron":       {Fill: g(0.12)},
 		"runway":      {Fill: g(0.30)},
 		"pier":        {Fill: g(0.16)},

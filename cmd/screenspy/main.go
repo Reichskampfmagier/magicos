@@ -55,7 +55,7 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("screenspy: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("screenspy: "+err.Error()))
 	os.Exit(1)
 }
 

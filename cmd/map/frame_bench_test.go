@@ -14,7 +14,7 @@ import (
 // dragFrameSrc — кадр большого монитора: сплошь тайлы, выделенная зона из
 // 200 вершин (заливка, штриховка, ручки вершин) — её тащат за вершину.
 func dragFrameSrc() (theme.Styles, view, mapSrc) {
-	st := theme.New(true)
+	st := theme.New()
 	v := view{Lat: 44.6, Lon: 33.5, Zoom: 15}
 	tile := image.NewNRGBA(image.Rect(0, 0, TileSize, TileSize))
 	for i := range tile.Pix {

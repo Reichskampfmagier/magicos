@@ -162,7 +162,7 @@ func TestObjectsPanel(t *testing.T) {
 
 // На кадре: точка — её цвет на месте точки, рисуемая линия — вершины.
 func TestDrawObjectsPixels(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	img := image.NewNRGBA(image.Rect(0, 0, 200, 100))
 	v := view{Lat: 0, Lon: 0, Zoom: 10}
 	p := lonLat{0.01, 0}

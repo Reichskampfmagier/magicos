@@ -34,7 +34,7 @@ func main() {
 	_, err := tea.NewProgram(m).Run()
 	fmt.Print(deleteImages()) // картинки не должны пережить окно
 	if err != nil {
-		fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("clock: "+err.Error()))
+		fmt.Fprintln(os.Stderr, theme.New().Error.Render("clock: "+err.Error()))
 		os.Exit(1)
 	}
 }

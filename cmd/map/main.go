@@ -40,16 +40,16 @@ func main() {
 		fmt.Print(m.gfx.forget()) // картинки не должны пережить окно
 		fmt.Print(theme.DeleteImage(CloudBarID) + theme.DeleteImage(MarksBarID) + theme.DeleteImage(ViewID) + deleteButtons() + theme.DeleteImage(SatIndID) + theme.DeleteImage(SocketID))
 		if m = m.flushCanvas(); m.err != "" { // правки последних полсекунды
-			fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("map: "+m.err))
+			fmt.Fprintln(os.Stderr, theme.New().Error.Render("map: "+m.err))
 		}
 		m.set.View = &m.view // в следующий раз — отсюда же
 		if err := m.set.save(); err != nil {
-			fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("map: settings: "+err.Error()))
+			fmt.Fprintln(os.Stderr, theme.New().Error.Render("map: settings: "+err.Error()))
 		}
 	}
 	fmt.Print(ansi.ResetModeMouseExtSgrPixel) // пиксельную мышь включали сами — сами и выключаем
 	if err != nil {
-		fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("map: "+err.Error()))
+		fmt.Fprintln(os.Stderr, theme.New().Error.Render("map: "+err.Error()))
 		os.Exit(1)
 	}
 }

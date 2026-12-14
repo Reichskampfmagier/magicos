@@ -136,17 +136,13 @@ const qrQuiet = 2
 
 // qrLines — QR полублоками: знак — два модуля один над другим (▀: верх —
 // цветом знака, низ — цветом фона). Тёмные модули на светлом поле, как
-// ждут сканеры, при любой теме: светлое — более яркий из фона и яркого
-// серого.
+// ждут сканеры: поле — яркий серый, модули — цвет фона.
 func qrLines(st theme.Styles, text string) ([]string, error) {
 	code, err := qr.Encode(text, qr.M)
 	if err != nil {
 		return nil, err
 	}
 	light, dark := st.Gray[3], st.Bg
-	if luma(dark) > luma(light) {
-		light, dark = dark, light
-	}
 	n := code.Size + 2*qrQuiet
 	black := func(x, y int) bool { return code.Black(x-qrQuiet, y-qrQuiet) }
 	col := func(b bool) color.Color {
@@ -168,11 +164,6 @@ func qrLines(st theme.Styles, text string) ([]string, error) {
 		out = append(out, b.String())
 	}
 	return out, nil
-}
-
-func luma(c color.Color) float64 {
-	r, g, b, _ := c.RGBA()
-	return 0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)
 }
 
 // authField — поле пароля системы под строкой сети: его просит polkit,

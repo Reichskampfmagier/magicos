@@ -129,7 +129,7 @@ type model struct {
 
 func newModel(w backend) model {
 	return model{
-		w: w, st: theme.New(true), ant: newAntenna(), vmap: newVPNMap(), cursor: -1,
+		w: w, st: theme.New(), ant: newAntenna(), vmap: newVPNMap(), cursor: -1,
 		reveal: func(name string, gen int) tea.Cmd {
 			return func() tea.Msg { p, err := w.readSecret(name); return secretMsg{gen: gen, pass: p, err: err} }
 		},
@@ -375,7 +375,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

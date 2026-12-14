@@ -59,6 +59,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("greeter: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("greeter: "+err.Error()))
 	os.Exit(1)
 }

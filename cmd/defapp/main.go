@@ -30,6 +30,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("defapp: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("defapp: "+err.Error()))
 	os.Exit(1)
 }

@@ -11,7 +11,7 @@ import (
 
 // Логотип знаками — под размер экрана: клетками или словом.
 func TestLogoChars(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	for _, c := range []struct{ w, h, rows int }{{200, 60, Rows}, {30, 60, 1}, {200, 3, 1}} {
 		l := Chars(st, c.w, c.h)
 		if len(l) != c.rows {
@@ -27,7 +27,7 @@ func TestLogoChars(t *testing.T) {
 
 // Логотип картинкой: влезает в отведённое место, буквы и тень на месте.
 func TestLogoImage(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	for _, room := range [][2]int{{196, 40}, {76, 8}, {200, 3}} {
 		cols, rows, ok := Box(10, 20, room[0], room[1])
 		if !ok {
@@ -57,7 +57,7 @@ func TestLogoImage(t *testing.T) {
 // ещё левее букв) — пиксель в пиксель как неподвижный логотип, иначе в
 // начале блика логотип мерцает.
 func TestShineFrameKeepsTheRest(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	w, h := 900, 110
 	p := newPainter(st, w, h)
 	base := Draw(st, w, h)

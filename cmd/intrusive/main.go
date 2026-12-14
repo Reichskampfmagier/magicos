@@ -38,6 +38,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("intrusive: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("intrusive: "+err.Error()))
 	os.Exit(1)
 }

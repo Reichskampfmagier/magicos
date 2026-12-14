@@ -142,7 +142,7 @@ func TestTextMigration(t *testing.T) {
 // Подписи на карте: у точки — под значком, у текста по центру — на точке
 // (и без значка); у линий и зон — нет.
 func TestObjectLabels(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	p := lonLat{10, 10}
 	objs := []object{
 		{ID: 1, Rev: 1, Kind: kindPoint, Pts: []lonLat{p}, Name: "в списке", Label: "Дом", Style: objStyle{Color: "red"}},
@@ -195,7 +195,7 @@ func TestHatch(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 100, 100))
 	outer := orientPx([][2]float32{{10, 10}, {90, 10}, {90, 90}, {10, 90}, {10, 10}}, true)
 	hole := orientPx([][2]float32{{40, 40}, {60, 40}, {60, 60}, {40, 60}, {40, 40}}, false)
-	hatch(img, [][][2]float32{outer, hole}, theme.New(true).Map.Draw[0].C, 1, 0, 0)
+	hatch(img, [][][2]float32{outer, hole}, theme.New().Map.Draw[0].C, 1, 0, 0)
 	count := func(x0, y0, x1, y1 int) int {
 		n := 0
 		for y := y0; y < y1; y++ {

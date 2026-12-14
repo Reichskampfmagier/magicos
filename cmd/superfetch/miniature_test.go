@@ -48,7 +48,7 @@ func TestGpuSizeOf(t *testing.T) {
 // маленькая — пластина 344×13 с язычком снизу. Столбик: yB=89, ячейки
 // 30+6, 23+6, 12.
 func TestMiniGPUClasses(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{
 		Sockets: 1, Slots: 4, Sticks: 2,
 		GPUs: []gpuSize{gpuBig, gpuMedium, gpuSmall},
@@ -85,7 +85,7 @@ func TestMiniGPUClasses(t *testing.T) {
 // содержимого мало); ряд SATA за платой расширяет холст; высота — верхняя
 // зона, полоса M.2 и низ (HMIN или столбик видеокарт).
 func TestMiniatureSize(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	for _, tc := range []struct {
 		name         string
 		c            MiniConfig
@@ -117,7 +117,7 @@ func TestMiniatureSize(t *testing.T) {
 // cols*cw × rows*ch пикселей (kitty тянет картинку на всю область, точный
 // размер — масштаб 1:1).
 func TestMiniPNGSize(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	cw, ch := theme.CellSize()
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 1, 2 // клетка примерно вдвое выше ширины, как в модели
@@ -169,7 +169,7 @@ func TestMiniScale(t *testing.T) {
 // TestMiniScaledDraw — миниатюра в масштабе s: холст — натуральный размер
 // на s, картинка рисуется (PNG читается), при s=1 совпадает с натуральной.
 func TestMiniScaledDraw(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	c := MiniConfig{Sockets: 4, Slots: 12, Sticks: 8}
 	W, H := miniSize(c)
 	nat, err := png.Decode(bytes.NewReader(drawMiniature(c, pal)))
@@ -218,7 +218,7 @@ func TestMiniFillOrder(t *testing.T) {
 // TestMiniaturePixels — пиксели на месте: рамка платы, сокет с кристаллом,
 // планки (пустые и занятые), зоны без рамок, прозрачный фон.
 func TestMiniaturePixels(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{Sockets: 1, Slots: 4, Sticks: 2}, pal)))
 	if err != nil {
 		t.Fatalf("PNG не читается: %v", err)
@@ -257,7 +257,7 @@ func TestMiniaturePixels(t *testing.T) {
 // TestMiniatureEmptySocket — при трёх сокетах на двух колонках четвёртый
 // (i=3) пустой: пунктирная рамка вместо рамки сокета.
 func TestMiniatureEmptySocket(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	img, err := png.Decode(bytes.NewReader(drawMiniature(MiniConfig{Sockets: 3, Slots: 8, Sticks: 4}, pal)))
 	if err != nil {
 		t.Fatalf("PNG не читается: %v", err)
@@ -292,7 +292,7 @@ func TestMiniatureEmptySocket(t *testing.T) {
 
 // TestMiniatureOddConfigs — странные конфигурации не роняют рисование.
 func TestMiniatureOddConfigs(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	for _, c := range []MiniConfig{
 		{},
 		{Sockets: 1},
@@ -370,7 +370,7 @@ func TestStripBareMD(t *testing.T) {
 
 // TestRandomMini — случайная сборка в правдоподобных границах и рисуется.
 func TestRandomMini(t *testing.T) {
-	pal := theme.New(true).Palette
+	pal := theme.New().Palette
 	for i := 0; i < 200; i++ {
 		c := randomMini()
 		if c.Sockets < 1 || c.Sockets > 4 {

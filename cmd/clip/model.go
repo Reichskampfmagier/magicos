@@ -68,7 +68,7 @@ type model struct {
 }
 
 func newModel(st state, stateErr error) model {
-	m := model{st: st, stateOK: stateErr == nil, sty: theme.New(true), now: time.Now()}
+	m := model{st: st, stateOK: stateErr == nil, sty: theme.New(), now: time.Now()}
 	if stateErr != nil {
 		m.err = "pins · " + stateErr.Error() // файл не трогаем, пока его не поправят
 	}
@@ -149,7 +149,7 @@ func (m *model) reset() {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.sty = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.sty = theme.ForBackground(msg.Color)
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()

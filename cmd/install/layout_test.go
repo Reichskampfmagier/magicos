@@ -255,7 +255,7 @@ func TestMonolith(t *testing.T) {
 		t.Error("swap 0 must have no slice")
 	}
 
-	st := theme.New(true)
+	st := theme.New()
 	img := drawMonolith(st, 70, 160, 1, f.monoSlices(), partHome, true).Image()
 	green := 0
 	for i := 0; i < len(img.Pix); i += 4 {

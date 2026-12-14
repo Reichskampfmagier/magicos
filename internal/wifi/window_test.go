@@ -54,7 +54,7 @@ func TestWindowFits(t *testing.T) {
 		if mc.cols > 0 {
 			in.tab = tabVPN
 		}
-		out := render(screen{st: theme.New(true), now: time.UnixMilli(0), s: s, width: ww, height: wh,
+		out := render(screen{st: theme.New(), now: time.UnixMilli(0), s: s, width: ww, height: wh,
 			window: true, list: in, mc: mc, hints: m.hints()})
 		lines := strings.Split(out, "\n")
 		if len(lines) != wh {

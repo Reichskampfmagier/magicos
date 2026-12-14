@@ -46,6 +46,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("aliastool: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("aliastool: "+err.Error()))
 	os.Exit(1)
 }

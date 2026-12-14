@@ -31,7 +31,7 @@ func nonEmptyRows(img *image.RGBA) (int, int) {
 func TestPointImagePosition(t *testing.T) {
 	dir := t.TempDir()
 	pngFile(t, filepath.Join(dir, "p.png"), 20, 20)
-	st := theme.New(true)
+	st := theme.New()
 	file := filepath.Join(dir, "p.png")
 	at := [2]float32{100, 100}
 	for _, c := range []struct {
@@ -73,7 +73,7 @@ func TestFixedSizes(t *testing.T) {
 // Фиксированный текст — в тайле точек (буквы цвета текста), а не среди
 // подписей; обычный — подписью, над точкой — сдвиг вверх.
 func TestFixedText(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	p := lonLat{10, 45}
 	objs := []object{{ID: 1, Rev: 1, Kind: kindPoint, Pts: []lonLat{p}, Label: "БАЗА",
 		Style: objStyle{TextSize: 200, TextPos: "center", TextColor: "red"}}}
@@ -132,7 +132,7 @@ func TestPointTextNearer(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "p.png")
 	pngFile(t, file, 20, 20)
-	st := theme.New(true)
+	st := theme.New()
 	at := [2]float32{200, 200}
 	for _, pos := range []string{"top", "bottom"} {
 		s := objStyle{ImgPos: pos, TextPos: pos, TextSize: -2}
@@ -172,7 +172,7 @@ func TestPointTextNearer(t *testing.T) {
 func TestSelectedPointImageNotClipped(t *testing.T) {
 	dir := t.TempDir()
 	pngFile(t, filepath.Join(dir, "p.png"), 20, 20)
-	st := theme.New(true)
+	st := theme.New()
 	v := view{Lat: 0, Lon: 0, Zoom: 10}
 	p := lonLat{0, 0}
 	for _, pos := range []string{"top", "bottom"} {
@@ -200,7 +200,7 @@ func TestImageBeyondMemoryCap(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "p.png")
 	pngFile(t, file, 20, 20)
-	st := theme.New(true)
+	st := theme.New()
 	s := objStyle{ImgSize: 2000000} // 2000 km
 	if a, b := imageSide(s, 1, 45, 7), imageSide(s, 1, 45, 8); a <= FixedImgMax || b < 2*a-8 {
 		t.Errorf("z7 %d z8 %d", a, b)

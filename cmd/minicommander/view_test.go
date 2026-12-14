@@ -84,11 +84,11 @@ func TestViewTilde(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	m := newModel(theme.New(true), work, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), work, filepath.Join(t.TempDir(), "out"))
 	if !strings.Contains(viewAt(t, m, 80, 18), "~/work") {
 		t.Fatalf("view without ~/work:\n%s", viewAt(t, m, 80, 18))
 	}
-	m = newModel(theme.New(true), home, filepath.Join(t.TempDir(), "out"))
+	m = newModel(theme.New(), home, filepath.Join(t.TempDir(), "out"))
 	top := strings.Split(viewAt(t, m, 80, 18), "\n")[0]
 	if !strings.Contains(top, "~/") {
 		t.Fatalf("home view top line without ~/:\n%s", top)
@@ -117,7 +117,7 @@ func TestViewTruncIndicators(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 
 	content := viewAt(t, m, 80, 18) // курсор в начале: сверху ничего, снизу 87
 	if !strings.Contains(content, "↓ 87 more") {
@@ -139,7 +139,7 @@ func TestViewTruncIndicators(t *testing.T) {
 
 // Пустая папка — «empty» и позиция 0/0.
 func TestViewEmpty(t *testing.T) {
-	m := newModel(theme.New(true), t.TempDir(), filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), t.TempDir(), filepath.Join(t.TempDir(), "out"))
 	content := viewAt(t, m, 80, 18)
 	if !strings.Contains(content, "empty") || !strings.Contains(content, "0/0") {
 		t.Fatalf("view:\n%s", content)
@@ -157,7 +157,7 @@ func TestViewNoAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
-	m := newModel(theme.New(true), sub, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), sub, filepath.Join(t.TempDir(), "out"))
 	if !strings.Contains(viewAt(t, m, 80, 18), "no access") {
 		t.Fatal("view without no access")
 	}
@@ -421,7 +421,7 @@ func TestViewSortOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	line := func(content, name string) int {
 		for i, l := range strings.Split(content, "\n") {
 			if strings.Contains(ansi.Strip(l), name) {

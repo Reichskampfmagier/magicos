@@ -147,7 +147,7 @@ type model struct {
 }
 
 func newModel() model {
-	return model{st: theme.New(true), now: time.Now(), gfx: theme.GraphicsOK(), dials: &dialCache{}, strips: newStripCache()}
+	return model{st: theme.New(), now: time.Now(), gfx: theme.GraphicsOK(), dials: &dialCache{}, strips: newStripCache()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -173,7 +173,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 		return m.repaint()
 
 	case tea.WindowSizeMsg:

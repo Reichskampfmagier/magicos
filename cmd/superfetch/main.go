@@ -53,6 +53,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("superfetch: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("superfetch: "+err.Error()))
 	os.Exit(1)
 }

@@ -23,7 +23,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	m := newModel(theme.New(true), dir, os.Args[1])
+	m := newModel(theme.New(), dir, os.Args[1])
 	// tea.NewProgram копирует модель по значению: send надо ставить
 	// замыканием-переходником, иначе внутри программы он останется nil
 	// и inotify-события до модели не дойдут.
@@ -62,6 +62,6 @@ func main() {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("minicommander: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("minicommander: "+err.Error()))
 	os.Exit(1)
 }

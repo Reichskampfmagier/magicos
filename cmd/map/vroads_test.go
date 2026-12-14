@@ -67,8 +67,8 @@ func TestArrowsAlong(t *testing.T) {
 	}
 }
 
-// testColors — цвета карты тёмной темы.
-func testColors() theme.MapColors { return theme.New(true).Map }
+// testColors — цвета карты.
+func testColors() theme.MapColors { return theme.New().Map }
 
 // Виды железных дорог и их цвета во всех акцентах; метро в акценте rail
 // рисуется над дорогами (уровень земли), в обычном — в тоннеле.

@@ -84,7 +84,7 @@ type model struct {
 }
 
 func newModel(mini MiniConfig, miniGiven bool) model {
-	m := model{st: theme.New(true), pics: theme.NewPics(seraphimID), miniPics: theme.NewPics(miniID), mini: mini, miniGiven: miniGiven}
+	m := model{st: theme.New(), pics: theme.NewPics(seraphimID), miniPics: theme.NewPics(miniID), mini: mini, miniGiven: miniGiven}
 	// Железо миниатюры — из системы: накопители, дискретные видеокарты и
 	// встроенные (встроенная — не карта на плате, решение автора: только
 	// подпись, линия которой указывает на процессор). Сокёты, слоты,
@@ -205,7 +205,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width

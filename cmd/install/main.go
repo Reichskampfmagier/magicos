@@ -39,7 +39,7 @@ func main() {
 		m.wifi, m.wifiOK = w, true
 	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
-		fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("install: "+err.Error()))
+		fmt.Fprintln(os.Stderr, theme.New().Error.Render("install: "+err.Error()))
 		os.Exit(1)
 	}
 }

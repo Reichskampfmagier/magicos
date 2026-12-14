@@ -169,7 +169,7 @@ func TestViewUpload(t *testing.T) {
 func TestThumbOnMap(t *testing.T) {
 	dir := t.TempDir()
 	pngFile(t, filepath.Join(dir, "p.png"), 60, 30) // левая половина красная
-	st := theme.New(true)
+	st := theme.New()
 	p := lonLat{10, 10}
 	objs := []object{{ID: 1, Rev: 1, Kind: kindPoint, Pts: []lonLat{p}, Image: "p.png", Style: objStyle{Color: "green"}}}
 	l := newObjLayer()

@@ -23,7 +23,7 @@ const testMapW, testMapH, testCh = 400, 220, 22
 
 func testSpec(home, server string, ph mapPhase, lit bool) mapSpec {
 	return mapSpec{home: home, server: server, phase: ph, lit: lit, w: testMapW, h: testMapH, ch: testCh,
-		theme: theme.New(true)}
+		theme: theme.New()}
 }
 
 func sameColor(a, b color.Color) bool {
@@ -36,7 +36,7 @@ func sameColor(a, b color.Color) bool {
 }
 
 func TestMapFills(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	for _, tc := range []struct {
 		name         string
 		spec         mapSpec
@@ -96,7 +96,7 @@ func mapAt(t *testing.T, s mapSpec, img *image.RGBA, lon, lat float32) color.Col
 }
 
 func TestMapImage(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	// Включён: Киев оранжевый, Амстердам зелёный, оба на карте.
 	s := testSpec("UA", "NL", mapOn, false)
 	img := mapImage(s)
@@ -151,7 +151,7 @@ func TestRenderWithMap(t *testing.T) {
 	m := vpnTab(t, vpnFake(), "nl")
 	m.width = blockW + mapGap + 40
 	in := m.input()
-	out := render(screen{st: theme.New(true), now: time.UnixMilli(0), s: m.status(), width: m.width,
+	out := render(screen{st: theme.New(), now: time.UnixMilli(0), s: m.status(), width: m.width,
 		list: in, hints: m.hints(), vpn: m.vpn, mc: mapCell{id: mapID, cols: 40}})
 	lines := strings.Split(strings.TrimSuffix(out, theme.Gap()), "\n")
 	full := blockW + mapGap + 40
@@ -214,7 +214,7 @@ func TestMapShown(t *testing.T) {
 
 // Фаза карты — по включённому подключению; страна сервера — по его адресу.
 func TestMapSpecFromRow(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	v := &vpnMap{home: "UA", cw: 10, ch: 22, graphics: true, where: map[string]string{"198.51.100.7:51820": "NL"}}
 	r := vpnRow{name: "nl", endpoint: "198.51.100.7:51820"}
 	for _, tc := range []struct {
@@ -262,7 +262,7 @@ func TestCountryOf(t *testing.T) {
 // кадры у терминала; потом — обычная карта. Мигание вид не меняет.
 func TestMapReveal(t *testing.T) {
 	v := &vpnMap{home: "UA", graphics: true, cw: 10, ch: 22, where: map[string]string{}, asking: map[string]bool{}, pics: theme.NewPics(mapID)}
-	st := theme.New(true)
+	st := theme.New()
 	t0 := time.UnixMilli(1_000_000)
 	off := v.spec(st, vpnRow{}, false, t0)
 	sendAll := func() {

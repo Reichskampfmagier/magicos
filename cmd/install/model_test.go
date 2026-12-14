@@ -392,7 +392,7 @@ func TestUserScreen(t *testing.T) {
 // Картинка замка: дужка — полоса из двух линий, корпус — контур, диски —
 // своими цветами.
 func TestLockImage(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	dials := []color.Color{st.Active, st.Active, st.Color(theme.Seen), st.Color(theme.Seen), st.Color(theme.Seen)}
 	w, h := 60, 80 // поле один к одному
 	img := drawLock(st, w, h, 1, st.Color(theme.Seen), dials).Image()

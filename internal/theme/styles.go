@@ -36,13 +36,13 @@ type ListStyles struct {
 	File       lipgloss.Style // обычный файл: на ступень тусклее папки — самый яркий серый
 }
 
-// New собирает стили под тёмный или светлый фон, не зная его точного цвета.
-func New(isDark bool) Styles { return ForBackground(isDark, nil) }
+// New собирает стили, не зная точного цвета фона терминала.
+func New() Styles { return ForBackground(nil) }
 
 // ForBackground собирает стили под настоящий цвет фона терминала:
 // тусклые подложки подмешиваются именно к нему.
-func ForBackground(isDark bool, bg color.Color) Styles {
-	p := NewPalette(isDark, bg)
+func ForBackground(bg color.Color) Styles {
+	p := NewPalette(bg)
 	fg := func(i int) lipgloss.Style { return lipgloss.NewStyle().Foreground(p.Gray[i]) }
 	return Styles{
 		Palette:  p,

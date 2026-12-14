@@ -162,7 +162,7 @@ func TestS2Pick(t *testing.T) {
 	}
 	// Шкала (без графики — знаками): 12 % — две зелёные ячейки, до 30 % —
 	// оранжевая, дальше тусклые.
-	st := theme.New(true)
+	st := theme.New()
 	m.gfx.state = gfxNone
 	bar := m.cloudBar(st, 30, 12)
 	if ansi.Strip(bar) != "▕▬▬▬▬▬▬▬▬▬▬▏ ≤30%  12% scene" {

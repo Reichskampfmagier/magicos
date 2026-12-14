@@ -43,7 +43,7 @@ func main() {
 type layout = layouts.Layout
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("layouttool: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("layouttool: "+err.Error()))
 	os.Exit(1)
 }
 

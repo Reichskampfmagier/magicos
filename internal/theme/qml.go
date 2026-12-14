@@ -26,7 +26,7 @@ var stateNames = [nStates]string{"inactive", "active", "busy", "progress", "erro
 
 // QML — Theme.qml: синглтон quickshell с цветами палитры.
 func QML() string {
-	p := NewPalette(true, nil)
+	p := NewPalette(nil)
 	hex := func(c color.Color) string {
 		r, g, b, _ := c.RGBA()
 		return fmt.Sprintf("\"#%02X%02X%02X\"", r>>8, g>>8, b>>8)

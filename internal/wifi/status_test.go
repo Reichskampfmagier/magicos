@@ -142,7 +142,7 @@ func TestParseDiag(t *testing.T) {
 func lines(s string) []string { return strings.Split(ansi.Strip(s), "\n") }
 
 func TestRender(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	now := time.UnixMilli(0)
 	d := parseDiag(map[string]dbus.Variant{
 		"Frequency": dbus.MakeVariant(uint32(5220)), "Channel": dbus.MakeVariant(uint16(44)),

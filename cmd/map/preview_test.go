@@ -59,7 +59,7 @@ func TestPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.f.Close()
-	st := theme.New(true)
+	st := theme.New()
 	for i, vs := range strings.Split(os.Getenv("MAP_VIEWS"), ";") {
 		var v view
 		var z float64
@@ -113,7 +113,7 @@ func TestPreviewWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.f.Close()
-	st := theme.New(true)
+	st := theme.New()
 	for i, vs := range strings.Split(os.Getenv("MAP_VIEWS"), ";") {
 		var v view
 		var z float64
@@ -148,7 +148,7 @@ func TestPreviewSet(t *testing.T) {
 		t.Skip("MAP_SET and MAP_OUT not set")
 	}
 	set := openRegions(out)
-	st := theme.New(true)
+	st := theme.New()
 	// MAP_IMAGERY — адрес снимков {z}/{y}/{x}: гибрид, снимок под линиями.
 	var im *imagery
 	if u := os.Getenv("MAP_IMAGERY"); u != "" {

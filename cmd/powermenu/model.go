@@ -81,7 +81,7 @@ type model struct {
 func newModel(b backend) model {
 	now := time.Now()
 	host, _ := os.Hostname()
-	return model{b: b, st: theme.New(true), now: now, host: host, boot: power.Boot(now), kernels: power.Kernels()}
+	return model{b: b, st: theme.New(), now: now, host: host, boot: power.Boot(now), kernels: power.Kernels()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -174,7 +174,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 		return m, m.syncArrow()
 
 	case tea.WindowSizeMsg:

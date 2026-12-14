@@ -64,7 +64,7 @@ const (
 func newModel(cat, ls []layout, k swayKeyboard, radial, infield bool, events <-chan swayEvent) model {
 	m := model{
 		cat: cat, ls: ls, active: -1, radial: radial, infield: infield, ask: -1,
-		st: theme.New(true), events: events, now: time.Now(),
+		st: theme.New(), events: events, now: time.Now(),
 	}
 	m.sync(k)
 	m.cursor = max(m.active, 0)
@@ -122,7 +122,7 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width

@@ -33,7 +33,7 @@ func sameColor(a, b color.Color) bool {
 
 func TestVectorRender(t *testing.T) {
 	v, k := testRegion(t)
-	c := theme.New(true).Map
+	c := theme.New().Map
 	img, _, err := v.render(k, c, look{})
 	if err != nil || img == nil {
 		t.Fatalf("render: %v", err)
@@ -62,8 +62,8 @@ func TestVectorRender(t *testing.T) {
 func TestLoadTileRegion(t *testing.T) {
 	v, k := testRegion(t)
 	s := newTileStore("http://127.0.0.1:1/{z}/{x}/{y}.png", "")
-	shade := tileShade(theme.New(true))
-	c := theme.New(true).Map
+	shade := tileShade(theme.New())
+	c := theme.New().Map
 	set := &vecSet{sources: []*vecSource{v}}
 	if msg := loadTile(s, set, nil, k, shade, c, look{}).(tileMsg); !msg.ok || !msg.vector || s.get(k) == nil {
 		t.Errorf("inside: %+v", msg)

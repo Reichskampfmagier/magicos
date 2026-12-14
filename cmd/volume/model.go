@@ -117,7 +117,7 @@ type model struct {
 }
 
 func newModel(b backend) model {
-	return model{b: b, st: theme.New(true), lvl: silent()}
+	return model{b: b, st: theme.New(), lvl: silent()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -363,7 +363,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

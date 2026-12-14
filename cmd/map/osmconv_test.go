@@ -333,7 +333,7 @@ func testBuildRegion(t *testing.T) {
 		t.Error("old region is not stale or not skipped")
 	}
 	v.ver = TilesVersion
-	c := theme.New(true).Map
+	c := theme.New().Map
 	at := func(lat, lon float64, z int) (tileKey, int, int) {
 		x, y := project(lat, lon, z)
 		return tileKey{z, int(x) / TileSize, int(y) / TileSize}, int(x) % TileSize, int(y) % TileSize
@@ -402,7 +402,7 @@ func TestLandKind(t *testing.T) {
 		if k, _ := landKind(c.tags); k != c.kind {
 			t.Errorf("%v: %q, want %q", c.tags, k, c.kind)
 		}
-		if k, _ := landKind(c.tags); k != "" && theme.New(true).Map.Areas[k].Fill == nil {
+		if k, _ := landKind(c.tags); k != "" && theme.New().Map.Areas[k].Fill == nil {
 			t.Errorf("%s: no color", k)
 		}
 	}

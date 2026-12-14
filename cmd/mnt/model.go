@@ -115,7 +115,7 @@ func newModel(devs []device) model {
 	m := model{
 		rows:    buildRows(devs),
 		cursor:  -1,
-		st:      theme.New(true),
+		st:      theme.New(),
 		running: map[string]bool{},
 		failed:  map[string]theme.State{},
 	}
@@ -229,7 +229,7 @@ func run(act action, r row, paths []string) tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width

@@ -60,7 +60,7 @@ type model struct {
 }
 
 func newModel(s *store) model {
-	m := model{st: theme.New(true), store: s, now: time.Now()}
+	m := model{st: theme.New(), store: s, now: time.Now()}
 	m.rebuildRows("")
 	return m
 }
@@ -104,7 +104,7 @@ func (m *model) rebuildRows(selName string) {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()

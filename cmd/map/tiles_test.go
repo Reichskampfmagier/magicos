@@ -196,7 +196,7 @@ func TestTrimCache(t *testing.T) {
 
 // Приглушение: белое — фон терминала, чёрное — чернила карты.
 func TestTileShade(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	shade := tileShade(st)
 	for _, c := range []struct {
 		in   color.Color

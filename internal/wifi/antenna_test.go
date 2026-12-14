@@ -24,7 +24,7 @@ func at(img *image.NRGBA, x, y float64) color.NRGBA {
 }
 
 func pic(k kind, lvl int, glow float64) *image.NRGBA {
-	return antennaImage(antSpec{kind: k, lvl: lvl, glow: glow, w: antCols(10, 21) * 10, ch: 21, theme: theme.New(true)})
+	return antennaImage(antSpec{kind: k, lvl: lvl, glow: glow, w: antCols(10, 21) * 10, ch: 21, theme: theme.New()})
 }
 
 func same(a color.NRGBA, b color.Color) bool {
@@ -33,7 +33,7 @@ func same(a color.NRGBA, b color.Color) bool {
 }
 
 func TestAntennaImage(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	green, red, coral := st.Color(theme.Active), st.Color(theme.Off), st.Color(theme.Error)
 	dark := st.Faint(st.Gray[2])
 
@@ -116,7 +116,7 @@ func deliver(t *testing.T, a *antenna, cmd tea.Cmd) antPayload {
 func TestAntennaSync(t *testing.T) {
 	a := &antenna{graphics: true, cw: 10, ch: 20}
 	a.reset()
-	st := theme.New(true)
+	st := theme.New()
 	now := time.UnixMilli(0)
 	conn := status{kind: kConnected}
 	d := diag{RSSI: -60, HasRSSI: true}
@@ -193,7 +193,7 @@ func TestAntennaSync(t *testing.T) {
 // С графикой ячейка — заполнители, строки не шире окна.
 func TestRenderWithGraphics(t *testing.T) {
 	s := derive(snap("connected"), nil)
-	out := render(screen{st: theme.New(true), now: time.UnixMilli(0), s: s, width: 120, radio: true,
+	out := render(screen{st: theme.New(), now: time.UnixMilli(0), s: s, width: 120, radio: true,
 		av: antView{graphics: true, id: antID}, list: listInput{s: s}})
 	for i, l := range strings.Split(out, "\n") {
 		if w := ansi.StringWidth(l); w > blockW {

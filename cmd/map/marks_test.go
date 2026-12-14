@@ -254,7 +254,7 @@ func TestMarksOnMap(t *testing.T) {
 
 // Цифра метки — ровно посередине кольца (по нарисованному, ±1 пиксель).
 func TestMarkDigitCentered(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	k := 22.0 / 18
 	inner := (markRingR - markRingEdge/2) * k // внутри кольца с обводкой — только цифра
 	for i := range NMarks {

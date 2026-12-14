@@ -152,7 +152,7 @@ func TestGfxMenuOverImage(t *testing.T) {
 // /dev/shm, пока его не забрал терминал.
 func TestGfxShm(t *testing.T) {
 	f := frame{id: FirstFrame + 900, cols: 20, rows: 5}
-	msg := buildFrame(theme.New(true), f, 10, 20, true, noTiles)
+	msg := buildFrame(theme.New(), f, 10, 20, true, noTiles)
 	raw, ok := msg.(tea.RawMsg)
 	if !ok {
 		t.Fatalf("got %T %v", msg, msg)
@@ -174,7 +174,7 @@ var noTiles = mapSrc{get: func(tileKey) *image.NRGBA { return nil }}
 // Картинка карты: ровно под клетки, прицел красный в центре, где тайлов
 // нет — прозрачно.
 func TestMapImage(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	img := mapImage(st, view{Lat: 50.4333, Lon: 30.5167, Zoom: 12}, 60, 30, 10, 20, noTiles)
 	if b := img.Bounds(); b.Dx() != 600 || b.Dy() != 600 {
 		t.Fatalf("size %v", b)

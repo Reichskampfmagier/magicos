@@ -66,7 +66,7 @@ type model struct {
 }
 
 func newModel(apps []app, st state, stateErr error) model {
-	m := model{st: st, stateOK: stateErr == nil, sty: theme.New(true), now: time.Now()}
+	m := model{st: st, stateOK: stateErr == nil, sty: theme.New(), now: time.Now()}
 	m.setApps(apps)
 	m.reset()
 	if stateErr != nil {
@@ -180,7 +180,7 @@ func (m model) rank() func(id string) float64 {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.sty = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.sty = theme.ForBackground(msg.Color)
 
 	case tea.KeyboardEnhancementsMsg:
 		m.releases = msg.SupportsEventTypes()

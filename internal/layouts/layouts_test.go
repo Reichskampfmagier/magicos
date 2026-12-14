@@ -58,7 +58,7 @@ func TestPicker(t *testing.T) {
 	if string(p.Query) != "en" || len(found) != 1 || found[0].ID() != "us(dvorak)" {
 		t.Fatalf("query %q found %+v", string(p.Query), found)
 	}
-	if out := ansi.Strip(strings.Join(p.Lines(theme.New(true), time.Now(), 50, found), "\n")); !strings.Contains(out, "English (Dvorak)") {
+	if out := ansi.Strip(strings.Join(p.Lines(theme.New(), time.Now(), 50, found), "\n")); !strings.Contains(out, "English (Dvorak)") {
 		t.Errorf("lines:\n%s", out)
 	}
 	l, picked, done := p.Key(key("enter"), "enter", found)

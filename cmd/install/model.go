@@ -91,7 +91,7 @@ type model struct {
 }
 
 func newModel() model {
-	m := model{st: theme.New(true), logo: theme.NewPics(logo.ID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
+	m := model{st: theme.New(), logo: theme.NewPics(logo.ID), lock: theme.NewPics(lockID), arrows: theme.NewPics(arrowID), diskPics: theme.NewPics(diskPicID), monoPics: theme.NewPics(monoID)}
 	m.space.deleted = map[string]bool{}
 	m.space.resized = map[string]resizeOp{}
 	m.space.probes = map[string]probeMsg{}
@@ -237,7 +237,7 @@ func (m model) own(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.Delivered(msg)
 		}
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		if theme.GraphicsOK() {

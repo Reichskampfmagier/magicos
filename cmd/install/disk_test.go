@@ -165,7 +165,7 @@ func TestSpace(t *testing.T) {
 // Картинка диска: у каждого вида что-то нарисовано, ячейка под Linux —
 // зелёная.
 func TestDiskPicture(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	cells := []cellLook{{frac: 0.01, c: st.Gray[2], fill: true}, {frac: 0.5, c: st.Active, fill: true, cur: true}, {frac: 0.49, c: st.Faint(st.Gray[2])}}
 	for _, k := range []diskKind{kindSSD, kindNVMe, kindHDD} {
 		img := drawDisk(st, 120, 160, 1, k, cells).Image()

@@ -84,7 +84,7 @@ type greetMsg struct {
 func newModel(g greeter, session []string) model {
 	host, _ := os.Hostname()
 	now := time.Now()
-	return model{st: theme.New(true), g: g, session: session, now: now, picked: now, logo: theme.NewPics(logo.ID),
+	return model{st: theme.New(), g: g, session: session, now: now, picked: now, logo: theme.NewPics(logo.ID),
 		host: host, layout: layoutShort(os.Getenv("XKB_DEFAULT_LAYOUT")),
 		readSleep: func(now time.Time) (power.AutosleepStatus, bool) {
 			return power.ReadAutosleepStatus(power.AutosleepStatusPath, now)
@@ -282,7 +282,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.RawMsg:
 		m.logo.Delivered(msg)
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 		m.bgKnown = true // теперь цвета логотипа окончательные: можно рисовать блик
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

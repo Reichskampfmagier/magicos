@@ -59,7 +59,7 @@ type model struct {
 }
 
 func newModel(b backend) model {
-	m := model{b: b, st: theme.New(true), now: time.Now()}
+	m := model{b: b, st: theme.New(), now: time.Now()}
 	m.reload()
 	return m
 }
@@ -98,7 +98,7 @@ func (m *model) tick() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 	case tea.KeyboardEnhancementsMsg:

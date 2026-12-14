@@ -50,6 +50,6 @@ func toggle() error {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, theme.New(true).Error.Render("volume: "+err.Error()))
+	fmt.Fprintln(os.Stderr, theme.New().Error.Render("volume: "+err.Error()))
 	os.Exit(1)
 }

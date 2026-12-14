@@ -132,7 +132,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(true), set: set, mode: nameIndex(modeNames, set.Mode, modeMap), imagery: nameIndex(imageryNames, set.Imagery, 0), view: startView(set), emph: min(max(set.Emph, 0), len(emphNames)-1), rows: &rowCache{}, vc: &viewCache{}, bar: &cloudBarSent{}, mbar: &cloudBarSent{}, btns: &btnSent{}, sat: &satSent{}, sock: &socketSent{}, socket: sockFromEnv(), layer: newObjLayer(), pics: newPicState(), rg: newRegionsUI(),
+	m := model{st: theme.New(), set: set, mode: nameIndex(modeNames, set.Mode, modeMap), imagery: nameIndex(imageryNames, set.Imagery, 0), view: startView(set), emph: min(max(set.Emph, 0), len(emphNames)-1), rows: &rowCache{}, vc: &viewCache{}, bar: &cloudBarSent{}, mbar: &cloudBarSent{}, btns: &btnSent{}, sat: &satSent{}, sock: &socketSent{}, socket: sockFromEnv(), layer: newObjLayer(), pics: newPicState(), rg: newRegionsUI(),
 		tiles: newStore(set), now: time.Now(), rev: &revealer{shown: map[tileKey]bool{}}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
@@ -243,7 +243,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.st = theme.ForBackground(msg.IsDark(), msg.Color)
+		m.st = theme.ForBackground(msg.Color)
 		m.tiles.restyle() // тайлы нарисованы под прежний фон
 
 	case tea.WindowSizeMsg:

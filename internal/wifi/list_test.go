@@ -386,7 +386,7 @@ func TestRowColors(t *testing.T) {
 
 // Шкала — одна полоса: горящая и пустая части — один знак, разный цвет.
 func TestMeterOneBar(t *testing.T) {
-	st := theme.New(true)
+	st := theme.New()
 	segs := miniBar(st, -68) // fair: 2 из 5
 	if len(segs) != 2 || segs[0].t != strings.Repeat(theme.GlyphMeter, 2) || segs[1].t != strings.Repeat(theme.GlyphMeter, 3) {
 		t.Fatalf("%+v", segs)
