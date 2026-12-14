@@ -1491,3 +1491,33 @@ func TestJumpKeys(t *testing.T) {
 	step(tea.KeyUp, tea.ModShift, 0)
 	step(tea.KeyDown, tea.ModShift, 11)
 }
+
+// Память курсора, как у yazi: вернувшись в папку, курсор встаёт на строку,
+// с которой из неё ушли (вглубь — на папку, в которую вошли).
+func TestCursorMemo(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"a", "b", "c", "b/x", "b/y", "b/z"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newModel(theme.New(true), dir, filepath.Join(t.TempDir(), "out"))
+	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
+	m = mm.(model)
+	cur := func() string { return m.view[m.cursor].name }
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyRight)) // в b
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyDown))  // на z
+	m = press(m, keyPress(tea.KeyLeft))                         // назад: курсор на b
+	if cur() != "b" {
+		t.Fatalf("после выхода: %q", cur())
+	}
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyRight), keyPress(tea.KeyLeft)) // c и обратно
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight))                          // снова в b
+	if cur() != "z" {
+		t.Fatalf("в b курсор не на z, а на %q", cur())
+	}
+	m = press(m, keyPress(tea.KeyLeft), keyPress(tea.KeyDown), keyPress(tea.KeyRight)) // c: там не были глубже
+	if len(m.view) != 0 && m.cursor != 0 {
+		t.Fatalf("в c курсор %d", m.cursor)
+	}
+}

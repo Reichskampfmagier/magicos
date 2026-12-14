@@ -68,6 +68,11 @@ type model struct {
 	cw, ch int
 	pics   *theme.Pics
 
+	// memo — память курсора на время работы: папка → имя строки, на
+	// которой стоял курсор, когда из папки ушли. Не сохраняется между
+	// запусками.
+	memo map[string]string
+
 	// Вид (этап 2).
 	menu        menuKind        // открытое меню (S/V), иначе menuNone
 	menuSel     int             // выбранная строка меню
@@ -186,7 +191,7 @@ func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) 
 func newModel(st theme.Styles, dir, outPath string) model {
 	m := model{st: st, dir: filepath.Clean(dir), outPath: outPath, cursor: -1, rows: maxRows,
 		sortKey: "name", sortAsc: true, sel: map[string]bool{}, anchor: "", now: time.Now(),
-		pics: theme.NewPics(sortPicID)}
+		pics: theme.NewPics(sortPicID), memo: map[string]string{}}
 	m.load()
 	return m
 }
@@ -243,10 +248,17 @@ func (m *model) load() {
 }
 
 // gotoDir переходит в папку: курсор — на landedOn (если она есть в
-// списке), иначе на первую строку. Наблюдение inotify пересоздаётся под
-// новую папку.
+// списке), иначе на строку, где он стоял, когда из этой папки в последний
+// раз уходили (память, как у yazi), иначе на первую. Наблюдение inotify
+// пересоздаётся под новую папку.
 func (m *model) gotoDir(dir, landedOn string) {
+	if m.cursor >= 0 && m.cursor < len(m.view) {
+		m.memo[m.dir] = m.view[m.cursor].name // запомнить, где стоял курсор
+	}
 	m.dir = filepath.Clean(dir)
+	if landedOn == "" {
+		landedOn = m.memo[m.dir]
+	}
 	m.clearSearch() // поиск — внутри папки: в другой папке он снят
 	m.load()
 	if landedOn != "" {
