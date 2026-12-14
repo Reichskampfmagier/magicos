@@ -24,6 +24,11 @@ func main() {
 		fail(err)
 	}
 	m := newModel(theme.New(), dir, os.Args[1])
+	// Мышь: окно начнётся на строке курсора — спросить терминал до
+	// запуска Bubble Tea (потом ответ достался бы ему).
+	if row, h, ok := theme.CursorRow(); ok {
+		m.frame = theme.NewInlineFrame(row, h)
+	}
 	// tea.NewProgram копирует модель по значению: send надо ставить
 	// замыканием-переходником, иначе внутри программы он останется nil
 	// и inotify-события до модели не дойдут.

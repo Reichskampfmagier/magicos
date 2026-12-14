@@ -96,6 +96,10 @@ type Palette struct {
 	// Оттенок пробный.
 	SortKey color.Color
 
+	// Folder — имя папки в списке файлов (minicommander): синий. Это не
+	// состояние, а тип строки. Оттенок пробный.
+	Folder color.Color
+
 	// SelBg — фон строки под курсором в списке файлов: инверсия — белый
 	// фон. Пара с SelFg.
 	SelBg color.Color
@@ -200,6 +204,7 @@ func NewPalette(bg color.Color) Palette {
 	p.Accent2 = c("#E35FE8")   // маджента-орхидея (пробный)
 	p.Notice = c("#5C9DFF")    // синий (пробный)
 	p.SortKey = c("#F2A65A")   // оранжевый (пробный) — как Progress
+	p.Folder = c("#5C9DFF")    // синий (пробный) — пока как Notice
 	p.SelBg = c("#FFFFFF")     // инверсия: белый фон
 	p.SelFg = c("#000000")     // инверсия: чёрный текст
 	p.ListSelBg = c("#2A2A2A") // подложка выделения (пробный)

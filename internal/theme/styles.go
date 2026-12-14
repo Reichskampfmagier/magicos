@@ -32,7 +32,8 @@ type ListStyles struct {
 	Cursor     lipgloss.Style // строка под курсором: инверсия, SelFg на SelBg
 	Selected   lipgloss.Style // подложка выделенной строки, на всю ширину
 	SelectMark lipgloss.Style // глиф выделения (GlyphSelect)
-	Dir        lipgloss.Style // «/» в конце имени папки: жирно; имя папки — цвет текста терминала
+	Dir        lipgloss.Style // «/» в конце имени папки: жирно
+	DirName    lipgloss.Style // имя папки: синее (Folder)
 	File       lipgloss.Style // обычный файл: на ступень тусклее папки — самый яркий серый
 }
 
@@ -59,6 +60,7 @@ func ForBackground(bg color.Color) Styles {
 			Selected:   lipgloss.NewStyle().Background(p.ListSelBg),
 			SelectMark: fg(3),
 			Dir:        lipgloss.NewStyle().Bold(true),
+			DirName:    lipgloss.NewStyle().Foreground(p.Folder),
 			File:       fg(3),
 		},
 	}

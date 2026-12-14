@@ -67,6 +67,10 @@ func (m model) menuHints() []theme.KeyHint {
 	return h
 }
 
+// blockW — ширина окна, если терминал шире: строки не тянутся до края
+// (как у volume).
+const blockW = 92
+
 // Вид — строки под командой, без боковых линий: сверху путь и позиция,
 // снизу подсказки внутри линии (как у superfetch в строчной форме).
 func (m model) View() tea.View {
@@ -76,9 +80,9 @@ func (m model) View() tea.View {
 		return v
 	}
 	st := m.st
-	w := m.width
-	if w <= 0 {
-		w = 80
+	w := blockW
+	if m.width > 0 {
+		w = min(m.width, blockW) // в узком терминале — уже
 	}
 
 	h := hints()
@@ -146,8 +150,11 @@ func (m model) View() tea.View {
 	}
 	b.WriteString(hintText + " " + st.FrameLine(max(w-ansi.StringWidth(hintText)-2-tailW-trailing, 0)) + sep + "\n")
 	b.WriteString(theme.Gap()) // окно чуть выше низа терминала
-	v := tea.NewView(b.String())
+	frame := b.String()
+	m.frame.Drawn(theme.FrameLines(frame)) // кадр мог поднять окно — для мыши
+	v := tea.NewView(frame)
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
+	v.MouseMode = tea.MouseModeCellMotion   // колесо и клики
 	return v
 }
 
@@ -298,8 +305,7 @@ func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
 
 // rowLine — строка списка. Признаки разнесены по разным средствам:
 //   - тип — «/» в конце имени папки, жирный (List.Dir); само имя папки
-//     цветом текста терминала, как путь в верхней линии; имя файла — на
-//     ступень тусклее (List.File);
+//     синее (List.DirName); имя файла — самый яркий серый (List.File);
 //   - выделение — глиф GlyphSelect в колонке глифа и подложка на всю
 //     ширину строки (List.Selected); стиль имени не меняется;
 //   - курсор — инверсия на всю ширину рамки (List.Cursor); у выделенной
@@ -355,7 +361,7 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 	colStyle := st.Row
 	pad := strings.Repeat(" ", max(w-len(in)-ansi.StringWidth(name+cols), 0))
 	file := st.List.File
-	dir := lipgloss.NewStyle() // имя папки — цвет текста терминала
+	dir := st.List.DirName // имя папки — синее
 	if selected {
 		bg := st.ListSelBg
 		glyph = st.List.SelectMark.Background(bg).Render(theme.GlyphSelect)

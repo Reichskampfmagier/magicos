@@ -15,9 +15,10 @@ import (
 	"magicos/internal/theme"
 )
 
-// maxRows — максимум строк списка; на низком терминале меньше
-// (WindowSizeMsg: min(15, высота−3) — рамка 2 строки, подсказки 1).
-const maxRows = 15
+// maxRows — максимум строк списка: 20 имён и две строки указателей
+// «↑ N more» / «↓ N more»; на низком терминале меньше
+// (WindowSizeMsg: min(maxRows, высота−3) — рамка 2 строки, подсказки 1).
+const maxRows = 22
 
 // menuKind — какое меню открыто (S/V заменяют область списка).
 type menuKind int
@@ -50,18 +51,24 @@ func (m model) shownCols() cols {
 func (c cols) any() bool { return c.size || c.created || c.modified }
 
 type model struct {
-	st       theme.Styles
-	entries  []entry
-	cursor   int    // −1 — список пуст или не читается
-	start    int    // первая видимая строка (окно прокрутки)
-	dir      string // текущая папка, абсолютный путь
-	outPath  string // файл, куда Enter пишет путь
-	rows     int    // видимых строк списка
-	width    int    // ширина терминала
-	releases bool   // терминал сообщает об отпускании клавиш
-	help     bool   // h зажата — сетка подсказок вместо содержимого
-	quit     bool
-	err      string // «no access» — папка не читается
+	st      theme.Styles
+	entries []entry
+	cursor  int    // −1 — список пуст или не читается
+	start   int    // первая видимая строка (окно прокрутки)
+	dir     string // текущая папка, абсолютный путь
+	outPath string // файл, куда Enter пишет путь
+	rows    int    // видимых строк списка
+	width   int    // ширина терминала
+
+	// Мышь (mouse.go): где окно на экране и прошлый клик левой — для
+	// двойного клика. frame nil — место окна неизвестно, клики не работают.
+	frame        *theme.InlineFrame
+	lastClick    time.Time
+	lastClickRow int
+	releases     bool // терминал сообщает об отпускании клавиш
+	help         bool // h зажата — сетка подсказок вместо содержимого
+	quit         bool
+	err          string // «no access» — папка не читается
 
 	// Картинки kitty: стрелка сортировки (sortpic.go). cw, ch — размер
 	// клетки в пикселях; 0 — картинок нет, стрелка — знаком.
@@ -400,6 +407,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.rows = min(maxRows, max(1, msg.Height-3))
+		m.frame.Resize(msg.Height)
 		m.scroll()
 		if !m.started {
 			m.started = true
@@ -459,6 +467,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quit = true
 			return m, m.quitCmd()
 		}
+
+	case tea.MouseMsg:
+		return m.mouse(msg)
 
 	case tea.KeyReleaseMsg: // отпустили h — сетка подсказок снята
 		if m.help && theme.Key(tea.KeyPressMsg(msg)) == "h" {

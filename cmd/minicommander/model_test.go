@@ -52,10 +52,10 @@ func fixture(t *testing.T) (model, string) {
 // visible — список, который сейчас видно (отфильтрован + отсортирован).
 func visible(m model) []entry { return m.view }
 
-// Число строк окна: min(15, высота−3), на низком терминале — сколько влезет.
+// Число строк окна: min(maxRows, высота−3), на низком терминале — сколько влезет.
 func TestWindowSize(t *testing.T) {
 	m, _ := fixture(t)
-	for _, tc := range []struct{ h, rows int }{{20, 15}, {18, 15}, {8, 5}, {3, 1}, {1, 1}} {
+	for _, tc := range []struct{ h, rows int }{{30, maxRows}, {20, 17}, {18, 15}, {8, 5}, {3, 1}, {1, 1}} {
 		mm, _ := m.Update(tea.WindowSizeMsg{Height: tc.h})
 		if got := mm.(model).rows; got != tc.rows {
 			t.Fatalf("height %d: rows %d, want %d", tc.h, got, tc.rows)

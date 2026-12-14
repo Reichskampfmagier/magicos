@@ -491,7 +491,7 @@ func TestViewCursorGlyph(t *testing.T) {
 }
 
 // Цвета строк: курсор — чёрный текст на белом (настоящая инверсия),
-// выделение — подложка ListSelBg и глиф, «/» папки — жирный; чистого белого
+// выделение — подложка ListSelBg и глиф, папка — синяя, «/» жирный; чистого белого
 // текста нет.
 func TestViewListColors(t *testing.T) {
 	m, _ := fixture(t)
@@ -512,13 +512,17 @@ func TestViewListColors(t *testing.T) {
 		t.Fatalf("выделение без подложки или глифа: %q", lines["sub/"])
 	}
 	// жирный только «/»: имя папки — без жирности
-	if !strings.Contains(lines["sub/"], "\x1b[1;48;2;42;42;42m/") && !strings.Contains(lines["sub/"], "1m/") {
+	if !strings.Contains(lines["sub/"], "1;38;2;92;157;255;48;2;42;42;42m/") {
 		t.Fatalf("«/» не жирный: %q", lines["sub/"])
 	}
 	if strings.Contains(lines["sub/"], "1;48;2;42;42;42msub") || strings.Contains(lines["sub/"], "1msub") {
 		t.Fatalf("имя папки жирное: %q", lines["sub/"])
 	}
-	// файл — самый яркий серый (на ступень тусклее), имя папки — без цвета
+	// имя папки — синее (Folder)
+	if !strings.Contains(lines["sub/"], "38;2;92;157;255;48;2;42;42;42msub") {
+		t.Fatalf("имя папки не синее: %q", lines["sub/"])
+	}
+	// файл — самый яркий серый
 	if !strings.Contains(lines["apple.txt"], "38;2;208;208;208mapple.txt") {
 		t.Fatalf("файл не Gray[3]: %q", lines["apple.txt"])
 	}
@@ -619,5 +623,15 @@ func TestViewMenuGlyphs(t *testing.T) {
 	content = ansi.Strip(viewAt(t, m, 60, 18))
 	if !strings.Contains(content, "s "+theme.GlyphInactive+" size") {
 		t.Fatalf("нет глифов в меню V:\n%s", content)
+	}
+}
+
+// В широком терминале строки не тянутся до края: не шире blockW.
+func TestViewBlockWidth(t *testing.T) {
+	m, _ := fixture(t)
+	for _, l := range strings.Split(viewAt(t, m, 200, 18), "\n") {
+		if w := ansi.StringWidth(l); w > blockW {
+			t.Fatalf("строка шириной %d > %d: %q", w, blockW, ansi.Strip(l))
+		}
 	}
 }
