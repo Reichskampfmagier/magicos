@@ -1377,3 +1377,41 @@ func TestInotifyCursorStays(t *testing.T) {
 		t.Fatalf("курсор после inotify: %+v", visible(m))
 	}
 }
+
+// Меню совпадения: ↑↓ двигают подсветку, Enter и пробел выбирают
+// подсвеченный вариант (а не отменяют вставку), Esc отменяет.
+func TestCollideMenuKeys(t *testing.T) {
+	open := func(t *testing.T) model {
+		m := collideSetup(t)
+		m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight), ctrl('v')) // в sub, вставить
+		if m.menu != menuCollide {
+			t.Fatalf("menu %d после ctrl+v", m.menu)
+		}
+		return m
+	}
+	read := func(m model) string {
+		data, _ := os.ReadFile(filepath.Join(m.dir, "x.txt"))
+		return string(data)
+	}
+	// ↓↓ — keep both, Enter: обе копии на месте
+	m := open(t)
+	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyDown), keyPress(tea.KeyEnter))
+	if m.menu != menuNone || read(m) != "from-b" {
+		t.Fatalf("enter на keep both: menu %d x.txt %q", m.menu, read(m))
+	}
+	if es, _ := os.ReadDir(m.dir); len(es) != 2 {
+		t.Fatalf("keep both: %d файлов", len(es))
+	}
+	// пробел на первом (replace) — заменяет
+	m = open(t)
+	m = press(m, keyPress(' '))
+	if m.menu != menuNone || read(m) != "from-a" {
+		t.Fatalf("пробел на replace: menu %d x.txt %q", m.menu, read(m))
+	}
+	// Esc — отмена: ничего не вставлено
+	m = open(t)
+	m = press(m, keyPress(tea.KeyEsc))
+	if m.menu != menuNone || read(m) != "from-b" || len(m.pendingCollide) != 0 {
+		t.Fatalf("esc: menu %d x.txt %q pending %v", m.menu, read(m), m.pendingCollide)
+	}
+}

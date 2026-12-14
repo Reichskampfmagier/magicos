@@ -54,12 +54,11 @@ func (m model) menuHints() []theme.KeyHint {
 	case menuCopyText:
 		keys, names = []string{"n", "p"}, []string{"name", "path"}
 	}
-	h := []theme.KeyHint{{Key: "esc", Do: "close"}}
-	if m.menu == menuSort || m.menu == menuColumns {
-		h = append(h, theme.KeyHint{Key: "space", Do: "pick"}) // Enter — то же
-	} else {
-		h = append(h, theme.KeyHint{Key: "enter", Do: "close"})
+	esc := "close"
+	if m.menu == menuCollide {
+		esc = "cancel" // совпавшие не вставляются
 	}
+	h := []theme.KeyHint{{Key: "esc", Do: esc}, {Key: "space", Do: "pick"}} // Enter — то же, что пробел
 	for i := range keys {
 		h = append(h, theme.KeyHint{Key: keys[i], Do: names[i]})
 	}
@@ -219,11 +218,19 @@ func (m model) body(st theme.Styles, w int) []string {
 	return rows
 }
 
-// menuBody — варианты открытого меню S/V (вместо списка): буква, глиф
-// (● вкл / ○ нет), имя; выбранная строка — с фоном.
+// menuBody — варианты открытого меню (вместо списка): буква и имя;
+// выбранная строка — с фоном. Над вариантами меню совпадения — что
+// совпало («x.txt exists» или «3 exist»).
 func (m model) menuBody(st theme.Styles, w int) []string {
 	items := m.menuItems()
-	rows := make([]string, 0, len(items))
+	rows := make([]string, 0, len(items)+1)
+	if m.menu == menuCollide {
+		head := fmt.Sprintf("%d exist", len(m.pendingCollide))
+		if len(m.pendingCollide) == 1 {
+			head = filepath.Base(m.pendingCollide[0]) + " exists"
+		}
+		rows = append(rows, "  "+st.Header.Render(ansi.Truncate(head, max(w-2, 1), "…")))
+	}
 	for i, it := range items {
 		rows = append(rows, m.menuRow(st, w, it, i == m.menuSel))
 	}
@@ -267,13 +274,18 @@ func (m model) menuItems() []menuOption {
 	return nil
 }
 
-// menuRow — строка варианта меню.
+// menuRow — строка варианта меню: буква и имя. Глиф (● вкл / ○ нет) —
+// только в меню колонок V: там варианты включаются и выключаются; в
+// остальных меню вариант — действие, состояния у него нет.
 func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
-	glyph := theme.GlyphInactive
-	if it.on {
-		glyph = theme.GlyphActive
+	text := it.key + " " + it.name
+	if m.menu == menuColumns {
+		glyph := theme.GlyphInactive
+		if it.on {
+			glyph = theme.GlyphActive
+		}
+		text = it.key + " " + glyph + " " + it.name
 	}
-	text := it.key + " " + glyph + " " + it.name
 	if sel {
 		hl := st.Highlight(theme.Inactive)
 		pad := max(w-2-ansi.StringWidth(text), 0)

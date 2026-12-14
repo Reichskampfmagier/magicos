@@ -560,38 +560,41 @@ func (m *model) openMenu(k menuKind) {
 	m.menu, m.menuSel, m.help = k, 0, false
 }
 
-// menuKey — клавиша при открытом меню. Буква варианта срабатывает
-// сразу (с Shift — в обратную сторону); Enter или пробел выбирают
-// подсвеченный вариант; Esc закрывает.
-// Меню совпадения вставки: r/s/k решают за все совпадения этой вставки
-// и закрывают меню; Esc/enter отменяют вставку.
+// menuKey — клавиша при открытом меню. Во всех меню ↑↓ двигают
+// подсветку, Enter или пробел выбирают подсвеченный вариант, буква
+// варианта срабатывает сразу (в сортировке с Shift — в обратную сторону),
+// Esc закрывает.
+// Меню совпадения вставки: выбор (r/s/k) решает за все совпадения этой
+// вставки и закрывает меню; Esc отменяет вставку совпавших.
 func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
-	if m.menu == menuCollide {
-		switch k {
-		case "r", "s", "k":
+	switch k {
+	case "up":
+		m.menuSel = max(m.menuSel-1, 0)
+		return m, nil
+	case "down":
+		m.menuSel = min(m.menuSel+1, len(m.menuItems())-1)
+		return m, nil
+	}
+	if m.menu == menuCollide || m.menu == menuCopyText {
+		if k == "enter" || k == "space" {
+			if items := m.menuItems(); m.menuSel >= 0 && m.menuSel < len(items) {
+				k = items[m.menuSel].key // подсвеченный вариант — как его буква
+			}
+		}
+		switch {
+		case m.menu == menuCollide && (k == "r" || k == "s" || k == "k"):
 			m.resolveCollide(k)
 			m.menu = menuNone
-		case "esc", "enter":
+		case m.menu == menuCopyText && (k == "n" || k == "p"):
+			m.copyTextChoice(k)
+			m.menu = menuNone
+		case k == "esc":
 			m.pendingCollide, m.pendingCut = nil, false
 			m.menu = menuNone
 		}
 		return m, nil
 	}
-	if m.menu == menuCopyText {
-		switch k {
-		case "n", "p":
-			m.copyTextChoice(k)
-			m.menu = menuNone
-		case "esc", "enter":
-			m.menu = menuNone
-		}
-		return m, nil
-	}
 	switch k {
-	case "up":
-		m.menuSel = max(m.menuSel-1, 0)
-	case "down":
-		m.menuSel = min(m.menuSel+1, len(m.menuItems())-1)
 	case "esc":
 		m.menu = menuNone
 	case "enter", "space", "shift+enter", "shift+space": // выбор — Enter или пробел; с Shift — обратный порядок
