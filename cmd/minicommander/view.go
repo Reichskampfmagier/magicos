@@ -319,7 +319,9 @@ func (m model) menuRow(st theme.Styles, w int, it menuOption, sel bool) string {
 // всей view (colWidths).
 func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 	e := m.view[i]
-	cursor := i == m.cursor
+	// Пока вводится поиск, курсор — в поле: строку списка не отмечаем,
+	// иначе кажется, что курсор в двух местах. ↓ возвращает его в список.
+	cursor := i == m.cursor && !m.filterInput
 	if m.renameInput && cursor {
 		// Переименование: в строке только имя — поле ввода с кареткой
 		// на месте ввода (←/→ двигают её).

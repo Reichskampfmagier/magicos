@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex'
+pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -13,6 +13,7 @@ depends=(
 	'pacman-contrib'                                              # powermenu: checkupdates
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'udisks2' 'util-linux'                                        # mnt
+	'btrfs-progs'                                                 # arkancrypt: btrfs внутри архива (mkfs.btrfs у udisks2)
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
 	'superfile'                                                   # проводник (win+e)
 	'xkeyboard-config'                                            # layouttool: список раскладок
@@ -42,7 +43,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -63,6 +64,7 @@ package() {
 	install -Dm755 "$srcdir/bin/defapp" "$pkgdir/usr/bin/defapp" # приложение по умолчанию для типа файла
 	install -Dm755 "$srcdir/bin/aliastool" "$pkgdir/usr/bin/aliastool" # алиасы шелла: блок-маркер в rc-файле
 	install -Dm755 "$srcdir/bin/minicommander" "$pkgdir/usr/bin/minicommander" # строчный проводник ex
+	install -Dm755 "$srcdir/bin/arkancrypt" "$pkgdir/usr/bin/arkancrypt" # зашифрованный архив: LUKS2 в файле через udisks2
 	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/magicos/ex.bash" # функция ex (строчный проводник)
 	install -Dm644 dist/bash/shellrc "$pkgdir/usr/share/magicos/shellrc" # оболочка MagicOS: подключает aliastool --ensure
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"

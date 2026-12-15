@@ -635,3 +635,21 @@ func TestViewBlockWidth(t *testing.T) {
 		}
 	}
 }
+
+// Пока фокус в поле поиска, строка списка не отмечена курсором; после ↓ —
+// отмечена.
+func TestViewNoCursorWhileFiltering(t *testing.T) {
+	m, _ := fixture(t)
+	m = press(m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	if !m.filterInput {
+		t.Fatal("ctrl+f не открыл поиск")
+	}
+	inv := "48;2;255;255;255"
+	if v := viewAt(t, m, 80, 18); strings.Contains(v, inv) {
+		t.Fatal("курсор в списке во время ввода поиска")
+	}
+	m = press(m, keyPress(tea.KeyDown))
+	if v := viewAt(t, m, 80, 18); !strings.Contains(v, inv) {
+		t.Fatal("после ↓ курсора в списке нет")
+	}
+}
