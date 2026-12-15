@@ -25,6 +25,8 @@ func main() {
 		cmd = args[0]
 	}
 	switch cmd {
+	case "":
+		runWindow(defaultPaths())
 	case "create":
 		runCreate(defaultPaths())
 	default:

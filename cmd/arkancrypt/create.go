@@ -339,7 +339,7 @@ func (m createModel) View() tea.View {
 	case m.working:
 		state, word = theme.Progress, "creating"
 	case m.done:
-		state, word = theme.Off, "closed"
+		state, word = theme.Off, "sealed"
 	}
 	glyph := st.Glyph(state)
 	if state == theme.Off {
@@ -356,7 +356,8 @@ func (m createModel) View() tea.View {
 				cur, l = st.Cursor.Render(theme.GlyphCursor)+" ", st.Selected
 			}
 			s := "  " + cur + l.Render(lipgloss.NewStyle().Width(10).Render(label))
-			// Ввод не отображается: только каретка в выбранном поле.
+			// Вместо знаков — точки, как у пароля системы; каретка — в выбранном поле.
+			s += fg(st.Gray[3], strings.Repeat("•", len(m.fields[i].text)))
 			if i == m.field && !m.working && m.auth == nil {
 				s += fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
 			}
@@ -392,8 +393,13 @@ func (m createModel) View() tea.View {
 		v.KeyboardEnhancements = theme.Keyboard
 		return v
 	}
-	bar, _ := theme.HintBar(m.hints(), w-2)
-	b.WriteString("  " + st.Hint.Render(bar))
+	// Подсказки — слева в нижней линии, как в окне архива.
+	bar, _ := theme.HintBar(m.hints(), max(w-4, 0))
+	left := st.FrameLine(1)
+	if bar != "" {
+		left += " " + st.Hint.Render(bar) + " "
+	}
+	b.WriteString(left + st.FrameLine(min(w, MaxW)-lipgloss.Width(left)))
 	b.WriteString(theme.Gap())
 	v := tea.NewView(b.String())
 	v.KeyboardEnhancements = theme.Keyboard // клавиши на любой раскладке
