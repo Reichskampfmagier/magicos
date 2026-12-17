@@ -46,7 +46,7 @@ func main() {
 	}
 }
 
-// WindowUnit — служба окна arkancrypt (ctrl+win+a): окно всегда одно.
+// WindowUnit — служба окна arkancrypt (win+shift+a): окно всегда одно.
 const WindowUnit = "magicos-arkancrypt.service"
 
 // toggle — окно открыто — закрыть (остановить его службу), нет — открыть.

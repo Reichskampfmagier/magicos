@@ -1,0 +1,11 @@
+# arkancrypt MagicOS: своё окно magicos-arkancrypt (служба magicos-arkancrypt), как по win+shift+a. Лаунчер
+# запускает его, только когда окна нет (id файла — app_id окна), поэтому --toggle здесь только открывает.
+[Desktop Entry]
+Type=Application
+Name=arkancrypt
+Comment=Encrypted archive: open, close, who holds files
+Keywords=archive;encrypted;vault;luks;depot;secret;архив;шифрование;сейф;депо;
+Exec=arkancrypt --toggle
+Terminal=false
+Categories=Utility;Security;
+X-MagicOS-Mode=full

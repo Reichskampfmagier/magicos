@@ -133,8 +133,9 @@ func newArchive(path string) (*os.File, error) {
 
 // lockState — блокировка действий, меняющих состояние: два экземпляра
 // arkancrypt не делают одно и то же одновременно. Снимается закрытием
-// файла (и сама — когда процесс умирает).
-func lockState(p paths) (*os.File, error) {
+// файла (и сама — когда процесс умирает). В файле — что делается
+// (what: opening, closing, creating): его читает peekLock.
+func lockState(p paths, what string) (*os.File, error) {
 	if err := os.MkdirAll(p.Runtime, 0o700); err != nil {
 		return nil, err
 	}
@@ -149,7 +150,29 @@ func lockState(p paths) (*os.File, error) {
 		}
 		return nil, err
 	}
+	f.Truncate(0)
+	f.WriteAt([]byte(what), 0)
 	return f, nil
+}
+
+// peekLock — что сейчас делает другой экземпляр (opening, closing,
+// creating); "" — никто ничего не делает.
+func peekLock(p paths) string {
+	f, err := os.Open(filepath.Join(p.Runtime, "lock"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB) == nil {
+		return "" // замок свободен
+	}
+	b := make([]byte, 16)
+	n, _ := f.ReadAt(b, 0)
+	switch w := string(b[:n]); w {
+	case "opening", "closing", "creating":
+		return w
+	}
+	return ""
 }
 
 // linkMount направляет $XDG_RUNTIME_DIR/arkancrypt/mnt на точку

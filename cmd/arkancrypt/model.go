@@ -22,14 +22,16 @@ import (
 const RefreshEvery = time.Second
 
 // runWindow — окно архива; window — в своём окне kitty (служба
-// magicos-arkancrypt, ctrl+win+a), а не в строках терминала.
+// magicos-arkancrypt, win+shift+a), а не в строках терминала.
 func runWindow(p paths, window bool) {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
 		fail(err)
 	}
 	defer conn.Close()
-	agent, err := polkit.New(conn, "/org/magicos/arkancrypt/polkit", actLoopSetup)
+	// Пароль системы: подключить файл как диск (открытие и создание) и права
+	// на новую файловую систему (создание).
+	agent, err := polkit.New(conn, "/org/magicos/arkancrypt/polkit", actLoopSetup, actTakeOwnership)
 	if err != nil {
 		fail(err)
 	}
@@ -56,6 +58,7 @@ type snapshot struct {
 	holders []holder
 	swaps   []string
 	ro      bool
+	doing   string // что делает другой экземпляр: opening, closing, creating (peekLock)
 }
 
 type (
@@ -76,8 +79,9 @@ type model struct {
 	agent *polkit.Agent
 
 	st       theme.Styles
-	window   bool // своё окно kitty: без отступа снизу
+	window   bool // своё окно kitty: рамка, постоянный размер
 	width    int
+	height   int
 	now      time.Time
 	ticking  bool
 	help     bool
@@ -86,11 +90,14 @@ type model struct {
 	snap   snapshot
 	loaded bool
 
-	asking bool // поле пароля архива
-	pass   secretField
-	picked time.Time
-	layout string
-	caps   bool
+	asking   bool // поле пароля архива
+	creating bool // поля нового архива: пароль и ещё раз
+	pass     secretField
+	repeat   secretField
+	field    int // при создании: 0 — пароль, 1 — ещё раз
+	picked   time.Time
+	layout   string
+	caps     bool
 
 	confirm bool      // вопрос «close?»
 	panicAt time.Time // вопрос «kill?»: когда нажали тревожную кнопку
@@ -102,7 +109,7 @@ type model struct {
 }
 
 func newModel(p paths, u udisks, agent *polkit.Agent) model {
-	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret()}
+	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret(), repeat: newSecret()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -130,6 +137,7 @@ func look(u udisks, p paths) snapshot {
 		sn.ro = readOnly(sn.s.Mount)
 	}
 	sn.swaps = plainSwap()
+	sn.doing = peekLock(p)
 	return sn
 }
 
@@ -146,7 +154,7 @@ func pollLayout() tea.Cmd {
 }
 
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
-func (m model) animate() bool { return m.working != "" || m.asking || m.auth != nil }
+func (m model) animate() bool { return m.working != "" || m.asking || m.creating || m.auth != nil }
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
 func (m *model) tick() tea.Cmd {
@@ -165,32 +173,38 @@ func (m model) view() (theme.State, string) {
 		return theme.Progress, m.working
 	case !m.loaded:
 		return theme.Inactive, "…"
+	case sn.doing != "":
+		return theme.Progress, sn.doing // другой экземпляр открывает или закрывает
 	case sn.err != nil:
 		return theme.Error, "error"
 	case sn.s.Other:
 		return theme.Error, "error"
 	case sn.s.Stage == stClosed && !sn.exists:
-		return theme.Error, "error"
+		return theme.Inactive, "no archive" // Enter или F в окне — создать
 	case sn.s.half():
 		return theme.Paused, "half open"
-	case sn.s.Stage == stClosed && sn.free < MinFree:
-		return theme.Paused, "low space"
 	case sn.s.Stage == stClosed:
-		return theme.Off, "sealed"
+		// Запечатан — зелёный: данные в безопасности. Мало места — оранжевой
+		// строкой предупреждения, слово то же.
+		return theme.Active, "sealed"
 	case sn.ro:
 		return theme.Error, "read-only"
 	case len(sn.holders) > 0:
 		return theme.Busy, "busy"
 	}
-	return theme.Active, "open"
+	return theme.Paused, "open" // открыт — оранжевый ровно: данные доступны
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return m.update(msg)
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 
 	case pulseMsg:
 		m.now = time.Time(msg)
@@ -208,13 +222,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.asking && m.snap.s.Stage >= stUnlocked {
 			m.dropPass() // открыли снаружи
 		}
+		if m.creating && m.snap.exists {
+			m.dropPass() // создали снаружи
+		}
 		return m, tea.Tick(RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{} })
 	case refreshMsg:
 		return m, m.refresh()
 
 	case layoutMsg:
 		m.layout = string(msg)
-		if m.asking {
+		if m.asking || m.creating {
 			return m, pollLayout()
 		}
 
@@ -259,6 +276,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !msg.closing && errors.Is(msg.err, errWrongPass) && m.snap.s.Stage == stClosed {
 				m.ask() // пароль не подошёл — поле снова ждёт
 			}
+		}
+		return m, tea.Batch(m.refresh(), m.tick())
+
+	case createdMsg:
+		m.working = ""
+		if m.auth != nil {
+			m.dropAuth()
+		}
+		m.status, m.statusS = "created", theme.Inactive
+		switch {
+		case errors.Is(msg.err, errExists):
+			m.statusS, m.status = theme.Error, "archive already exists"
+		case msg.err != nil:
+			m.statusS, m.status = theme.Error, describe(msg.err)
+		case msg.depot != nil:
+			m.statusS, m.status = theme.Paused, msg.depot.Error()
 		}
 		return m, tea.Batch(m.refresh(), m.tick())
 
@@ -307,6 +340,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.asking {
 		return m.passKey(msg, k)
 	}
+	if m.creating {
+		return m.createKey(msg, k)
+	}
 	if !m.panicAt.IsZero() {
 		m.panicAt = time.Time{} // любая клавиша, кроме Enter, только снимает вопрос
 		if k == "enter" {
@@ -329,21 +365,39 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.exit()
 	case "h":
 		m.help = true
-	case "enter":
-		switch m.snap.s.Stage {
-		case stClosed, stLoop:
-			if m.loaded && m.snap.exists && !m.snap.s.Other {
-				m.status = ""
-				m.ask()
-				return m, tea.Batch(m.tick(), func() tea.Msg { return layoutMsg(swayLayout()) })
+	case "f":
+		// F — открыть или закрыть: закрыт — как Enter; открыт или открыт
+		// наполовину — вопрос «close?» (довести открытие — Enter).
+		if m.snap.s.Stage != stClosed {
+			if !m.snap.s.Other {
+				m.confirm, m.status = true, ""
 			}
-		case stUnlocked:
-			return m.start(false) // расшифрован — пароль не нужен
+			return m, nil
 		}
-	case "c":
-		if m.snap.s.Stage != stClosed && !m.snap.s.Other {
-			m.confirm, m.status = true, ""
+		return m.openKey()
+	case "enter":
+		return m.openKey()
+	}
+	return m, nil
+}
+
+// openKey — Enter (и F на закрытом): архива нет — поля нового, закрыт —
+// поле пароля, расшифрован — довести открытие без пароля.
+func (m model) openKey() (tea.Model, tea.Cmd) {
+	switch m.snap.s.Stage {
+	case stClosed, stLoop:
+		if m.loaded && m.snap.s.Stage == stClosed && !m.snap.exists && m.snap.err == nil {
+			m.status = ""
+			m.creating, m.field, m.picked = true, 0, time.Now()
+			return m, tea.Batch(m.tick(), func() tea.Msg { return layoutMsg(swayLayout()) })
 		}
+		if m.loaded && m.snap.exists && !m.snap.s.Other {
+			m.status = ""
+			m.ask()
+			return m, tea.Batch(m.tick(), func() tea.Msg { return layoutMsg(swayLayout()) })
+		}
+	case stUnlocked:
+		return m.start(false) // расшифрован — пароль не нужен
 	}
 	return m, nil
 }
@@ -386,8 +440,87 @@ func (m *model) ask() {
 }
 
 func (m *model) dropPass() {
-	m.asking = false
+	m.asking, m.creating = false, false
 	m.pass.wipe()
+	m.repeat.wipe()
+}
+
+// createKey — клавиша в полях нового архива: буквы — в поле, Enter на
+// первом — ко второму, на втором — создать, если пароли совпали.
+func (m model) createKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
+	f := &m.pass
+	if m.field == 1 {
+		f = &m.repeat
+	}
+	pick := func(i int) {
+		if m.field != i {
+			m.field, m.picked = i, time.Now()
+		}
+	}
+	switch k {
+	case "esc", "ctrl+c":
+		m.dropPass()
+		return m, nil
+	case "up", "shift+tab":
+		pick(0)
+		return m, nil
+	case "down", "tab":
+		pick(1)
+		return m, nil
+	case "enter":
+		if len(f.text) == 0 {
+			return m, nil
+		}
+		if m.field == 0 {
+			pick(1)
+			return m, nil
+		}
+		if !equalRunes(m.pass.text, m.repeat.text) {
+			m.pass.wipe()
+			m.repeat.wipe()
+			pick(0)
+			m.statusS, m.status = theme.Error, "passwords differ"
+			return m, nil
+		}
+		return m.startCreate()
+	}
+	if text, ok := theme.EditText(msg, f.text, PassLimit); ok {
+		f.text = text
+		if m.statusS == theme.Error {
+			m.status = ""
+		}
+	}
+	return m, nil
+}
+
+// startCreate — создать архив в фоне, под блокировкой. Пароль затирается
+// сразу после вызова.
+func (m model) startCreate() (tea.Model, tea.Cmd) {
+	pass := m.pass.bytes()
+	m.dropPass()
+	m.status = ""
+	m.working = "creating"
+	u, p, agent := m.u, m.p, m.agent
+	run := func() tea.Msg {
+		defer clear(pass)
+		lock, err := lockState(p, "creating")
+		if err != nil {
+			return createdMsg{err: err}
+		}
+		defer lock.Close()
+		do := func() error { return createArchive(u, p, pass) }
+		if agent != nil {
+			err = agent.With(do)
+		} else {
+			err = do()
+		}
+		msg := createdMsg{err: err}
+		if err == nil {
+			msg.depot = linkDepot(p)
+		}
+		return msg
+	}
+	return m, tea.Batch(run, m.tick())
 }
 
 // passKey — клавиша в поле пароля архива: буквы — в поле, Enter —
@@ -425,10 +558,10 @@ func (m model) start(closing bool) (tea.Model, tea.Cmd) {
 	if closing {
 		m.working = "closing"
 	}
-	u, p, agent := m.u, m.p, m.agent
+	u, p, agent, what := m.u, m.p, m.agent, m.working
 	run := func() tea.Msg {
 		defer clear(pass)
-		lock, err := lockState(p)
+		lock, err := lockState(p, what)
 		if err != nil {
 			return doneMsg{closing: closing, err: err}
 		}

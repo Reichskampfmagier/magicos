@@ -27,7 +27,7 @@ func runCreate(p paths) {
 	if p.exists() {
 		fail(errors.New("archive already exists · " + tilde(p, p.Archive())))
 	}
-	lock, err := lockState(p)
+	lock, err := lockState(p, "creating")
 	if err != nil {
 		fail(err)
 	}
@@ -339,12 +339,9 @@ func (m createModel) View() tea.View {
 	case m.working:
 		state, word = theme.Progress, "creating"
 	case m.done:
-		state, word = theme.Off, "sealed"
+		state, word = theme.Active, "sealed" // запечатан — зелёный, как в окне
 	}
 	glyph := st.Glyph(state)
-	if state == theme.Off {
-		glyph = fg(st.Color(state), theme.GlyphOff)
-	}
 	lines = append(lines, "  "+glyph+" "+st.Selected.Render("arkancrypt")+"  "+
 		fg(st.Color(state), word)+st.Dim.Render("  1 TB sparse · "+tilde(m.p, m.p.Data)))
 

@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Тревожная кнопка (win+shift+a, arkancrypt panic):
+// Тревожная кнопка (ctrl+win+a, arkancrypt panic):
 //  1. файлы никто не держит — архив закрывается сразу, без вопроса;
 //  2. держат — окно arkancrypt со списком и вопросом «kill?»;
 //  3. второе нажатие не раньше чем через PanicGap — держателям SIGTERM,
@@ -107,7 +107,7 @@ func runPanic(p paths) {
 	}
 	if s.Stage != stMounted || len(holders(s.Mount)) == 0 {
 		// Никто не держит — закрыть сразу.
-		lock, err := lockState(p)
+		lock, err := lockState(p, "closing")
 		if err == nil {
 			_, err = u.close(p)
 			lock.Close()
@@ -139,7 +139,7 @@ func popPanic(p paths) error {
 // panicFirst — первое нажатие в окне: никто не держит — закрыть, держат —
 // вопрос «kill?».
 func panicFirst(u udisks, p paths) tea.Msg {
-	lock, err := lockState(p)
+	lock, err := lockState(p, "closing")
 	if err != nil {
 		return doneMsg{closing: true, err: err}
 	}
@@ -166,7 +166,7 @@ func panicFirst(u udisks, p paths) tea.Msg {
 // killAndClose — убить держателей и закрыть архив. soft — сначала SIGTERM
 // и TermWait на то, чтобы выйти самим.
 func killAndClose(u udisks, p paths, soft bool) tea.Msg {
-	lock, err := lockState(p)
+	lock, err := lockState(p, "closing")
 	if err != nil {
 		return doneMsg{closing: true, err: err}
 	}

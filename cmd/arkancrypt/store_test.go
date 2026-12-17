@@ -62,15 +62,15 @@ func TestNewArchiveRefusesExisting(t *testing.T) {
 
 func TestLockState(t *testing.T) {
 	p := testPaths(t)
-	a, err := lockState(p)
+	a, err := lockState(p, "opening")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lockState(p); err == nil {
+	if _, err := lockState(p, "opening"); err == nil {
 		t.Fatal("second lock succeeded")
 	}
 	a.Close()
-	b, err := lockState(p)
+	b, err := lockState(p, "opening")
 	if err != nil {
 		t.Fatalf("lock after release: %v", err)
 	}

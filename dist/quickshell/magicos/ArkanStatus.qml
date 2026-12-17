@@ -99,9 +99,6 @@ Scope {
 	function esc(s) {
 		return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;")
 	}
-	function sp(n) {
-		return "&nbsp;".repeat(n)
-	}
 	function paint(c, s) {
 		return "<font color=\"" + c + "\">" + esc(s) + "</font>"
 	}
@@ -113,57 +110,56 @@ Scope {
 			return Theme.gray1
 		return Theme[d.state] || Theme.gray2
 	}
-	readonly property var rows: {
+	// Строка — части {t: текст, c: цвет}: из них и разметка, и длина в знаках.
+	function part(t, c) {
+		return { t: t, c: c }
+	}
+	readonly property var lines: {
 		const d = ark.data
-		const out = []
-		if (!d) {
-			out.push(sp(2) + paint(Theme.gray1, "…"))
-			return out
-		}
-		out.push(sp(2) + paint(Theme.gray1, "status: ") + paint(ark.stateColor, d.glyph + " " + d.word))
-		out.push(sp(2) + paint(Theme.gray1, "data ") + paint(Theme.gray3, d.data)
-			+ paint(Theme.gray1, " · home free ") + paint(Theme.gray3, d.free))
+		if (!d)
+			return [[part(" …", Theme.gray1)]]
+		const out = [
+			[part(" status: ", Theme.gray1), part(d.glyph + " " + d.word, ark.stateColor)],
+			[part(" data ", Theme.gray1), part(d.data, Theme.gray3), part(" · home free ", Theme.gray1), part(d.free, Theme.gray3)]
+		]
 		for (const h of d.holders || []) {
 			const cut = h.indexOf(" ") // имя процесса — фиолетовым
-			out.push(sp(4) + paint(Theme.busy, Theme.glyphBusy + " " + h.slice(0, cut)) + paint(Theme.gray3, h.slice(cut)))
+			out.push([part("   " + Theme.glyphBusy + " " + h.slice(0, cut), Theme.busy), part(h.slice(cut), Theme.gray3)])
 		}
 		if (d.more > 0)
-			out.push(sp(4) + paint(Theme.gray1, "+" + d.more + " more"))
+			out.push([part("   +" + d.more + " more", Theme.gray1)])
 		for (const e of d.errors || [])
-			out.push(sp(2) + paint(Theme.error, Theme.glyphError + " " + e))
-		if (d.note)
-			out.push(sp(2) + paint(Theme.gray1, d.note))
+			out.push([part(" " + Theme.glyphError + " " + e, Theme.error)])
 		for (const w of d.warnings || [])
-			out.push(sp(2) + paint(Theme.paused, Theme.glyphCheck + " " + w))
+			out.push([part(" " + Theme.glyphCheck + " " + w, Theme.paused)])
 		return out
 	}
-	// Ширина в знаках: по самой длинной строке, 40–72, как окно arkancrypt.
+	// Ширина текста в знаках: по самой длинной строке, не шире 70.
 	readonly property int cols: {
 		let n = 0
-		const d = ark.data
-		if (d) {
-			const plain = [
-				"  status: " + d.glyph + " " + d.word,
-				"  data " + d.data + " · home free " + d.free,
-				"  " + (d.note || "")
-			]
-			for (const h of d.holders || []) plain.push("    ◉ " + h)
-			for (const e of d.errors || []) plain.push("  ! " + e)
-			for (const w of d.warnings || []) plain.push("  ▲ " + w)
-			for (const s of plain) n = Math.max(n, s.length)
+		for (const r of ark.lines) {
+			let k = 0
+			for (const p of r) k += p.t.length
+			n = Math.max(n, k)
 		}
-		return Math.min(Math.max(n + 2, 40), 72)
+		return Math.min(n + 1, 70)
 	}
 
+	// Рамка — прямоугольником, а не знаками «│»: в Qt строки стоят с
+	// промежутком, и линия из знаков рвётся. Название — в верхней линии.
+	// Справа — квадрат под значок состояния на всю высоту текста; пока в
+	// нём крупный глиф состояния (будет свой рисунок).
 	PanelWindow {
 		id: win
 		screen: Quickshell.screens.find(s => s.name === ark.screenName) || Quickshell.screens[0]
 		visible: ark.open
 		color: "transparent"
 		anchors { top: true; right: true }
-		margins { top: box.lh; right: box.cw * 2 }
+		margins { top: Math.round(box.lh / 2); right: box.cw * 2 }
+		// Окно выше рамки на полстроки: название стоит на верхней линии и
+		// выступает над ней — за краем окна-слоя его бы обрезало.
 		implicitWidth: box.width
-		implicitHeight: box.height
+		implicitHeight: box.y + box.height
 		exclusionMode: ExclusionMode.Ignore
 		WlrLayershell.layer: WlrLayer.Overlay
 		WlrLayershell.keyboardFocus: ark.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -175,9 +171,14 @@ Scope {
 			id: box
 			readonly property real cw: metrics.advanceWidth
 			readonly property real lh: metrics.height
+			readonly property real bw: Math.max(1, Math.round(lh / 20)) // толщина линии
+			readonly property real pad: Math.round(lh / 2)               // от линии до текста
 			color: Theme.bg
-			width: ark.cols * cw
-			height: (ark.rows.length + 2) * lh
+			border.color: Theme.line
+			border.width: bw
+			y: Math.ceil(lh / 2)
+			width: body.width + 2 * pad
+			height: body.height + 2 * pad
 
 			TextMetrics {
 				id: metrics
@@ -196,26 +197,52 @@ Scope {
 					ark.hide() // отпустили win
 			}
 
-			Column {
-				Text { // верхняя линия с названием
+			// Название — поверх верхней линии, на чёрном.
+			Rectangle {
+				x: box.cw * 1.5
+				y: Math.round((box.bw - box.lh) / 2)
+				width: title.width
+				height: box.lh
+				color: Theme.bg
+				Text {
+					id: title
 					font: metrics.font
-					textFormat: Text.StyledText
-					text: ark.paint(Theme.line, "─ ") + ark.paint(Theme.gray3, "arkancrypt")
-						+ ark.paint(Theme.line, " " + "─".repeat(Math.max(ark.cols - 13, 0)))
+					color: Theme.gray3
+					text: " arkancrypt "
 				}
-				Repeater {
-					model: ark.rows
-					Text {
-						required property string modelData
-						font: metrics.font
-						textFormat: Text.StyledText
-						text: modelData
+			}
+
+			Row {
+				id: body
+				x: box.pad
+				y: box.pad
+				Column {
+					id: col
+					width: ark.cols * box.cw
+					Repeater {
+						model: ark.lines
+						Text {
+							required property var modelData
+							font: metrics.font
+							textFormat: Text.StyledText
+							text: {
+								let h = ""
+								for (const p of modelData) h += ark.paint(p.c, p.t)
+								return h
+							}
+						}
 					}
 				}
-				Text { // нижняя линия
-					font: metrics.font
-					color: Theme.line
-					text: "─".repeat(ark.cols)
+				Item { // квадрат значка: сторона — высота текста
+					width: Math.max(col.height, 2 * box.lh)
+					height: width
+					Text {
+						anchors.centerIn: parent
+						font.family: "monospace"
+						font.pixelSize: Math.round(parent.height * 0.8)
+						color: ark.stateColor
+						text: ark.data ? ark.data.glyph : ""
+					}
 				}
 			}
 		}

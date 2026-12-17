@@ -1,11 +1,11 @@
-# Окно arkancrypt MagicOS: терминал 72×20 с окном архива. Ширина — как у самого окна (MaxW в cmd/arkancrypt),
-# высота — чтобы влезли пять держателей файлов, предупреждения и поле пароля. Открывает и закрывает его
-# arkancrypt --toggle (ctrl+win+a), тревожная кнопка (arkancrypt panic) — только открывает. Окно одно: если оно
-# уже открыто, повторный запуск ничего не делает. Плавающим и по центру экрана его делает правило sway
+# Окно arkancrypt MagicOS: терминал 74×12 с окном архива (WindowCols, WindowRows в cmd/arkancrypt; проверяет
+# TestWindowFits): текст слева, квадрат под значок справа на всю высоту. Открывает и закрывает его arkancrypt --toggle
+# (win+shift+a), тревожная кнопка (arkancrypt panic, ctrl+win+a) и лаунчер — только открывают. Окно одно: если
+# оно уже открыто, повторный запуск ничего не делает. Плавающим и по центру экрана его делает правило sway
 # (/etc/sway/config.d/50-magicos-arkancrypt.conf).
 [Unit]
 Description=MagicOS arkancrypt window
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/kitty --class magicos-arkancrypt -o remember_window_size=no -o initial_window_width=72c -o initial_window_height=20c /usr/bin/arkancrypt --window
+ExecStart=/usr/bin/kitty --class magicos-arkancrypt -o remember_window_size=no -o initial_window_width=74c -o initial_window_height=12c /usr/bin/arkancrypt --window

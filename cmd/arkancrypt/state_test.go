@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,12 +166,11 @@ func TestFreeSpace(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
 	m.snap = snapshot{exists: true, free: MinFree - 1}
-	if st, w := m.view(); st != theme.Paused || w != "low space" {
+	if st, w := m.view(); st != theme.Active || w != "sealed" {
 		t.Errorf("closed & low: %v %q", st, w)
 	}
-	m.snap.free = MinFree
-	if st, _ := m.view(); st != theme.Off {
-		t.Errorf("closed & enough: %v", st)
+	if _, warns := m.snap.notes(); len(warns) != 1 {
+		t.Errorf("low space must warn: %q", warns)
 	}
 }
 
@@ -184,15 +184,15 @@ func TestCloseConfirm(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
 	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}}
-	m = key(m, 'c', "c")
+	m = key(m, 'f', "f")
 	if !m.confirm {
-		t.Fatal("c did not ask close?")
+		t.Fatal("f did not ask close?")
 	}
-	m = key(m, 'c', "c")
+	m = key(m, 'f', "f")
 	if m.confirm || m.working != "" {
-		t.Fatal("second c must only drop the question")
+		t.Fatal("second f must only drop the question")
 	}
-	m = key(m, 'c', "c")
+	m = key(m, 'f', "f")
 	m = key(m, tea.KeyEscape, "")
 	if m.confirm || m.quit {
 		t.Fatal("esc must only drop the question")
@@ -209,12 +209,12 @@ func TestPasswordField(t *testing.T) {
 		t.Fatal("enter did not ask password")
 	}
 	m = key(m, 'q', "q")
-	m = key(m, 'c', "c")
-	if m.quit || m.confirm || string(m.pass.text) != "qc" {
+	m = key(m, 'f', "f")
+	if m.quit || m.confirm || string(m.pass.text) != "qf" {
 		t.Fatalf("letters are not text: quit=%v %q", m.quit, string(m.pass.text))
 	}
 	// Ввод не отображается.
-	if out := ansi.Strip(m.View().Content); strings.Contains(out, "qc") {
+	if out := ansi.Strip(m.View().Content); strings.Contains(out, "qf") {
 		t.Error("password shown")
 	}
 	m = key(m, tea.KeyEscape, "")
@@ -264,7 +264,49 @@ func TestStatusJSON(t *testing.T) {
 	if len(out.Warnings) != 2 || out.Data != "3.2 GB" {
 		t.Errorf("warnings %q data %q", out.Warnings, out.Data)
 	}
-	if out := statusOf(p, snapshot{exists: true, free: MinFree}); out.State != "off" || out.Word != "sealed" {
+	if out := statusOf(p, snapshot{exists: true, free: MinFree}); out.State != "active" || out.Word != "sealed" {
 		t.Errorf("sealed: %+v", out)
+	}
+}
+
+// Окно постоянного размера: строки во всю ширину, рамка замкнута при
+// любом содержимом; служба запускает окно этого размера.
+func TestWindowFits(t *testing.T) {
+	m := newModel(testPaths(t), udisks{}, nil)
+	m.loaded, m.window = true, true
+	m.width, m.height = WindowCols, WindowRows
+	many := make([]holder, 9)
+	for i := range many {
+		many[i] = holder{PID: 40 + i, Name: "vim", File: "/m/depot/notes.txt"}
+	}
+	for _, sn := range []snapshot{
+		{exists: true, free: MinFree},
+		{exists: false, free: MinFree},
+		{exists: true, free: MinFree, s: archState{Stage: stMounted, Mount: "/m"},
+			holders: many, swaps: []string{"/dev/sda2", "/dev/sdb2"}},
+	} {
+		m.snap = sn
+		for _, mm := range []model{m, key(m, tea.KeyEnter, "")} {
+			mm.status = "files in use"
+			lines := strings.Split(mm.View().Content, "\n")
+			if len(lines) != WindowRows {
+				t.Errorf("%d rows, want %d", len(lines), WindowRows)
+			}
+			for _, l := range lines {
+				if w := ansi.StringWidth(l); w != WindowCols {
+					t.Errorf("line %d wide, want %d: %q", w, WindowCols, ansi.Strip(l))
+				}
+			}
+		}
+	}
+	b, err := os.ReadFile("../../dist/systemd/user/" + WindowUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{fmt.Sprintf("initial_window_width=%dc", WindowCols),
+		fmt.Sprintf("initial_window_height=%dc", WindowRows), "--class " + AppID} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s lacks %q", WindowUnit, want)
+		}
 	}
 }

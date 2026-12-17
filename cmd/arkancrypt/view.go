@@ -12,7 +12,7 @@ import (
 	"magicos/internal/theme"
 )
 
-// Окно — строчное, как minicommander: линия сверху, линия снизу, боков нет.
+// Строчная версия — как minicommander: линия сверху, линия снизу, боков нет.
 // Подсказки — слева в нижней линии, сообщение — справа в ней же:
 //
 //	─ arkancrypt ─────────────────────────────────────────
@@ -21,20 +21,31 @@ import (
 //	                                                ▀███▀
 //	    ◉ vim 4123  ~/Depot/notes.txt
 //	  ▲ unencrypted swap · /dev/sda2
-//	  password  ••••▏                    Russian  ○ caps
 //	─ enter open · c close · q quit ── wrong password ─
+//
+// Оконная (--window) — в рамке со всех сторон, постоянного размера (window.go).
 
 const (
-	MaxW       = 72 // окно не шире
+	MaxW       = 72 // строчная версия не шире
 	MaxHolders = 5  // больше строк держателей не показываем: «+N more»
 )
 
 func (m model) View() tea.View {
-	if m.quit {
-		v := tea.NewView("")
-		v.KeyboardEnhancements = theme.Keyboard
-		return v
+	var v tea.View
+	switch {
+	case m.quit:
+		v = tea.NewView("")
+	case m.window:
+		v = tea.NewView(m.windowView())
+	default:
+		v = tea.NewView(m.inlineView())
 	}
+	v.AltScreen = m.window // окно — целиком наше
+	v.KeyboardEnhancements = theme.Keyboard
+	return v
+}
+
+func (m model) inlineView() string {
 	st := m.st.Pulse(m.now)
 	w := MaxW
 	if m.width > 0 {
@@ -44,12 +55,8 @@ func (m model) View() tea.View {
 	// Сообщение — справа в нижней линии, подсказкам — остальное место.
 	tail, tailW := "", 0
 	if m.status != "" {
-		c := st.Gray[2]
-		if m.statusS != theme.Inactive {
-			c = st.Color(m.statusS)
-		}
 		msg := ansi.Truncate(m.status, max(w/2, 1), "…")
-		tail = " " + fg(c, msg) + " " + st.FrameLine(1)
+		tail = " " + fg(m.statusColor(st), msg) + " " + st.FrameLine(1)
 		tailW = lipgloss.Width(msg) + 3
 	}
 	hints := m.hints()
@@ -73,27 +80,26 @@ func (m model) View() tea.View {
 		left += " " + st.Hint.Render(bar) + " "
 	}
 	b.WriteString(left + st.FrameLine(w-lipgloss.Width(left)-tailW) + tail)
-	if !m.window {
-		b.WriteString(theme.Gap()) // в своём окне отступ снизу не нужен: высота окна задана
+	b.WriteString(theme.Gap())
+	return b.String()
+}
+
+func (m model) statusColor(st theme.Styles) color.Color {
+	if m.statusS == theme.Inactive {
+		return st.Gray[2]
 	}
-	v := tea.NewView(b.String())
-	v.KeyboardEnhancements = theme.Keyboard
-	return v
+	return st.Color(m.statusS)
 }
 
 func fg(c color.Color, s string) string { return lipgloss.NewStyle().Foreground(c).Render(s) }
 
-// rows — строки между линиями.
-func (m model) rows(st theme.Styles, w int) []string {
+// parts — содержимое без раскладки по ширине: head — строки слева от
+// крупного значка (состояние, место, пустая), rest — держатели, ошибки,
+// предупреждения, fields — есть ли поля пароля (они тянутся по ширине).
+func (m model) parts(st theme.Styles) (head, rest []string, fields bool) {
 	sn := m.snap
 	state, word := m.view()
-	c := st.Color(state)
-	if state == theme.Inactive {
-		c = st.Gray[2]
-	}
-
-	// Слева — состояние и место, справа — крупный значок состояния.
-	first := "  " + st.Dim.Render("status: ") + fg(c, theme.Glyph(state)+" "+word)
+	first := "  " + st.Dim.Render("status: ") + fg(m.stateColor(st, state), theme.Glyph(state)+" "+word)
 	if m.confirm {
 		first += "  " + m.st.Chip(theme.Progress, "close?")
 	}
@@ -104,66 +110,104 @@ func (m model) rows(st theme.Styles, w int) []string {
 	if sn.hasUsed {
 		data = humanSize(sn.used)
 	}
-	left := []string{
+	head = []string{
 		first,
 		"  " + st.Dim.Render("data ") + st.Row.Render(data) + st.Dim.Render(" · home free ") + st.Row.Render(humanSize(sn.free)),
 		"",
 	}
-	// Значок — только если влезает рядом с самой длинной строкой.
-	room := w
-	for _, l := range left {
-		room = min(room, w-lipgloss.Width(l)-theme.BigGlyphW-1)
+
+	rest = append(m.holderLines(st, MaxHolders+1), m.noteLines(st)...)
+	return head, rest, m.asking || m.creating
+}
+
+// holderLines — кто держит файлы, не больше n строк: не влезают все —
+// последняя строка «+N more».
+func (m model) holderLines(st theme.Styles, n int) []string {
+	hs := m.snap.holders
+	var out []string
+	for i, h := range hs {
+		if len(out) == n-1 && len(hs) > n {
+			out = append(out, "    "+st.Dim.Render(fmt.Sprintf("+%d more", len(hs)-i)))
+			break
+		}
+		if len(out) == n {
+			break
+		}
+		out = append(out, "    "+fg(st.Color(theme.Busy), theme.GlyphBusy+" "+h.Name)+
+			st.Dim.Render(fmt.Sprintf(" %d  ", h.PID))+st.Row.Render(shortFile(m.snap.s.Mount, h.File)))
 	}
-	big := theme.BigGlyph(theme.Glyph(state))
+	return out
+}
+
+// noteLines — ошибки и предупреждения словом.
+func (m model) noteLines(st theme.Styles) []string {
+	if !m.loaded {
+		return nil
+	}
+	var out []string
+	errs, warns := m.snap.notes()
+	for _, e := range errs {
+		out = append(out, "  "+st.Error.Render(theme.GlyphError+" "+e))
+	}
+	for _, w := range warns {
+		out = append(out, "  "+fg(st.Color(theme.Paused), theme.GlyphCheck+" "+w))
+	}
+	return out
+}
+
+func (m model) stateColor(st theme.Styles, state theme.State) color.Color {
+	if state == theme.Inactive {
+		return st.Gray[2]
+	}
+	return st.Color(state)
+}
+
+// rows — строки шириной w: слева — head, справа от них — крупный значок
+// состояния (если влезает), ниже — остальное и поля пароля.
+func (m model) rows(st theme.Styles, w int) []string {
+	head, rest, fields := m.parts(st)
+	state, _ := m.view()
+	c := m.stateColor(st, state)
+	gw := theme.BigGlyphW
+	glyph := w-maxWidth(head)-gw-1 >= 2 // значок — только если влезает рядом с самой длинной строкой
+
+	// Поля не заходят под значок; раскладка и Caps Lock — над полями справа,
+	// а если сразу над ними нижняя строка значка — в ней, слева от значка.
+	fieldW := w
+	if glyph {
+		fieldW = w - gw - 2
+	}
+	keys := ""
+	if fields {
+		keys = m.keysLine(st, fieldW)
+		if glyph && len(rest) == 0 {
+			head[2], keys = keys, ""
+		}
+	}
+
 	var rows []string
-	for i, l := range left {
-		if room < 2 {
+	big := theme.BigGlyph(theme.Glyph(state))
+	for i, l := range head {
+		if !glyph {
 			if l != "" {
 				rows = append(rows, l)
 			}
 			continue
 		}
-		rows = append(rows, l+strings.Repeat(" ", w-lipgloss.Width(l)-theme.BigGlyphW-1)+fg(c, big[i]))
+		rows = append(rows, l+strings.Repeat(" ", max(w-lipgloss.Width(l)-gw-1, 0))+fg(c, big[i]))
 	}
-
-	// Кто держит файлы.
-	for i, h := range sn.holders {
-		if i == MaxHolders {
-			rows = append(rows, "    "+st.Dim.Render(fmt.Sprintf("+%d more", len(sn.holders)-i)))
-			break
-		}
-		rows = append(rows, "    "+fg(st.Color(theme.Busy), theme.GlyphBusy+" "+h.Name)+
-			st.Dim.Render(fmt.Sprintf(" %d  ", h.PID))+st.Row.Render(shortFile(sn.s.Mount, h.File)))
+	rows = append(rows, rest...)
+	if keys != "" {
+		rows = append(rows, keys)
 	}
-
-	// Ошибки и предупреждения словом.
-	if m.loaded {
-		errs, warns, note := sn.notes()
-		for _, e := range errs {
-			rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" "+e))
-		}
-		if note != "" {
-			rows = append(rows, "  "+st.Dim.Render(note))
-		}
-		for _, w := range warns {
-			rows = append(rows, "  "+fg(st.Color(theme.Paused), theme.GlyphCheck+" "+w))
-		}
-	}
-
 	if m.asking {
-		// Поле не заходит под значок; раскладка и Caps Lock — над полем справа,
-		// а если сразу над полем нижняя строка значка — в ней, слева от значка.
-		fieldW := w
-		if room >= 2 {
-			fieldW = w - theme.BigGlyphW - 2
-		}
-		keys := m.keysLine(st, fieldW)
-		if room >= 2 && len(rows) == 3 {
-			rows[2] = keys + strings.Repeat(" ", w-fieldW-theme.BigGlyphW-1) + fg(c, big[2])
-		} else {
-			rows = append(rows, keys)
-		}
-		rows = append(rows, m.passLine(st, fieldW))
+		rows = append(rows, m.secretLine(st, "password", m.pass, true, fieldW))
+	}
+	if m.creating {
+		rows = append(rows,
+			m.secretLine(st, "password", m.pass, m.field == 0, fieldW),
+			m.secretLine(st, "repeat", m.repeat, m.field == 1, fieldW),
+			"  "+st.Dim.Render(createNote))
 	}
 	if m.auth != nil {
 		rows = append(rows, m.authLine(st))
@@ -171,12 +215,31 @@ func (m model) rows(st theme.Styles, w int) []string {
 	return rows
 }
 
-// passLine — поле пароля архива шириной w: вместо знаков — точки, как у
-// пароля системы. Длинный пароль — последние точки, каретка всегда видна.
-func (m model) passLine(st theme.Styles, w int) string {
-	label := "  " + st.Selected.Render("password  ")
-	n := min(len(m.pass.text), max(w-lipgloss.Width(label)-1, 0))
-	return label + fg(st.Gray[3], strings.Repeat("•", n)) + fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
+// createNote — под полями создания: ключа восстановления пока нет.
+const createNote = "no recovery key · forgotten password = lost data"
+
+func maxWidth(ls []string) int {
+	n := 0
+	for _, l := range ls {
+		n = max(n, lipgloss.Width(l))
+	}
+	return n
+}
+
+// secretLine — поле пароля шириной w: вместо знаков — точки, как у пароля
+// системы. Длинный пароль — последние точки; каретка — в выбранном поле.
+func (m model) secretLine(st theme.Styles, label string, f secretField, cur bool, w int) string {
+	ls := st.Row
+	if cur {
+		ls = st.Selected
+	}
+	l := "  " + ls.Render(fmt.Sprintf("%-10s", label))
+	n := min(len(f.text), max(w-lipgloss.Width(l)-1, 0))
+	l += fg(st.Gray[3], strings.Repeat("•", n))
+	if cur {
+		l += fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
+	}
+	return l
 }
 
 // keysLine — раскладка и Caps Lock, прижатые вправо в ширине w: пароль,
@@ -217,18 +280,15 @@ func shortFile(mount, f string) string {
 	return f
 }
 
-// notes — что сказать словом о снимке: ошибки (коралловым), пояснение
-// (серым) и предупреждения (оранжевым). Одно и то же в окне и в окошке Win+A.
-func (sn snapshot) notes() (errs, warns []string, note string) {
+// notes — что сказать словом о снимке: ошибки (коралловым) и предупреждения
+// (оранжевым). Одно и то же в окне и в окошке Win+A, поэтому без клавиш:
+// в окошке они не работают, в окне они — в подсказках.
+func (sn snapshot) notes() (errs, warns []string) {
 	switch {
 	case sn.err != nil:
 		errs = append(errs, "udisks2 · "+firstLine(sn.err.Error()))
 	case sn.s.Other:
 		errs = append(errs, errOtherUser.Error())
-	case sn.s.Stage == stClosed && !sn.exists:
-		errs = append(errs, "no archive · arkancrypt create")
-	case sn.s.half():
-		note = "interrupted · enter finish opening · c close"
 	case sn.ro:
 		errs = append(errs, "read-only · close, free space, open again")
 	}
@@ -238,7 +298,7 @@ func (sn snapshot) notes() (errs, warns []string, note string) {
 	for _, s := range sn.swaps {
 		warns = append(warns, "unencrypted swap · "+s)
 	}
-	return errs, warns, note
+	return errs, warns
 }
 
 func (m model) hints() []theme.KeyHint {
@@ -250,21 +310,27 @@ func (m model) hints() []theme.KeyHint {
 		return nil
 	case m.asking:
 		return []theme.KeyHint{h("enter", "open"), h("esc", "cancel")}
+	case m.creating && m.field == 0:
+		return []theme.KeyHint{h("enter", "next"), h("↑↓", "field"), h("esc", "cancel")}
+	case m.creating:
+		return []theme.KeyHint{h("enter", "create"), h("↑↓", "field"), h("esc", "cancel")}
 	case m.confirm:
 		return []theme.KeyHint{h("enter", "close"), h("esc", "keep open")}
 	case !m.panicAt.IsZero():
-		return []theme.KeyHint{h("enter", "kill now"), h("win+shift+a", "kill"), h("esc", "cancel")}
+		return []theme.KeyHint{h("enter", "kill now"), h("ctrl+win+a", "kill"), h("esc", "cancel")}
 	}
 	var hs []theme.KeyHint
 	switch m.snap.s.Stage {
 	case stClosed:
 		if m.snap.exists {
-			hs = append(hs, h("enter", "open"))
+			hs = append(hs, h("f", "open"))
+		} else if m.loaded && m.snap.err == nil {
+			hs = append(hs, h("f", "create"))
 		}
 	case stLoop, stUnlocked:
-		hs = append(hs, h("enter", "finish opening"), h("c", "close"))
+		hs = append(hs, h("enter", "finish opening"), h("f", "close"))
 	case stMounted:
-		hs = append(hs, h("c", "close"))
+		hs = append(hs, h("f", "close"))
 	}
 	return append(hs, h("q", "quit"))
 }

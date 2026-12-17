@@ -26,7 +26,6 @@ type statusJSON struct {
 	Holders  []string `json:"holders"`
 	More     int      `json:"more"` // держателей сверх показанных
 	Errors   []string `json:"errors"`
-	Note     string   `json:"note"`
 	Warnings []string `json:"warnings"`
 }
 
@@ -69,6 +68,6 @@ func statusOf(p paths, sn snapshot) statusJSON {
 		}
 		out.Holders = append(out.Holders, fmt.Sprintf("%s %d  %s", h.Name, h.PID, shortFile(sn.s.Mount, h.File)))
 	}
-	out.Errors, out.Warnings, out.Note = sn.notes()
+	out.Errors, out.Warnings = sn.notes()
 	return out
 }
