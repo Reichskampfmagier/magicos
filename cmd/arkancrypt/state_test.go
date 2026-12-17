@@ -245,3 +245,26 @@ func TestViewWidths(t *testing.T) {
 		}
 	}
 }
+
+// status --json: цвет — имя из Theme.qml, держатели — через ~/Depot,
+// предупреждения те же, что в окне.
+func TestStatusJSON(t *testing.T) {
+	p := testPaths(t)
+	sn := snapshot{exists: true, free: MinFree - 1, used: 3 << 30, hasUsed: true,
+		s:       archState{Stage: stMounted, Mount: "/m"},
+		holders: []holder{{PID: 7, Name: "nvim", File: "/m/depot/a.txt"}},
+		swaps:   []string{"/dev/sda2"}}
+	out := statusOf(p, sn)
+	if out.State != "busy" || out.Word != "busy" || out.Glyph != theme.GlyphBusy {
+		t.Errorf("state %+v", out)
+	}
+	if len(out.Holders) != 1 || out.Holders[0] != "nvim 7  ~/Depot/a.txt" {
+		t.Errorf("holders %q", out.Holders)
+	}
+	if len(out.Warnings) != 2 || out.Data != "3.2 GB" {
+		t.Errorf("warnings %q data %q", out.Warnings, out.Data)
+	}
+	if out := statusOf(p, snapshot{exists: true, free: MinFree}); out.State != "off" || out.Word != "sealed" {
+		t.Errorf("sealed: %+v", out)
+	}
+}

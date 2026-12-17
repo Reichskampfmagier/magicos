@@ -6,13 +6,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 
 	"golang.org/x/sys/unix"
 
 	"magicos/internal/theme"
 )
 
-const usageText = `usage: arkancrypt [create]`
+const usageText = `usage: arkancrypt [--window | --toggle | create | status --json | panic]`
 
 func main() {
 	// Без дампа памяти при падении; другие программы пользователя не могут
@@ -26,13 +27,35 @@ func main() {
 	}
 	switch cmd {
 	case "":
-		runWindow(defaultPaths())
+		runWindow(defaultPaths(), false)
+	case "--window":
+		runWindow(defaultPaths(), true)
+	case "--toggle":
+		if err := toggle(); err != nil {
+			fail(err)
+		}
 	case "create":
 		runCreate(defaultPaths())
+	case "panic":
+		runPanic(defaultPaths())
+	case "status":
+		runStatus(defaultPaths(), args[1:])
 	default:
 		fmt.Fprintln(os.Stderr, usageText)
 		os.Exit(2)
 	}
+}
+
+// WindowUnit — служба окна arkancrypt (ctrl+win+a): окно всегда одно.
+const WindowUnit = "magicos-arkancrypt.service"
+
+// toggle — окно открыто — закрыть (остановить его службу), нет — открыть.
+func toggle() error {
+	if exec.Command("systemctl", "--user", "is-active", "--quiet", WindowUnit).Run() == nil {
+		return exec.Command("systemctl", "--user", "stop", WindowUnit).Run()
+	}
+	exec.Command("systemctl", "--user", "reset-failed", WindowUnit).Run() // после неудачных запусков
+	return exec.Command("systemctl", "--user", "start", WindowUnit).Run()
 }
 
 func fail(err error) {

@@ -73,7 +73,9 @@ func (m model) View() tea.View {
 		left += " " + st.Hint.Render(bar) + " "
 	}
 	b.WriteString(left + st.FrameLine(w-lipgloss.Width(left)-tailW) + tail)
-	b.WriteString(theme.Gap())
+	if !m.window {
+		b.WriteString(theme.Gap()) // в своём окне отступ снизу не нужен: высота окна задана
+	}
 	v := tea.NewView(b.String())
 	v.KeyboardEnhancements = theme.Keyboard
 	return v
@@ -94,6 +96,9 @@ func (m model) rows(st theme.Styles, w int) []string {
 	first := "  " + st.Dim.Render("status: ") + fg(c, theme.Glyph(state)+" "+word)
 	if m.confirm {
 		first += "  " + m.st.Chip(theme.Progress, "close?")
+	}
+	if !m.panicAt.IsZero() {
+		first += "  " + m.st.Chip(theme.Alert, "kill?")
 	}
 	data := "   –    "
 	if sn.hasUsed {
@@ -128,29 +133,21 @@ func (m model) rows(st theme.Styles, w int) []string {
 			break
 		}
 		rows = append(rows, "    "+fg(st.Color(theme.Busy), theme.GlyphBusy+" "+h.Name)+
-			st.Dim.Render(fmt.Sprintf(" %d  ", h.PID))+st.Row.Render(m.shortFile(h.File)))
+			st.Dim.Render(fmt.Sprintf(" %d  ", h.PID))+st.Row.Render(shortFile(sn.s.Mount, h.File)))
 	}
 
-	// Предупреждения и подсказки словом.
-	warn := func(s string) { rows = append(rows, "  "+fg(st.Color(theme.Paused), theme.GlyphCheck+" "+s)) }
-	switch {
-	case !m.loaded:
-	case sn.err != nil:
-		rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" udisks2 · "+firstLine(sn.err.Error())))
-	case sn.s.Other:
-		rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" "+errOtherUser.Error()))
-	case sn.s.Stage == stClosed && !sn.exists:
-		rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" no archive · arkancrypt create"))
-	case sn.s.half():
-		rows = append(rows, "  "+st.Dim.Render("interrupted · enter finish opening · c close"))
-	case sn.ro:
-		rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" read-only · close, free space, open again"))
-	}
-	if m.loaded && sn.exists && sn.free < MinFree {
-		warn("low space in home · " + strings.TrimSpace(humanSize(sn.free)) + " free")
-	}
-	for _, s := range sn.swaps {
-		warn("unencrypted swap · " + s)
+	// Ошибки и предупреждения словом.
+	if m.loaded {
+		errs, warns, note := sn.notes()
+		for _, e := range errs {
+			rows = append(rows, "  "+st.Error.Render(theme.GlyphError+" "+e))
+		}
+		if note != "" {
+			rows = append(rows, "  "+st.Dim.Render(note))
+		}
+		for _, w := range warns {
+			rows = append(rows, "  "+fg(st.Color(theme.Paused), theme.GlyphCheck+" "+w))
+		}
 	}
 
 	if m.asking {
@@ -208,9 +205,9 @@ func (m model) authLine(st theme.Styles) string {
 	return l
 }
 
-// shortFile — файл внутри архива: через ~/Depot, если он там.
-func (m model) shortFile(f string) string {
-	mount := m.snap.s.Mount
+// shortFile — файл внутри архива (смонтированного в mount): через
+// ~/Depot, если он там.
+func shortFile(mount, f string) string {
 	if mount != "" && strings.HasPrefix(f, mount+"/depot") {
 		return "~/Depot" + strings.TrimPrefix(f, mount+"/depot")
 	}
@@ -218,6 +215,30 @@ func (m model) shortFile(f string) string {
 		return "arkancrypt" + strings.TrimPrefix(f, mount)
 	}
 	return f
+}
+
+// notes — что сказать словом о снимке: ошибки (коралловым), пояснение
+// (серым) и предупреждения (оранжевым). Одно и то же в окне и в окошке Win+A.
+func (sn snapshot) notes() (errs, warns []string, note string) {
+	switch {
+	case sn.err != nil:
+		errs = append(errs, "udisks2 · "+firstLine(sn.err.Error()))
+	case sn.s.Other:
+		errs = append(errs, errOtherUser.Error())
+	case sn.s.Stage == stClosed && !sn.exists:
+		errs = append(errs, "no archive · arkancrypt create")
+	case sn.s.half():
+		note = "interrupted · enter finish opening · c close"
+	case sn.ro:
+		errs = append(errs, "read-only · close, free space, open again")
+	}
+	if sn.exists && sn.free < MinFree {
+		warns = append(warns, "low space in home · "+strings.TrimSpace(humanSize(sn.free))+" free")
+	}
+	for _, s := range sn.swaps {
+		warns = append(warns, "unencrypted swap · "+s)
+	}
+	return errs, warns, note
 }
 
 func (m model) hints() []theme.KeyHint {
@@ -231,6 +252,8 @@ func (m model) hints() []theme.KeyHint {
 		return []theme.KeyHint{h("enter", "open"), h("esc", "cancel")}
 	case m.confirm:
 		return []theme.KeyHint{h("enter", "close"), h("esc", "keep open")}
+	case !m.panicAt.IsZero():
+		return []theme.KeyHint{h("enter", "kill now"), h("win+shift+a", "kill"), h("esc", "cancel")}
 	}
 	var hs []theme.KeyHint
 	switch m.snap.s.Stage {

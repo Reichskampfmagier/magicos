@@ -2,7 +2,7 @@
 // (служба magicos-shell): круговое меню раскладок и помощники intrusive —
 // перерывы eye-saver (рамка и блокировка экрана), sleep-saver (рамка,
 // ужелтение экрана, принудительное меню выключения) и охрана neugier-guard;
-// закрытие окон щелчком (ctrl+win+q).
+// закрытие окон щелчком (ctrl+win+q); состояние архива arkancrypt (win+a).
 //
 // Файлы конфига не отслеживаются: иначе quickshell перечитывает их прямо
 // посреди обновления пакета, пока pacman подменяет файлы, и падает на
@@ -16,6 +16,7 @@ ShellRoot {
 
 	LayoutMenu {}
 	KillMode {}
+	ArkanStatus {}
 	EyeSaver { id: eye; guarded: guard.armed }
 	SleepSaver { guarded: guard.armed }
 	NeugierGuard { id: guard }

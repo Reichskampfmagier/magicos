@@ -21,7 +21,9 @@ import (
 // снаружи (другой экземпляр, служба автозакрытия, udisksctl).
 const RefreshEvery = time.Second
 
-func runWindow(p paths) {
+// runWindow — окно архива; window — в своём окне kitty (служба
+// magicos-arkancrypt, ctrl+win+a), а не в строках терминала.
+func runWindow(p paths, window bool) {
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
 		fail(err)
@@ -31,7 +33,14 @@ func runWindow(p paths) {
 	if err != nil {
 		fail(err)
 	}
-	if _, err := tea.NewProgram(newModel(p, udisks{conn}, agent)).Run(); err != nil {
+	m := newModel(p, udisks{conn}, agent)
+	m.window = window
+	prog := tea.NewProgram(m)
+	if l := listenPanic(p); l != nil { // нажатия тревожной кнопки — этому окну
+		defer l.Close()
+		go servePanic(l, prog)
+	}
+	if _, err := prog.Run(); err != nil {
 		fail(err)
 	}
 }
@@ -67,6 +76,7 @@ type model struct {
 	agent *polkit.Agent
 
 	st       theme.Styles
+	window   bool // своё окно kitty: без отступа снизу
 	width    int
 	now      time.Time
 	ticking  bool
@@ -82,8 +92,9 @@ type model struct {
 	layout string
 	caps   bool
 
-	confirm bool   // вопрос «close?»
-	working string // "opening", "closing" или ""
+	confirm bool      // вопрос «close?»
+	panicAt time.Time // вопрос «kill?»: когда нажали тревожную кнопку
+	working string    // "opening", "closing" или ""
 	auth    *authField
 	status  string
 	statusS theme.State
@@ -191,8 +202,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case snapMsg:
 		m.snap, m.loaded = snapshot(msg), true
-		if m.confirm && m.snap.s.Stage == stClosed {
-			m.confirm = false // закрыли снаружи
+		if m.snap.s.Stage == stClosed {
+			m.confirm, m.panicAt = false, time.Time{} // закрыли снаружи
 		}
 		if m.asking && m.snap.s.Stage >= stUnlocked {
 			m.dropPass() // открыли снаружи
@@ -251,6 +262,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.refresh(), m.tick())
 
+	case panicMsg:
+		return m.panic()
+	case panicAskMsg:
+		m.working = ""
+		m.snap, m.loaded = msg.s, true
+		m.panicAt = time.Now()
+		m.statusS, m.status = theme.Busy, "files in use"
+		return m, m.tick()
+
 	case tea.KeyReleaseMsg:
 		m.releases = true
 		if k := theme.Key(tea.KeyPressMsg(msg)); m.help && k == "h" {
@@ -287,6 +307,13 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.asking {
 		return m.passKey(msg, k)
 	}
+	if !m.panicAt.IsZero() {
+		m.panicAt = time.Time{} // любая клавиша, кроме Enter, только снимает вопрос
+		if k == "enter" {
+			return m.kill(false)
+		}
+		return m, nil
+	}
 	if m.confirm {
 		m.confirm = false // любая клавиша, кроме Enter, только снимает вопрос
 		if k == "enter" {
@@ -319,6 +346,38 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// panic — нажали тревожную кнопку. Первое нажатие: никто не держит —
+// закрыть, держат — вопрос «kill?». Второе — не раньше PanicGap: SIGTERM,
+// потом SIGKILL, закрыть.
+func (m model) panic() (tea.Model, tea.Cmd) {
+	if m.working != "" {
+		return m, nil // уже открывается или закрывается
+	}
+	if !m.panicAt.IsZero() {
+		if time.Since(m.panicAt) < PanicGap {
+			return m, nil // двойное нажатие
+		}
+		return m.kill(true)
+	}
+	if m.auth != nil {
+		m.dropAuth()
+	}
+	m.dropPass()
+	m.confirm, m.status = false, ""
+	m.working = "closing"
+	u, p := m.u, m.p
+	return m, tea.Batch(func() tea.Msg { return panicFirst(u, p) }, m.tick())
+}
+
+// kill — убить держателей и закрыть; soft — сначала SIGTERM.
+func (m model) kill(soft bool) (tea.Model, tea.Cmd) {
+	m.panicAt = time.Time{}
+	m.status = ""
+	m.working = "closing"
+	u, p := m.u, m.p
+	return m, tea.Batch(func() tea.Msg { return killAndClose(u, p, soft) }, m.tick())
 }
 
 func (m *model) ask() {

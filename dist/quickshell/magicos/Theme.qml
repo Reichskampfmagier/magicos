@@ -20,6 +20,8 @@ Singleton {
 	// Глифы и ритм мигания: то, что сейчас вводится, гаснет на blinkOff раз в blinkPeriod (мс).
 	readonly property string glyphActive: "●"
 	readonly property string glyphInactive: "○"
+	readonly property string glyphBusy: "◉"
+	readonly property string glyphOff: "×"
 	readonly property string glyphProgress: "◌"
 	readonly property string glyphError: "!"
 	readonly property string glyphCaret: "▏"

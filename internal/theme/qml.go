@@ -24,6 +24,10 @@ const QMLFile = "dist/quickshell/magicos/Theme.qml"
 // stateNames — имена состояний в QML (как State в Go, с маленькой буквы).
 var stateNames = [nStates]string{"inactive", "active", "busy", "progress", "error", "paused", "alert", "seen", "off"}
 
+// StateName — имя состояния в QML: им утилиты называют цвет графическому
+// слою (Theme[имя]).
+func StateName(s State) string { return stateNames[s] }
+
 // QML — Theme.qml: синглтон quickshell с цветами палитры.
 func QML() string {
 	p := NewPalette(nil)
@@ -49,6 +53,8 @@ func QML() string {
 	str := func(name, v string) { fmt.Fprintf(&b, "\treadonly property string %s: %q\n", name, v) }
 	str("glyphActive", GlyphActive)
 	str("glyphInactive", GlyphInactive)
+	str("glyphBusy", GlyphBusy)
+	str("glyphOff", GlyphOff)
 	str("glyphProgress", GlyphProgress)
 	str("glyphError", GlyphError)
 	str("glyphCaret", GlyphCaret)
