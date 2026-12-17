@@ -165,6 +165,9 @@ func (m model) stateColor(st theme.Styles, state theme.State) color.Color {
 // rows — строки шириной w: слева — head, справа от них — крупный значок
 // состояния (если влезает), ниже — остальное и поля пароля.
 func (m model) rows(st theme.Styles, w int) []string {
+	if m.settings {
+		return m.settingsRows(st, w)
+	}
 	head, rest, fields := m.parts(st)
 	state, _ := m.view()
 	c := m.stateColor(st, state)
@@ -295,6 +298,9 @@ func (sn snapshot) notes() (errs, warns []string) {
 	if sn.exists && sn.free < MinFree {
 		warns = append(warns, "low space in home · "+strings.TrimSpace(humanSize(sn.free))+" free")
 	}
+	if sn.idleWait {
+		warns = append(warns, "idle close waits · files in use")
+	}
 	for _, s := range sn.swaps {
 		warns = append(warns, "unencrypted swap · "+s)
 	}
@@ -318,6 +324,8 @@ func (m model) hints() []theme.KeyHint {
 		return []theme.KeyHint{h("enter", "close"), h("esc", "keep open")}
 	case !m.panicAt.IsZero():
 		return []theme.KeyHint{h("enter", "kill now"), h("ctrl+win+a", "kill"), h("esc", "cancel")}
+	case m.settings:
+		return m.settingsHints()
 	}
 	var hs []theme.KeyHint
 	switch m.snap.s.Stage {
@@ -332,5 +340,5 @@ func (m model) hints() []theme.KeyHint {
 	case stMounted:
 		hs = append(hs, h("f", "close"))
 	}
-	return append(hs, h("q", "quit"))
+	return append(hs, h("s", "settings"), h("q", "quit"))
 }

@@ -286,7 +286,7 @@ func TestWindowFits(t *testing.T) {
 			holders: many, swaps: []string{"/dev/sda2", "/dev/sdb2"}},
 	} {
 		m.snap = sn
-		for _, mm := range []model{m, key(m, tea.KeyEnter, "")} {
+		for _, mm := range []model{m, key(m, tea.KeyEnter, ""), key(m, 's', "s")} {
 			mm.status = "files in use"
 			lines := strings.Split(mm.View().Content, "\n")
 			if len(lines) != WindowRows {

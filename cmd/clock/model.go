@@ -134,7 +134,7 @@ type model struct {
 	cellW, cellH int
 	dials        *dialCache
 	strips       *stripCache               // полоски-картинки (strips.go)
-	set          settings                  // настройки (F на экране времени)
+	set          settings                  // настройки (S на экране времени)
 	confirm      question                  // вопрос «delete?» у строки (confirm.go)
 	confirmDel   func(*clock.Client) error // что сделать, если Enter подтвердит
 	confirmAsk   string                    // сам вопрос: «delete?», «reset?»
@@ -308,7 +308,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.set.on {
 			return m.settingsKey(k) // ←/→, цифры — в настройках, esc — назад
 		}
-		if k == "f" && m.scr == scrTime {
+		if k == "s" && m.scr == scrTime {
 			return m.openSettings()
 		}
 		if k == "d" && m.scr == scrTime {

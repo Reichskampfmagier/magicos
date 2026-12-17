@@ -49,16 +49,17 @@ func runWindow(p paths, window bool) {
 
 // snapshot — всё, что окно показывает о системе.
 type snapshot struct {
-	s       archState
-	err     error
-	exists  bool
-	used    uint64 // архив на диске
-	hasUsed bool
-	free    uint64 // свободно в home
-	holders []holder
-	swaps   []string
-	ro      bool
-	doing   string // что делает другой экземпляр: opening, closing, creating (peekLock)
+	s        archState
+	err      error
+	exists   bool
+	used     uint64 // архив на диске
+	hasUsed  bool
+	free     uint64 // свободно в home
+	holders  []holder
+	swaps    []string
+	ro       bool
+	doing    string // что делает другой экземпляр: opening, closing, creating (peekLock)
+	idleWait bool   // простой наступил, но файлы заняты (служба watch)
 }
 
 type (
@@ -99,6 +100,11 @@ type model struct {
 	layout   string
 	caps     bool
 
+	settings bool       // меню настроек (S)
+	setSel   int        // строка меню
+	conf     conf       // настройки, пока открыто меню
+	edit     *idleField // правится время простоя
+
 	confirm bool      // вопрос «close?»
 	panicAt time.Time // вопрос «kill?»: когда нажали тревожную кнопку
 	working string    // "opening", "closing" или ""
@@ -138,6 +144,7 @@ func look(u udisks, p paths) snapshot {
 	}
 	sn.swaps = plainSwap()
 	sn.doing = peekLock(p)
+	sn.idleWait = sn.s.Stage == stMounted && fileExists(p.IdleWait())
 	return sn
 }
 
@@ -154,7 +161,9 @@ func pollLayout() tea.Cmd {
 }
 
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
-func (m model) animate() bool { return m.working != "" || m.asking || m.creating || m.auth != nil }
+func (m model) animate() bool {
+	return m.working != "" || m.asking || m.creating || m.auth != nil || m.edit != nil
+}
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
 func (m *model) tick() tea.Cmd {
@@ -343,6 +352,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.creating {
 		return m.createKey(msg, k)
 	}
+	if m.settings {
+		return m.settingsKey(k)
+	}
 	if !m.panicAt.IsZero() {
 		m.panicAt = time.Time{} // любая клавиша, кроме Enter, только снимает вопрос
 		if k == "enter" {
@@ -365,6 +377,8 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.exit()
 	case "h":
 		m.help = true
+	case "s":
+		return m.openSettings()
 	case "f":
 		// F — открыть или закрыть: закрыт — как Enter; открыт или открыт
 		// наполовину — вопрос «close?» (довести открытие — Enter).
@@ -419,7 +433,7 @@ func (m model) panic() (tea.Model, tea.Cmd) {
 		m.dropAuth()
 	}
 	m.dropPass()
-	m.confirm, m.status = false, ""
+	m.confirm, m.settings, m.edit, m.status = false, false, nil, ""
 	m.working = "closing"
 	u, p := m.u, m.p
 	return m, tea.Batch(func() tea.Msg { return panicFirst(u, p) }, m.tick())
@@ -576,6 +590,9 @@ func (m model) start(closing bool) (tea.Model, tea.Cmd) {
 				}
 			} else {
 				msg.s, msg.err = u.open(p, pass)
+				if msg.err == nil {
+					startWatch() // автозакрытие
+				}
 			}
 			return nil
 		}

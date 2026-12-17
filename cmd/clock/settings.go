@@ -12,7 +12,7 @@ import (
 	"magicos/internal/theme"
 )
 
-// Настройки часов: F на экране времени. Пункты: подъём, отбой, показывать
+// Настройки часов: S на экране времени. Пункты: подъём, отбой, показывать
 // ли время сна, показывать ли световой день, громкость сигнала. ↑/↓ — пункт.
 //
 //   - Подъём и отбой: Enter — править время на табло (←/→ — часы или
@@ -26,7 +26,7 @@ import (
 //   - Громкость: ←/→ — тише или громче на экране, Enter — сохранить и
 //     послушать.
 //
-// F — сохранить громкость и закрыть, Esc — закрыть, не сохраняя того, что
+// S — сохранить громкость и закрыть, Esc — закрыть, не сохраняя того, что
 // не сохранил Enter. Время сна живёт в службе clockd, как и громкость.
 
 // Пункты настроек сверху вниз.
@@ -46,11 +46,11 @@ var settingNames = [nSettings]string{"wake up", "bed time", "sleep", "daylight",
 type settings struct {
 	on  bool
 	sel int    // выбранный пункт
-	vol int    // громкость на экране, %; в службу уходит по Enter или F
+	vol int    // громкость на экране, %; в службу уходит по Enter или S
 	ed  editor // правка времени подъёма или отбоя
 }
 
-// openSettings — F: открыть настройки с тем, что сейчас в службе.
+// openSettings — S: открыть настройки с тем, что сейчас в службе.
 func (m model) openSettings() (tea.Model, tea.Cmd) {
 	if m.client == nil {
 		return m, nil
@@ -72,7 +72,7 @@ func (m model) settingsKey(k string) (tea.Model, tea.Cmd) {
 	case "down":
 		m.set.sel = min(m.set.sel+1, nSettings-1)
 		return m.repaint()
-	case "f":
+	case "s":
 		m.set.on = false
 		save := m.saveVolume(false)
 		mm, paint := m.repaint()
@@ -204,7 +204,7 @@ func (m model) settingsHints() []theme.KeyHint {
 	case setVolume:
 		h = append(h, theme.KeyHint{Key: "←→", Do: "volume"}, theme.KeyHint{Key: "enter", Do: "listen"})
 	}
-	return append(h, theme.KeyHint{Key: "f", Do: "done"}, theme.KeyHint{Key: "esc", Do: "cancel"})
+	return append(h, theme.KeyHint{Key: "s", Do: "done"}, theme.KeyHint{Key: "esc", Do: "cancel"})
 }
 
 // hhmm — минуты от полуночи как «07:30».

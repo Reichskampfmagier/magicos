@@ -24,6 +24,9 @@ const ArchiveName = "archive.img"
 // errExists — архив уже есть: create его никогда не перезаписывает.
 var errExists = errors.New("archive already exists")
 
+// errLocked — другой экземпляр arkancrypt сейчас открывает или закрывает.
+var errLocked = errors.New("another arkancrypt is busy")
+
 // paths — все пути arkancrypt. Тесты подставляют свои.
 type paths struct {
 	Data    string // ~/.local/share/arkancrypt: архив
@@ -146,7 +149,7 @@ func lockState(p paths, what string) (*os.File, error) {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, errors.New("another arkancrypt is busy")
+			return nil, errLocked
 		}
 		return nil, err
 	}

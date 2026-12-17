@@ -1,0 +1,13 @@
+# Автозакрытие arkancrypt: перед сном, при блокировке, в конце сеанса и после простоя
+# (arkancrypt watch). Запускает открытие архива; архив закрыт (кем угодно) — служба выходит сама.
+# Остановка службы (конец сеанса) закрывает архив. Простой берёт у sway (WAYLAND_DISPLAY —
+# от import-environment в /etc/sway/config.d/60-magicos-shell.conf).
+[Unit]
+Description=MagicOS arkancrypt autoclose
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/arkancrypt watch
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10

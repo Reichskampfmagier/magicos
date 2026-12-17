@@ -109,6 +109,9 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 	room := max(ih-len(head)-len(bottom)-len(notes), 0)
 	text := append(head[:len(head):len(head)], m.holderLines(st, room)...)
 	text = append(text, notes...)
+	if m.settings {
+		text = m.settingsRows(st, tw)
+	}
 	for len(text)+len(bottom) < ih {
 		text = append(text, "")
 	}

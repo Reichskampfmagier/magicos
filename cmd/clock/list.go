@@ -326,7 +326,7 @@ func (m model) hints() []theme.KeyHint {
 	}
 	nav := []theme.KeyHint{{Key: "←→ 1-5", Do: "screens"}, {Key: "q", Do: "quit"}}
 	if m.scr == scrTime {
-		return []theme.KeyHint{nav[0], {Key: "f", Do: "settings"}, {Key: "d", Do: "compact"}, nav[1]}
+		return []theme.KeyHint{nav[0], {Key: "s", Do: "settings"}, {Key: "d", Do: "compact"}, nav[1]}
 	}
 	if m.scr == scrCalendar && !m.cal.menu && m.cal.list == noList {
 		if m.cal.picking {

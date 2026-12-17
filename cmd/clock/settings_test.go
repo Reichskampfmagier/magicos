@@ -22,17 +22,17 @@ func keys(t *testing.T, m model, ks ...string) (model, tea.Cmd) {
 	return m, cmd
 }
 
-// F на экране времени открывает настройки; на громкости стрелки только
-// двигают её на экране, Enter — сохранить и послушать, F — сохранить и
+// S на экране времени открывает настройки; на громкости стрелки только
+// двигают её на экране, Enter — сохранить и послушать, S — сохранить и
 // закрыть, Esc — закрыть.
 func TestSettingsVolume(t *testing.T) {
 	m := newModel()
 	m.client = &clock.Client{} // команды не выполняются: смотрим только, есть ли они
 	m.volume = 30
-	mm, _ := m.update(press('f'))
+	mm, _ := m.update(press('s'))
 	m = mm.(model)
 	if !m.set.on || m.set.vol != 30 {
-		t.Fatalf("after f: %+v", m.set)
+		t.Fatalf("after s: %+v", m.set)
 	}
 	m, _ = keys(t, m, "down", "down", "down", "down", "down", "down", "right", "right", "right")
 	if m.set.sel != setVolume || m.set.vol != 45 || m.volume != 30 {
@@ -47,8 +47,8 @@ func TestSettingsVolume(t *testing.T) {
 	if m2, _ := keys(t, m, "esc"); m2.set.on {
 		t.Fatal("esc did not close")
 	}
-	if m2, cmd := keys(t, m, "f"); m2.set.on || cmd == nil {
-		t.Fatal("f did not save and close")
+	if m2, cmd := keys(t, m, "s"); m2.set.on || cmd == nil {
+		t.Fatal("s did not save and close")
 	}
 }
 
