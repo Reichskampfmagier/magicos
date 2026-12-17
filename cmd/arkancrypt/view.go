@@ -154,7 +154,19 @@ func (m model) rows(st theme.Styles, w int) []string {
 	}
 
 	if m.asking {
-		rows = append(rows, m.passLine(st, w))
+		// Поле не заходит под значок; раскладка и Caps Lock — над полем справа,
+		// а если сразу над полем нижняя строка значка — в ней, слева от значка.
+		fieldW := w
+		if room >= 2 {
+			fieldW = w - theme.BigGlyphW - 2
+		}
+		keys := m.keysLine(st, fieldW)
+		if room >= 2 && len(rows) == 3 {
+			rows[2] = keys + strings.Repeat(" ", w-fieldW-theme.BigGlyphW-1) + fg(c, big[2])
+		} else {
+			rows = append(rows, keys)
+		}
+		rows = append(rows, m.passLine(st, fieldW))
 	}
 	if m.auth != nil {
 		rows = append(rows, m.authLine(st))
@@ -162,22 +174,25 @@ func (m model) rows(st theme.Styles, w int) []string {
 	return rows
 }
 
-// passLine — поле пароля архива: вместо знаков — точки, как у пароля системы.
-// Справа — раскладка и Caps Lock: пароль, набранный не в той раскладке,
-// — частая причина «wrong password».
+// passLine — поле пароля архива шириной w: вместо знаков — точки, как у
+// пароля системы. Длинный пароль — последние точки, каретка всегда видна.
 func (m model) passLine(st theme.Styles, w int) string {
-	l := "  " + st.Selected.Render("password  ") + fg(st.Gray[3], strings.Repeat("•", len(m.pass.text))) +
-		fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
-	caps := fg(st.Gray[1], theme.GlyphInactive+" caps")
+	label := "  " + st.Selected.Render("password  ")
+	n := min(len(m.pass.text), max(w-lipgloss.Width(label)-1, 0))
+	return label + fg(st.Gray[3], strings.Repeat("•", n)) + fg(st.Blink(m.now, m.picked), theme.GlyphCaret)
+}
+
+// keysLine — раскладка и Caps Lock, прижатые вправо в ширине w: пароль,
+// набранный не в той раскладке, — частая причина «wrong password».
+func (m model) keysLine(st theme.Styles, w int) string {
+	right := fg(st.Gray[1], theme.GlyphInactive+" caps")
 	if m.caps {
-		caps = fg(st.Color(theme.Paused), theme.GlyphCheck+" CAPS")
+		right = fg(st.Color(theme.Paused), theme.GlyphCheck+" CAPS")
 	}
-	right := caps + " "
 	if m.layout != "" {
 		right = fg(st.Gray[2], m.layout) + "  " + right
 	}
-	pad := w - lipgloss.Width(l) - lipgloss.Width(right)
-	return l + strings.Repeat(" ", max(pad, 1)) + right
+	return strings.Repeat(" ", max(w-lipgloss.Width(right), 0)) + right
 }
 
 func (m model) authLine(st theme.Styles) string {
