@@ -104,9 +104,20 @@ func sdHousings(x, y float64) float64 {
 	return d
 }
 
-// iconPNG — картинка w×h пикселей, рисунок — в месте at: цвет c, фон bg,
-// open — штыри выдвинуты.
-func iconPNG(w, h int, at iconPlace, c, bg color.Color, open bool) []byte {
+// slotSplit — граница подвижной части для прорезей: бороздка. Внутри неё
+// ядро поворачивается вместе с прорезями, снаружи (внешнее кольцо и
+// корпуса) прорези стоят напротив штырей. Выдвинутый штырь кончается ровно
+// у бороздки — выходит из подвижной части целиком.
+const slotSplit = 124
+
+// Положения штырей и ядра: 0 — запечатан, 1 — посередине, 2 — открыт.
+// Штырь выдвигается на 40 единиц макета, ядро поворачивается на 60°.
+func pinY(pos int) float64     { return -248 - 20*float64(pos) }
+func markTurn(pos int) float64 { return 30 * float64(pos) }
+
+// iconPNG — картинка w×h пикселей, рисунок — в месте at, вид l, фон bg.
+func iconPNG(w, h int, at iconPlace, l iconLook, bg color.Color) []byte {
+	c := l.body
 	p := theme.NewPicture(w, h)
 	k, ox, oy := at.k, at.x, at.y
 	// shape — фигура с расстоянием sd (в единицах макета) цветом col.
@@ -125,10 +136,7 @@ func iconPNG(w, h int, at iconPlace, c, bg color.Color, open bool) []byte {
 	shape(c, circle(144))
 	shape(dark, circle(104))
 	shape(c, circle(64))
-	mark := 0.0
-	if open {
-		mark = 60
-	}
+	mark := markTurn(l.mark)
 	shape(dark, func(x, y float64) float64 {
 		rx, ry := rot(x, y, mark)
 		return sdBox(rx, ry, -8, -65, 16, 27)
@@ -138,18 +146,22 @@ func iconPNG(w, h int, at iconPlace, c, bg color.Color, open bool) []byte {
 	shape(light, func(x, y float64) float64 {
 		return math.Abs(min(math.Hypot(x, y)-144, sdHousings(x, y))) - iconLine/2
 	})
-	pinY := -248.0
-	if open {
-		pinY = -288
+	py := pinY(l.pin)
+	// Прорези под штыри: снаружи бороздки (slotSplit) — на месте, внутри —
+	// поворачиваются вместе с ядром. Запечатан — совпадают, штыри входят в
+	// подвижную часть.
+	slot := func(x, y, t float64) float64 {
+		rx, ry := rot(x, y, t)
+		return sdBox(rx, ry, -14.5, -291.5, 29, 211)
 	}
 	for _, t := range pinTurns {
-		shape(bg, func(x, y float64) float64 {
+		shape(bg, func(x, y float64) float64 { return max(slot(x, y, t), slotSplit-math.Hypot(x, y)) })
+		shape(bg, func(x, y float64) float64 { return max(slot(x, y, t+mark), math.Hypot(x, y)-slotSplit) })
+	}
+	for _, t := range pinTurns {
+		shape(l.pins, func(x, y float64) float64 {
 			rx, ry := rot(x, y, t)
-			return sdBox(rx, ry, -14.5, -291.5, 29, 211)
-		})
-		shape(c, func(x, y float64) float64 {
-			rx, ry := rot(x, y, t)
-			return sdBox(rx, ry, -11, pinY, 22, 164)
+			return sdBox(rx, ry, -11, py, 22, 164)
 		})
 	}
 	var b bytes.Buffer
@@ -160,10 +172,11 @@ func iconPNG(w, h int, at iconPlace, c, bg color.Color, open bool) []byte {
 // iconID — первый номер картинок значка у терминала.
 const iconID = 0xA4C000
 
-// iconLook — как выглядит значок сейчас: цвет и штыри.
+// iconLook — кадр значка: цвет корпуса и штырей, положения штырей и
+// ядра (0 — запечатан, 1 — посередине, 2 — открыт).
 type iconLook struct {
-	c    color.Color
-	open bool
+	body, pins color.Color
+	pin, mark  int
 }
 
 // iconOpen — штыри выдвинуты: архив открыт хоть наполовину. Пока
@@ -182,20 +195,14 @@ func (m model) iconOpen() bool {
 	return m.snap.s.Stage != stClosed && !m.snap.s.Other
 }
 
-// icon — значок в момент now: идёт процесс — горит или погас.
-func (m model) icon(lit bool) iconLook {
-	state, _ := m.view()
-	c := m.stateColor(m.st, state)
-	if state == theme.Progress && !lit {
-		c = m.st.Gray[0]
-	}
-	return iconLook{c: c, open: m.iconOpen()}
+// hex — цвет для ключа картинки.
+func hex(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("%02x%02x%02x", r>>8, g>>8, b>>8)
 }
 
 func (l iconLook) key(box iconBox, cw, ch int, bg color.Color) string {
-	r, g, b, _ := l.c.RGBA()
-	br, bgc, bb, _ := bg.RGBA()
-	return fmt.Sprintf("%02x%02x%02x/%02x%02x%02x/%v/%dx%d/%v/%dx%d", r>>8, g>>8, b>>8, br>>8, bgc>>8, bb>>8, l.open, box.cols, box.rows, box.framed, cw, ch)
+	return fmt.Sprintf("%s/%s/%d%d/%s/%dx%d/%v/%dx%d", hex(l.body), hex(l.pins), l.pin, l.mark, hex(bg), box.cols, box.rows, box.framed, cw, ch)
 }
 
 // iconBox — место значка в знаках; cols 0 — значка нет. framed — в окне,
@@ -259,37 +266,37 @@ func framedPlace(box iconBox, cw, ch float64) iconPlace {
 	return iconPlace{w + cw/2 - g - iconHalfWShut*k, half - k*iconCY, k}
 }
 
-// iconSpecs — картинки, которые нужны сейчас: значок, а пока идёт
-// процесс — и погасший кадр.
-func (m model) iconSpecs() []theme.PicSpec {
+// iconSpecs — картинки всех кадров, которые сейчас по кругу (анимация
+// штырей, поворот ядра, мигание), и номер текущего.
+func (m model) iconSpecs() ([]theme.PicSpec, int) {
 	box := m.iconBox()
 	cw, ch := theme.CellSize()
 	if m.pics == nil || !m.graphics || cw <= 0 || ch <= 0 || box.cols <= 0 || box.rows <= 0 {
-		return nil
+		return nil, 0
 	}
 	bg := m.st.Bg
+	frames, cur := m.iconFrames()
 	var out []theme.PicSpec
-	for _, lit := range []bool{true, false} {
-		l := m.icon(lit)
+	for _, l := range frames {
 		out = append(out, theme.PicSpec{
 			Key: l.key(box, cw, ch, bg), Cols: box.cols, Rows: box.rows,
 			Draw: func() []byte {
 				pw, ph := box.cols*cw, box.rows*ch
 				if box.framed {
-					return iconPNG(pw, ph, framedPlace(box, float64(cw), float64(ch)), l.c, bg, l.open)
+					return iconPNG(pw, ph, framedPlace(box, float64(cw), float64(ch)), l, bg)
 				}
-				return iconPNG(pw, ph, fitPlace(float64(pw), float64(ph), iconMargin), l.c, bg, l.open)
+				return iconPNG(pw, ph, fitPlace(float64(pw), float64(ph), iconMargin), l, bg)
 			},
 		})
-		if state, _ := m.view(); state != theme.Progress {
-			break
-		}
 	}
-	return out
+	return out, cur
 }
 
 // syncIcon — передать терминалу картинки значка, которых у него нет.
-func (m model) syncIcon() tea.Cmd { return m.pics.Sync(m.iconSpecs()) }
+func (m model) syncIcon() tea.Cmd {
+	specs, _ := m.iconSpecs()
+	return m.pics.Sync(specs)
+}
 
 // iconRows — строки значка: картинка (если она уже у терминала) или
 // крупный глиф по центру. Ширина — box.cols.
@@ -298,13 +305,8 @@ func (m model) iconRows(st theme.Styles, box iconBox) []string {
 	if box.cols <= 0 {
 		return rows
 	}
-	specs := m.iconSpecs()
-	if len(specs) > 0 {
-		key := specs[0].Key
-		if len(specs) > 1 && !theme.ProgressOn(m.now) {
-			key = specs[1].Key
-		}
-		if id := m.pics.View(key); id != 0 {
+	if specs, cur := m.iconSpecs(); cur < len(specs) {
+		if id := m.pics.View(specs[cur].Key); id != 0 {
 			for i := range rows {
 				rows[i] = theme.PlaceholderRow(id, i, box.cols)
 			}

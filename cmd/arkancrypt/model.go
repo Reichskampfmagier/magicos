@@ -129,6 +129,14 @@ type model struct {
 	status      string
 	statusS     theme.State
 	quit        bool
+
+	// Анимация значка (anim.go): штыри по кругу; после открытия — ждём
+	// нового состояния и поворачиваем ядро; после закрытия — доигрываем.
+	anim   iconAnim
+	ending iconAnim
+	finish iconAnim
+	endAt  time.Time
+	turn   iconTurn
 }
 
 func newModel(p paths, u udisks, agent *polkit.Agent) model {
@@ -181,7 +189,8 @@ func pollLayout() tea.Cmd {
 
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
 func (m model) animate() bool {
-	return m.working != "" || m.snap.doing != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone
+	return m.working != "" || m.snap.doing != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone ||
+		m.animDir() != "" || m.turning() || m.finish.dir != ""
 }
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
@@ -223,12 +232,14 @@ func (m model) view() (theme.State, string) {
 	return theme.Paused, "open" // открыт — оранжевый ровно: данные доступны
 }
 
-// Update — обработка сообщения и передача терминалу картинок значка,
-// которых у него ещё нет (сменилось состояние, размер окна или знака).
+// Update — обработка сообщения, затем анимация значка (trackAnim) и
+// передача терминалу картинок значка, которых у него ещё нет (сменилось
+// состояние, кадр, размер окна или знака).
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, cmd := m.update(msg)
 	if m, ok := mm.(model); ok && !m.quit {
-		return m, tea.Batch(cmd, m.syncIcon())
+		m.trackAnim()
+		return m, tea.Batch(cmd, m.syncIcon(), m.tick())
 	}
 	return mm, cmd
 }
@@ -245,6 +256,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.RawMsg:
 		m.pics.Delivered(msg) // картинки значка ушли в терминал
 	case closeMsg:
+		if m.finish.dir != "" {
+			return m, closeLater() // окно тревожной кнопки: сначала доиграть закрытие
+		}
 		return m.exit()
 
 	case pulseMsg:

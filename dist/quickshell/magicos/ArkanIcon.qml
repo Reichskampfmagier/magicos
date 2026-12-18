@@ -1,19 +1,27 @@
 // Значок arkancrypt — тот же рисунок, что в окне arkancrypt (cmd/arkancrypt/
 // icon.go, макет docs/arkancrypt — значок.html): круглый сейф с тремя
 // корпусами через 120°, в каждом штырь. Запечатан — штыри задвинуты, метка
-// ядра наверху; открыт — штыри выдвинуты, ядро повёрнуто на 60°. Цвета —
-// цвет состояния: тёмные детали — Theme.iconDark, контур — Theme.iconLight,
-// прорези — фон. Мигает тот, кто ставит color (резко, как всё в MagicOS).
+// ядра наверху; открыт — штыри выдвинуты, ядро повёрнуто на 60°. У штырей
+// и ядра по три положения (pin, mark: 0 — запечатан, 1 — посередине, 2 —
+// открыт): по ним идёт анимация (ArkanStatus, anim.go). Ядро
+// поворачивается вместе с прорезями внутри бороздки. Цвета — цвет
+// состояния (color — корпус, pinColor — штыри): тёмные детали —
+// Theme.iconDark, контур — Theme.iconLight, прорези — фон. Мигает и
+// двигает тот, кто ставит свойства (резко, как всё в MagicOS).
 import QtQuick
 
 Canvas {
 	id: icon
 
 	property color color: Theme.gray2
-	property bool open: false
+	property color pinColor: color
+	property int pin: 0
+	property int mark: 0
 
 	onColorChanged: requestPaint()
-	onOpenChanged: requestPaint()
+	onPinColorChanged: requestPaint()
+	onPinChanged: requestPaint()
+	onMarkChanged: requestPaint()
 	onWidthChanged: requestPaint()
 	onHeightChanged: requestPaint()
 
@@ -87,7 +95,7 @@ Canvas {
 		disc(144, c)
 		disc(104, dark(c))
 		disc(64, c)
-		turned(open ? 60 : 0, () => {
+		turned(30 * mark, () => {
 			ctx.fillStyle = dark(c)
 			ctx.fillRect(-8, -65, 16, 27)
 		})
@@ -97,12 +105,33 @@ Canvas {
 		ctx.strokeStyle = Theme.bg
 		ctx.stroke()
 
+		// Прорези под штыри: снаружи бороздки (split) — на месте, внутри —
+		// поворачиваются вместе с ядром (как slotSplit в icon.go). Запечатан —
+		// совпадают.
+		const split = 124
+		function slots(deg) {
+			ctx.fillStyle = Theme.bg
+			for (const t of turns)
+				turned(t + deg, () => ctx.fillRect(-14.5, -291.5, 29, 211))
+		}
+		ctx.save() // снаружи бороздки
+		ctx.beginPath()
+		ctx.rect(-400, -400, 800, 800)
+		ctx.arc(0, 0, split, 0, 2 * Math.PI, true)
+		ctx.clip()
+		slots(0)
+		ctx.restore()
+		ctx.save() // внутри бороздки
+		ctx.beginPath()
+		ctx.arc(0, 0, split, 0, 2 * Math.PI)
+		ctx.clip()
+		slots(30 * mark)
+		ctx.restore()
+
 		for (const t of turns)
 			turned(t, () => {
-				ctx.fillStyle = Theme.bg
-				ctx.fillRect(-14.5, -291.5, 29, 211)
-				ctx.fillStyle = c
-				ctx.fillRect(-11, open ? -288 : -248, 22, 164)
+				ctx.fillStyle = icon.pinColor
+				ctx.fillRect(-11, -248 - 20 * pin, 22, 164)
 			})
 	}
 }

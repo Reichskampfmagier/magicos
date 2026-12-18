@@ -28,12 +28,78 @@ Scope {
 
 	readonly property int safety: 5000 // мс: страховка, если отпускание потерялось
 
+	// Анимация значка — как в окне (cmd/arkancrypt/anim.go), но с начала
+	// открытия или закрытия (окошко не знает о поле пароля и «close?»):
+	// штыри ровно оранжевые по кругу, корпус при открытии ещё зелёный, при
+	// закрытии ещё оранжевый. Открытие: штыри по кругу, открылось — ядро
+	// поворачивается (три положения по шагу). Закрытие: сначала ядро, потом
+	// штыри по кругу в обратную сторону; закрылось — доигрывается до
+	// «запечатан» (finishing).
+	readonly property int animStepMs: 500 // AnimStep в anim.go
+	property string animDir: ""            // "opening", "closing" или ""
+	property int animStep: 0               // шагов с начала анимации штырей
+	property int animMark: 0               // где ядро, пока штыри ходят
+	property int turnFrom: 0
+	property int turnTo: 0
+	property int turnStep: -1              // -1 — ядро не поворачивается
+	property bool finishing: false         // закрылось — доигрываем закрытие
+	// Закрытие: сначала ядро от animMark до 0 (штыри выдвинуты), потом штыри
+	// 2, 1, 0, 2…
+	readonly property int closeMark: Math.max(ark.animMark - ark.animStep, 0)
+	readonly property int closePin: ark.animStep < ark.animMark ? 2 : 2 - (ark.animStep - ark.animMark) % 3
+
+	// track — по новому ответу status: началась или кончилась анимация.
+	function track() {
+		const d = ark.data
+		const dir = d && (d.word === "opening" || d.word === "closing") ? d.word : ""
+		if (dir === ark.animDir)
+			return
+		const mark = d && d.open ? 2 : 0
+		if (dir === "" && ark.animDir === "closing" && d && !d.open) {
+			// animStep идёт дальше до «запечатан», если штыри ещё не там.
+			const k = ark.animStep - ark.animMark
+			ark.finishing = !(k >= 2 && k % 3 === 2)
+		} else if (dir === "") {
+			// Открылось — ядро поворачивается; закрытие поворачивает его в начале.
+			if (ark.animDir === "opening" && d && mark === 2 && d.word !== "half open" && ark.animMark !== 2) {
+				ark.turnFrom = ark.animMark
+				ark.turnTo = 2
+				ark.turnStep = 0
+			}
+		} else {
+			ark.turnStep = -1
+			ark.finishing = false
+			ark.animStep = 0
+			ark.animMark = mark
+		}
+		ark.animDir = dir
+	}
+
+	Timer {
+		interval: ark.animStepMs
+		repeat: true
+		running: ark.open && (ark.animDir !== "" || ark.finishing || (ark.turnStep >= 0 && ark.turnStep < 2))
+		onTriggered: {
+			if (ark.animDir !== "" || ark.finishing)
+				ark.animStep++
+			else
+				ark.turnStep++
+			// Доиграли: ядро повернулось, штыри задвинуты.
+			const k = ark.animStep - ark.animMark
+			if (ark.finishing && k >= 2 && k % 3 === 2)
+				ark.finishing = false
+		}
+	}
+
 	function show() {
 		if (open)
 			return
 		const m = I3.focusedMonitor
 		screenName = m ? m.name : ""
 		lit = true
+		animDir = ""
+		finishing = false
+		turnStep = -1
 		status.running = true
 		open = true
 		safetyTimer.restart()
@@ -74,6 +140,7 @@ Scope {
 			onStreamFinished: {
 				try {
 					ark.data = JSON.parse(text)
+					ark.track()
 				} catch (e) {
 					console.warn("arkancrypt status:", e)
 				}
@@ -258,9 +325,17 @@ Scope {
 				y: box.iconGap
 				height: box.height - 2 * box.iconGap
 				width: Math.round(height * aspect)
-				// Идёт процесс — гаснет до gray0, как значок в окне.
-				color: ark.data && ark.data.state === "progress" && !ark.lit ? Theme.gray0 : ark.stateColor
-				open: ark.data ? ark.data.open === true : false
+				readonly property bool moving: ark.animDir !== "" || ark.finishing
+				readonly property int rest: ark.data && ark.data.open === true ? 2 : 0
+				// Открытие и закрытие — штыри по кругу; другой процесс — гаснет до
+				// gray0, как значок в окне.
+				color: moving ? (ark.animDir === "opening" ? Theme.active : Theme.paused)
+					: ark.data && ark.data.state === "progress" && !ark.lit ? Theme.gray0 : ark.stateColor
+				pinColor: moving ? Theme.progress : color
+				pin: !moving ? rest : ark.animDir === "opening" ? ark.animStep % 3 : ark.closePin
+				mark: moving ? (ark.animDir === "opening" ? ark.animMark : ark.closeMark)
+					: ark.turnStep >= 0 ? ark.turnFrom + (ark.turnTo > ark.turnFrom ? 1 : -1) * Math.min(ark.turnStep, 2)
+					: rest
 			}
 		}
 	}

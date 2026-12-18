@@ -60,7 +60,7 @@ func TestPanicGap(t *testing.T) {
 	m.loaded = true
 	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}}
 	m.panicAt, m.panicView = time.Now(), true
-	next, cmd := m.Update(panicMsg{})
+	next, cmd := m.update(panicMsg{}) // без Update: тот ещё запускает анимацию «kill?»
 	if m2 := next.(model); m2.working != "" || m2.panicAt.IsZero() || cmd != nil {
 		t.Fatal("second press inside gap must do nothing")
 	}
