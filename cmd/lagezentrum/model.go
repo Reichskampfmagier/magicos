@@ -11,7 +11,8 @@ import (
 // фокусом.
 
 // focus — где сейчас клавиши: Alt+←/→ переводит между панелями слева
-// направо, спрятанную пропускает. Клик тоже переводит фокус.
+// направо, спрятанную пропускает. Мышь тоже переводит фокус: он идёт за
+// ней из панели в панель (mouse.go).
 type focus int
 
 const (
@@ -25,18 +26,19 @@ type model struct {
 	width, height int
 	set           settings
 	focus         focus
-	menu          bool // меню Alt+V (какие панели видны) открыто
-	menuSel       int  // выбранный пункт меню
-	help          bool // подсказки сеткой (Ctrl+H зажата)
-	releases      bool // терминал сообщает об отпускании клавиш
-	drag          bool // мышь тянет границу между деревом и редактором
+	hover         focus // панель, над которой мышь была последней; noPanel — ни над какой
+	menu          bool  // меню Alt+V (какие панели видны) открыто
+	menuSel       int   // выбранный пункт меню
+	help          bool  // подсказки сеткой (Ctrl+H зажата)
+	releases      bool  // терминал сообщает об отпускании клавиш
+	drag          bool  // мышь тянет границу между деревом и редактором
 	err           string
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}

@@ -24,7 +24,7 @@ func (m model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true                      // полноэкранная: в базе задерживаешься
 	v.KeyboardEnhancements = theme.Keyboard // протокол kitty: Ctrl+H — не Backspace, клавиши на любой раскладке
-	v.MouseMode = tea.MouseModeCellMotion   // клики и перетаскивание границы
+	v.MouseMode = tea.MouseModeAllMotion    // и движение без кнопки: фокус идёт за мышью
 	v.WindowTitle = WindowTitle
 	return v
 }

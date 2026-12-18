@@ -226,6 +226,43 @@ func TestQuit(t *testing.T) {
 	}
 }
 
+// Фокус идёт за мышью из панели в панель, без клика.
+func TestFocusFollowsMouse(t *testing.T) {
+	m := sized(settings{}, 120, 40)
+	b := m.layout().border()
+	move := func(m model, x int, btn tea.MouseButton) model {
+		mm, _ := m.Update(tea.MouseMotionMsg{X: x, Y: 5, Button: btn})
+		return mm.(model)
+	}
+	if m = move(m, 3, tea.MouseNone); m.focus != focusTree {
+		t.Fatal("мышь над деревом — фокус не там")
+	}
+	// Alt+→ увёл фокус, мышь шевельнулась внутри дерева — фокус остался.
+	m = press(t, m, altRight)
+	if m = move(m, 4, tea.MouseNone); m.focus != focusEditor {
+		t.Error("движение внутри панели отняло фокус у клавиатуры")
+	}
+	// Над границей фокус не меняется.
+	if m = move(m, b, tea.MouseNone); m.focus != focusEditor {
+		t.Error("граница перевела фокус")
+	}
+	if m = move(m, b+5, tea.MouseNone); m.focus != focusEditor {
+		t.Error("мышь над редактором — фокус не там")
+	}
+	if m = move(m, 3, tea.MouseNone); m.focus != focusTree {
+		t.Error("мышь вернулась в дерево — фокус не там")
+	}
+	// С нажатой кнопкой (выделяют текст) фокус не прыгает.
+	if m = move(m, b+5, tea.MouseLeft); m.focus != focusTree {
+		t.Error("с нажатой кнопкой фокус перешёл")
+	}
+	// Строка подсказок — не панель.
+	mm, _ := m.Update(tea.MouseMotionMsg{X: b + 5, Y: 39})
+	if mm.(model).focus != focusTree {
+		t.Error("строка подсказок перевела фокус")
+	}
+}
+
 func TestMouse(t *testing.T) {
 	m := sized(settings{}, 120, 40)
 	b := m.layout().border()
