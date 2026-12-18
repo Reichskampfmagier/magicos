@@ -172,7 +172,7 @@ func peekLock(p paths) string {
 	b := make([]byte, 16)
 	n, _ := f.ReadAt(b, 0)
 	switch w := string(b[:n]); w {
-	case "opening", "closing", "creating", "backing up", "restoring", "updating":
+	case "opening", "closing", "creating", "backing up", "restoring", "updating", "deleting":
 		return w
 	}
 	return ""

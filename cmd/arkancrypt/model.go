@@ -124,9 +124,10 @@ type model struct {
 	// закрывает, и после закрытия архива оно закрывается само.
 	panicView   bool
 	panicPopped bool
-	pinned      bool   // окно помечено для sway как окно тревожной кнопки (pinPanic)
-	alarm       bool   // тревожная кнопка проверяет архив (panicFirst)
-	working     string // "opening", "closing" или ""
+	pinned      bool      // окно помечено для sway как окно тревожной кнопки (pinPanic)
+	alarm       bool      // тревожная кнопка проверяет архив (panicFirst)
+	delAt       time.Time // когда спросили «delete?»: от него отсчёт (delete.go)
+	working     string    // "opening", "closing" или ""
 	auth        *authField
 	status      string
 	statusS     theme.State

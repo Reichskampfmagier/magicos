@@ -21,9 +21,12 @@ import (
 //     (первая встаёт в правый разряд, следующая сдвигает её влево; больше
 //     предела — предел). Enter или F — сохранить, Esc — отменить;
 //   - password: Enter — поля current, new, repeat (secrets.go);
-//   - recovery key: off/on — есть ли ключ. Нет — Enter добавляет (пароль,
-//     потом экран с ключом); есть — X ставит «remove key?» и поле пароля,
-//     Enter с паролем удаляет.
+//   - recovery key: одно состояние (без фона), а не выключатель: «○ none» —
+//     ключа нет, Enter добавляет (пароль, потом экран с ключом); «● added»
+//     — есть, X ставит «remove key?» и поле пароля, Enter с паролем
+//     удаляет;
+//   - delete archive: X ставит «delete?» с отсчётом и поле пароля, Enter —
+//     только после отсчёта (delete.go).
 //
 // ↑/↓ — строка, S или Esc — закрыть меню. Служба watch подхватывает новое
 // значение сама.
@@ -33,10 +36,11 @@ const (
 	setIdleTime
 	setPassword
 	setRecovery
+	setDelete
 	nSettings
 )
 
-var settingNames = [nSettings]string{"idle close", "idle time", "password", "recovery key"}
+var settingNames = [nSettings]string{"idle close", "idle time", "password", "recovery key", "delete archive"}
 
 const settingLabelW = 14
 
@@ -144,6 +148,9 @@ func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			m.status = ""
 			return m.openForm(formDelKey)
 		}
+		if m.setSel == setDelete {
+			return m.openDelete()
+		}
 	}
 	return m, nil
 }
@@ -245,15 +252,24 @@ func (m model) settingRow(st theme.Styles, i, w int) string {
 		switch {
 		case m.slots < 1:
 			row += bg.Render(" ") + bg.Foreground(st.Gray[1]).Render("unknown")
+		case m.slots > 1: // состояние — цветом и глифом, без фона
+			row += bg.Render(" ") + bg.Foreground(st.Color(theme.Active)).Render(theme.GlyphActive+" added")
 		default:
-			on := m.slots > 1
-			row += st.Button(theme.Off, "off", !on) + bg.Render(" ") + st.Button(theme.Active, "on", on)
+			row += bg.Render(" ") + bg.Foreground(st.Gray[2]).Render(theme.GlyphInactive+" none")
 		}
 		switch m.form {
 		case formAddKey:
 			row += bg.Render("  ") + st.Chip(theme.Progress, "add key?")
 		case formDelKey:
 			row += bg.Render("  ") + st.Chip(theme.Alert, "remove key?")
+		}
+	case setDelete:
+		if m.form == formDelete {
+			q := "delete?"
+			if n := deleteLeft(m.delAt, m.now); n > 0 {
+				q = fmt.Sprintf("delete? %ds", n)
+			}
+			row += bg.Render(" ") + st.Chip(theme.Alert, q)
 		}
 	}
 	return row + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
@@ -281,6 +297,8 @@ func (m model) settingsHints() []theme.KeyHint {
 		} else if m.slots > 1 {
 			hs = append(hs, h("x", "remove"))
 		}
+	case setDelete:
+		hs = append(hs, h("x", "delete"))
 	}
 	return append(hs, h("s", "done"))
 }

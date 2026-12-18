@@ -29,6 +29,7 @@ const (
 	formPass
 	formAddKey
 	formDelKey
+	formDelete // удалить архив (delete.go)
 )
 
 type (
@@ -112,6 +113,9 @@ func (m model) formKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			pick(m.field + 1)
 			return m, nil
 		}
+		if m.form == formDelete && deleteLeft(m.delAt, time.Now()) > 0 {
+			return m, nil // отсчёт ещё идёт: Enter ничего не делает
+		}
 		if m.form == formPass && !equalRunes(m.pass.text, m.repeat.text) {
 			m.statusS, m.status = theme.Error, "passwords differ"
 			m.repeat.wipe()
@@ -131,6 +135,9 @@ func (m model) formKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 
 // runForm — сделать то, о чём форма, в фоне.
 func (m model) runForm() (tea.Model, tea.Cmd) {
+	if m.form == formDelete {
+		return m.startDelete()
+	}
 	form, archive, p := m.form, m.p.Archive(), m.p
 	old, pass := m.old.bytes(), []byte(nil)
 	if form == formPass {
@@ -181,6 +188,20 @@ func (m model) secretsUpdate(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			m.status = "recovery key removed · old backups still open with it"
 		}
 		return m, m.refresh(), true
+	case deletedMsg:
+		m.working = ""
+		m.slots = slotCount(m.p)
+		switch {
+		case len(msg.holders) > 0:
+			m.snap.holders = msg.holders
+			m.statusS, m.status = theme.Busy, "files in use · not deleted"
+		case msg.err != nil:
+			m.statusS, m.status = theme.Error, explain(msg.err)
+		default:
+			m.settings, m.snap.holders = false, nil
+			m.statusS, m.status = theme.Inactive, "archive deleted · backups stay"
+		}
+		return m, m.refresh(), true
 	case backupMsg:
 		m.working = ""
 		m.statusS, m.status = theme.Inactive, "backup · "+tilde(m.p, msg.path)
@@ -222,7 +243,10 @@ func (m model) formHints() []theme.KeyHint {
 	last := m.field == len(formFields(m.form))-1
 	do := "next"
 	if last {
-		do = map[int]string{formPass: "change", formAddKey: "add key", formDelKey: "remove key"}[m.form]
+		do = map[int]string{formPass: "change", formAddKey: "add key", formDelKey: "remove key", formDelete: "delete"}[m.form]
+		if m.form == formDelete && deleteLeft(m.delAt, m.now) > 0 {
+			do = "wait"
+		}
 	}
 	hs := []theme.KeyHint{h("enter", do)}
 	if m.form == formPass {

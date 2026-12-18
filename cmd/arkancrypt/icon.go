@@ -189,7 +189,7 @@ func (m model) iconOpen() bool {
 	switch doing {
 	case "opening", "creating", "backing up", "restoring":
 		return false
-	case "closing", "updating":
+	case "closing", "updating", "deleting":
 		return true
 	}
 	return m.snap.s.Stage != stClosed && !m.snap.s.Other
