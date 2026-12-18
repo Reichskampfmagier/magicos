@@ -54,6 +54,13 @@ const (
 	// нескоро (например, событие через 12–24 часа на циферблате).
 	FaintAmount = 0.25
 
+	// IconDarkAmount и IconLightAmount — оттенки рисованных значков (по
+	// макету значка arkancrypt): тёмные детали — цвет состояния, на
+	// столько доведённый от чёрного (IconDark); светлый контур — цвет,
+	// на столько смешанный с белым (IconLight).
+	IconDarkAmount  = 0.78
+	IconLightAmount = 0.5
+
 	// MeterOffAmount — яркость пустой части шкалы (MeterOff): доля самого
 	// яркого серого на фоне терминала.
 	MeterOffAmount = 0.10
@@ -273,6 +280,12 @@ func (p Palette) Shade(c color.Color) color.Color { return Mix(p.Bg, c, DimAmoun
 
 // Faint — очень тусклый оттенок цвета c (FaintAmount): еле виден на фоне.
 func (p Palette) Faint(c color.Color) color.Color { return Mix(p.Bg, c, FaintAmount) }
+
+// IconDark — тёмные детали рисованного значка цвета c (IconDarkAmount).
+func IconDark(c color.Color) color.Color { return Mix(color.Black, c, IconDarkAmount) }
+
+// IconLight — светлый контур рисованного значка цвета c (IconLightAmount).
+func IconLight(c color.Color) color.Color { return Mix(c, color.White, IconLightAmount) }
 
 // MapColors — цвета векторной карты, по макету карты. ОТТЕНКИ ПРОБНЫЕ —
 // менять только здесь. Линии — по акцентам (меню E): [0] normal, [1] rail,

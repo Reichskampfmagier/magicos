@@ -205,9 +205,12 @@ func (m *model) hideKey() {
 	m.shownKey = nil
 }
 
-// formLines — раскладка и поля формы шириной w.
+// formLines — поля формы шириной w (раскладка — keysLine).
 func (m model) formLines(st theme.Styles, w int) []string {
-	out := []string{m.keysLine(st, w-1)}
+	if m.form == formNone {
+		return nil
+	}
+	var out []string
 	for i, label := range formFields(m.form) {
 		out = append(out, m.secretLine(st, label, *m.formField(i), i == m.field, w))
 	}
@@ -236,7 +239,7 @@ func (m model) keyRows(st theme.Styles) []string {
 		"    " + fg(st.Gray[3], string(m.shownKey)),
 		"",
 		"  " + fg(st.Color(theme.Paused), theme.GlyphCheck+" write it down · it is shown once"),
-		"  " + st.Dim.Render("it opens the archive instead of the password"),
+		"  " + st.Dim.Render("it opens the archive like a password"),
 		"  " + st.Dim.Render("letters or dashes may be typed any way"),
 	}
 }

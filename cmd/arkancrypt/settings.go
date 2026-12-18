@@ -194,30 +194,10 @@ func (m model) saveSettings(c conf) (tea.Model, tea.Cmd) {
 // settingsRows — строки меню настроек шириной w (без рамки).
 func (m model) settingsRows(st theme.Styles, w int) []string {
 	var rows []string
-	if m.form == formNone {
-		rows = []string{"  " + st.Header.Render("settings"), ""}
-	}
 	for i := range nSettings {
 		rows = append(rows, m.settingRow(st, i, w))
 	}
-	if m.form != formNone {
-		return rows // под строками — поля паролей (formLines)
-	}
-	notes := []string{"no input this long — archive closes", "files in use — it waits for them"}
-	switch m.setSel {
-	case setPassword:
-		notes = []string{"data stays as it is · only the password changes", "old backups open with the old password"}
-	case setRecovery:
-		notes = []string{"opens the archive if the password is forgotten", "shown once · write it down"}
-	}
-	if m.edit != nil {
-		notes = []string{idleCells[m.edit.cell].name}
-	}
-	rows = append(rows, "")
-	for _, n := range notes {
-		rows = append(rows, "  "+st.Dim.Render(n))
-	}
-	return rows
+	return rows // под строками — поля паролей (formLines), если открыты
 }
 
 // settingRow — строка настройки, как в intrusive: под курсором — курсор ›

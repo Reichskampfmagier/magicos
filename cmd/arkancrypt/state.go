@@ -32,6 +32,7 @@ type archState struct {
 	Clear  dbus.ObjectPath
 	Mount  string // точка монтирования
 	Device string // /dev/loopN
+	UUID   string // файловая система внутри (для здоровья: /sys/fs/btrfs)
 	Other  bool   // loop подключил другой пользователь
 }
 
@@ -88,6 +89,7 @@ func findIn(objs managed, path string, uid uint32) archState {
 			continue
 		}
 		s.Stage, s.Clear = stUnlocked, p
+		s.UUID, _ = b["IdUUID"].Value().(string)
 		if fs, ok := ifs[ifFS]; ok {
 			if mps, _ := fs["MountPoints"].Value().([][]byte); len(mps) > 0 {
 				s.Stage, s.Mount = stMounted, strings.TrimRight(string(mps[0]), "\x00")

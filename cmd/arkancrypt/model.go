@@ -60,6 +60,7 @@ type snapshot struct {
 	ro       bool
 	doing    string // что делает другой экземпляр: opening, closing, creating (peekLock)
 	idleWait bool   // простой наступил, но файлы заняты (служба watch)
+	health   health // счётчики ошибок btrfs внутри архива
 }
 
 type (
@@ -75,6 +76,9 @@ type (
 )
 
 type model struct {
+	pics     *theme.Pics // картинки значка у терминала
+	graphics bool        // терминал умеет картинки (kitty)
+
 	p     paths
 	u     udisks
 	agent *polkit.Agent
@@ -115,15 +119,21 @@ type model struct {
 
 	confirm string    // вопрос у строки: «close?» или «backup?»
 	panicAt time.Time // вопрос «kill?»: когда нажали тревожную кнопку
-	working string    // "opening", "closing" или ""
-	auth    *authField
-	status  string
-	statusS theme.State
-	quit    bool
+	// panicView — экран тревожной кнопки: только состояние и кто держит
+	// файлы. panicPopped — окно открыла тревожная кнопка: отмена его
+	// закрывает, и после закрытия архива оно закрывается само.
+	panicView   bool
+	panicPopped bool
+	working     string // "opening", "closing" или ""
+	auth        *authField
+	status      string
+	statusS     theme.State
+	quit        bool
 }
 
 func newModel(p paths, u udisks, agent *polkit.Agent) model {
-	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret(), repeat: newSecret(), old: newSecret()}
+	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret(), repeat: newSecret(), old: newSecret(),
+		pics: theme.NewPics(iconID), graphics: theme.GraphicsOK()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -149,6 +159,7 @@ func look(u udisks, p paths) snapshot {
 	if sn.s.Stage == stMounted {
 		sn.holders = holders(sn.s.Mount)
 		sn.ro = readOnly(sn.s.Mount)
+		sn.health = readHealth(sn.s.UUID)
 	}
 	sn.swaps = plainSwap()
 	sn.doing = peekLock(p)
@@ -170,7 +181,7 @@ func pollLayout() tea.Cmd {
 
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
 func (m model) animate() bool {
-	return m.working != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone
+	return m.working != "" || m.snap.doing != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone
 }
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
@@ -212,8 +223,14 @@ func (m model) view() (theme.State, string) {
 	return theme.Paused, "open" // открыт — оранжевый ровно: данные доступны
 }
 
+// Update — обработка сообщения и передача терминалу картинок значка,
+// которых у него ещё нет (сменилось состояние, размер окна или знака).
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return m.update(msg)
+	mm, cmd := m.update(msg)
+	if m, ok := mm.(model); ok && !m.quit {
+		return m, tea.Batch(cmd, m.syncIcon())
+	}
+	return mm, cmd
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -225,6 +242,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.st = theme.ForBackground(msg.Color)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case tea.RawMsg:
+		m.pics.Delivered(msg) // картинки значка ушли в терминал
+	case closeMsg:
+		return m.exit()
 
 	case pulseMsg:
 		m.now = time.Time(msg)
@@ -236,8 +257,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case snapMsg:
 		m.snap, m.loaded = snapshot(msg), true
-		if m.snap.s.Stage == stClosed {
+		if m.snap.s.Stage == stClosed && m.working == "" {
 			m.panicAt = time.Time{} // закрыли снаружи
+			if m.panicView {
+				m.panicView = false
+				if m.panicPopped {
+					return m, closeLater()
+				}
+			}
 		}
 		if (m.confirm == "close" && m.snap.s.Stage == stClosed) || (m.confirm == "backup" && !m.canBackup()) {
 			m.confirm = ""
@@ -255,7 +282,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.creating && m.snap.exists {
 			m.dropPass() // создали снаружи
 		}
-		return m, tea.Tick(RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{} })
+		return m, tea.Batch(m.tick(), tea.Tick(RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{} }))
 	case refreshMsg:
 		return m, m.refresh()
 
@@ -307,6 +334,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.ask() // пароль не подошёл — поле снова ждёт
 			}
 		}
+		if msg.closing && msg.err == nil && (m.panicView || m.panicPopped) {
+			// Тревожная кнопка закрыла архив: окно, которое она открыла, —
+			// секунду показывает sealed и закрывается.
+			m.snap.holders, m.panicView = nil, false
+			if m.panicPopped {
+				return m, tea.Batch(m.refresh(), closeLater())
+			}
+		}
 		return m, tea.Batch(m.refresh(), m.tick())
 
 	case createdMsg:
@@ -326,12 +361,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.refresh(), m.tick())
 
 	case panicMsg:
+		m.panicPopped = m.panicPopped || msg.popped
 		return m.panic()
 	case panicAskMsg:
 		m.working = ""
 		m.snap, m.loaded = msg.s, true
-		m.panicAt = time.Now()
-		m.statusS, m.status = theme.Busy, "files in use"
+		m.panicAt, m.panicView = time.Now(), true
 		return m, m.tick()
 
 	case tea.KeyReleaseMsg:
@@ -385,12 +420,8 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.settings {
 		return m.settingsKey(msg, k)
 	}
-	if !m.panicAt.IsZero() {
-		m.panicAt = time.Time{} // любая клавиша, кроме Enter, только снимает вопрос
-		if k == "enter" {
-			return m.kill(false)
-		}
-		return m, nil
+	if m.panicView {
+		return m.panicKey(msg, k)
 	}
 	if m.confirm != "" {
 		what := m.confirm
@@ -691,5 +722,5 @@ func (m *model) dropAuth() {
 func (m model) exit() (tea.Model, tea.Cmd) {
 	m.dropPass()
 	m.quit = true
-	return m, tea.Quit
+	return m, tea.Sequence(tea.Raw(m.pics.Forget()), tea.Quit) // картинки значка — из памяти терминала
 }

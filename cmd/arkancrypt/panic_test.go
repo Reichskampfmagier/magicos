@@ -3,11 +3,15 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
+
+	"magicos/internal/theme"
 )
 
 // Сокет: первое окно слушает, второе — нет; нажатие доходит.
@@ -49,12 +53,13 @@ func TestPanicSocket(t *testing.T) {
 }
 
 // Второе нажатие раньше PanicGap ничего не делает, позже — убивает и
-// закрывает; Enter — сразу; Esc только снимает вопрос.
+// закрывает; Enter — сразу; Esc снимает экран тревоги, а окно, открытое
+// тревожной кнопкой, закрывает; ctrl (от повторной ctrl+win+a) не в счёт.
 func TestPanicGap(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
 	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}}
-	m.panicAt = time.Now()
+	m.panicAt, m.panicView = time.Now(), true
 	next, cmd := m.Update(panicMsg{})
 	if m2 := next.(model); m2.working != "" || m2.panicAt.IsZero() || cmd != nil {
 		t.Fatal("second press inside gap must do nothing")
@@ -68,8 +73,46 @@ func TestPanicGap(t *testing.T) {
 	if m2 := key(m, tea.KeyEnter, ""); m2.working != "closing" {
 		t.Error("enter must kill now")
 	}
-	if m2 := key(m, tea.KeyEscape, ""); m2.working != "" || !m2.panicAt.IsZero() || m2.quit {
+	if m2 := key(m, tea.KeyEscape, ""); m2.working != "" || !m2.panicAt.IsZero() || m2.panicView || m2.quit {
 		t.Error("esc must only drop the question")
+	}
+	if m2 := key(m, tea.KeyLeftCtrl, ""); !m2.panicView || m2.panicAt.IsZero() {
+		t.Error("ctrl must not cancel")
+	}
+	m.panicPopped = true
+	if m2 := key(m, tea.KeyEscape, ""); !m2.quit {
+		t.Error("esc must close the window panic opened")
+	}
+	// Архив закрыт: открытое тревожной кнопкой окно закрывается само.
+	next, cmd = m.Update(doneMsg{closing: true})
+	if m2 := next.(model); m2.panicView || m2.quit || cmd == nil {
+		t.Error("closed archive must leave the panic screen and close later")
+	}
+	next, _ = next.Update(closeMsg{})
+	if !next.(model).quit {
+		t.Error("close message must quit")
+	}
+}
+
+// Экран тревоги: состояние, линия, кто держит файлы — колонками.
+func TestPanicRows(t *testing.T) {
+	m := newModel(testPaths(t), udisks{}, nil)
+	m.loaded, m.panicView, m.panicAt = true, true, time.Now()
+	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"},
+		holders: []holder{{PID: 7, Name: "nvim", File: "/m/depot/a.txt"}, {PID: 1234, Name: "bash", File: "/m/depot"}}}
+	rows := m.panicRows(m.st, 60, 4)
+	got := make([]string, len(rows))
+	for i, r := range rows {
+		got[i] = ansi.Strip(r)
+	}
+	if !strings.Contains(got[0], "busy") || !strings.Contains(got[0], "kill?") || strings.Contains(got[0], "busy ·") {
+		t.Errorf("status %q", got[0])
+	}
+	if !strings.HasPrefix(got[1], "  ──") || len(got) != 4 {
+		t.Errorf("rows %q", got)
+	}
+	if got[2] != "  "+theme.GlyphBusy+" nvim    7  ~/Depot/a.txt" || got[3] != "  "+theme.GlyphBusy+" bash 1234  ~/Depot" {
+		t.Errorf("holders %q", got[2:])
 	}
 }
 

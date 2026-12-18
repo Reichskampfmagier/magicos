@@ -18,15 +18,24 @@ import (
 
 // statusJSON — одна строка JSON. State — имя цвета в Theme.qml.
 type statusJSON struct {
-	State    string   `json:"state"`
-	Glyph    string   `json:"glyph"`
-	Word     string   `json:"word"`
-	Data     string   `json:"data"`
-	Free     string   `json:"free"`
-	Holders  []string `json:"holders"`
-	More     int      `json:"more"` // держателей сверх показанных
-	Errors   []string `json:"errors"`
-	Warnings []string `json:"warnings"`
+	State    string     `json:"state"`
+	Glyph    string     `json:"glyph"`
+	Word     string     `json:"word"`
+	Open     bool       `json:"open"` // штыри значка выдвинуты (iconOpen)
+	Busy     []string   `json:"busy"` // кто держит файлы: чип «busy · …»
+	Health   healthJSON `json:"health"`
+	Data     string     `json:"data"`
+	Free     string     `json:"free"`
+	Errors   []string   `json:"errors"`
+	Warnings []string   `json:"warnings"`
+}
+
+// healthJSON — строка health: состояние (имя цвета), глиф, слово, пояснение.
+type healthJSON struct {
+	State string `json:"state"`
+	Glyph string `json:"glyph"`
+	Word  string `json:"word"`
+	Note  string `json:"note"`
 }
 
 func runStatus(p paths, args []string) {
@@ -51,22 +60,21 @@ func statusOf(p paths, sn snapshot) statusJSON {
 	m := newModel(p, udisks{}, nil)
 	m.loaded, m.snap = true, sn
 	state, word := m.view()
+	hs, hw, hn := sn.healthView()
 	out := statusJSON{
-		State: theme.StateName(state),
-		Glyph: theme.Glyph(state),
-		Word:  word,
-		Free:  strings.TrimSpace(humanSize(sn.free)),
+		State:  theme.StateName(state),
+		Glyph:  theme.Glyph(state),
+		Word:   word,
+		Open:   m.iconOpen(),
+		Health: healthJSON{theme.StateName(hs), theme.Glyph(hs), hw, hn},
+		Free:   strings.TrimSpace(humanSize(sn.free)),
 	}
 	out.Data = "–"
 	if sn.hasUsed {
 		out.Data = strings.TrimSpace(humanSize(sn.used))
 	}
-	for i, h := range sn.holders {
-		if i == MaxHolders {
-			out.More = len(sn.holders) - i
-			break
-		}
-		out.Holders = append(out.Holders, fmt.Sprintf("%s %d  %s", h.Name, h.PID, shortFile(sn.s.Mount, h.File)))
+	if state == theme.Busy {
+		out.Busy = holderNames(sn.holders)
 	}
 	out.Errors, out.Warnings = sn.notes()
 	return out

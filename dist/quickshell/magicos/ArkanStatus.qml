@@ -1,7 +1,9 @@
 // Окошко состояния архива arkancrypt: пока зажаты win+a — справа сверху
 // экрана в фокусе, поверх всех окон. Содержимое — как в окне arkancrypt,
-// без поля пароля: состояние, место, кто держит файлы, предупреждения.
-// Данные даёт arkancrypt status --json, раз в секунду, пока окошко на экране.
+// без поля пароля: состояние (кто держит файлы — чипом, как в mnt),
+// здоровье, данные в архиве, свободно в home, предупреждения; справа —
+// значок (ArkanIcon). Данные даёт arkancrypt status --json, раз в секунду,
+// пока окошко на экране.
 //
 // win+a в sway — не команда, а сигнал (nop magicos-arkancrypt show), как у
 // прицела ctrl+win+q: окошко слышит его по событиям sway. Отпускание:
@@ -94,40 +96,42 @@ Scope {
 
 	// --- Строки окошка: текст с цветами, как строки в терминале. ---
 
-	// Пробелы — неразрывные: в StyledText несколько пробелов подряд
-	// схлопываются в один, как в HTML.
-	function esc(s) {
-		return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;")
-	}
-	function paint(c, s) {
-		return "<font color=\"" + c + "\">" + esc(s) + "</font>"
-	}
-	readonly property color stateColor: {
-		const d = ark.data
-		if (!d || d.state === "inactive")
+	readonly property color stateColor: ark.colorOf(ark.data ? ark.data.state : "inactive")
+	// Цвет состояния по имени; идёт процесс — мигает, гаснет до gray1.
+	function colorOf(state) {
+		if (!state || state === "inactive")
 			return Theme.gray2
-		if (d.state === "progress" && !ark.lit)
+		if (state === "progress" && !ark.lit)
 			return Theme.gray1
-		return Theme[d.state] || Theme.gray2
+		return Theme[state] || Theme.gray2
 	}
-	// Строка — части {t: текст, c: цвет}: из них и разметка, и длина в знаках.
-	function part(t, c) {
-		return { t: t, c: c }
+	// Строка — части {t: текст, c: цвет, bg: фон чипа или ""}.
+	function part(t, c, bg) {
+		return { t: t, c: c, bg: bg || "" }
+	}
+	// Подписи — колонкой, как в окне: значения начинаются в одном месте.
+	readonly property int labelW: "data in archive: ".length
+	function label(s) {
+		return ark.part(" " + s + " ".repeat(Math.max(ark.labelW - s.length, 0)), Theme.gray1)
 	}
 	readonly property var lines: {
 		const d = ark.data
 		if (!d)
 			return [[part(" …", Theme.gray1)]]
+		// Кто держит файлы — чип вместо слова «busy», как в окне.
+		const status = d.busy && d.busy.length > 0
+			? [label("status:"), part(d.glyph, ark.stateColor), part(" busy · " + d.busy.join(", ") + " ", Theme.busy, Theme.busyTint)]
+			: [label("status:"), part(d.glyph + " " + d.word, ark.stateColor)]
+		const h = d.health || {}
+		const health = [label("health:"), part((h.glyph || "") + " " + (h.word || ""), ark.colorOf(h.state))]
+		if (h.note)
+			health.push(part("  " + h.note, Theme.gray1))
 		const out = [
-			[part(" status: ", Theme.gray1), part(d.glyph + " " + d.word, ark.stateColor)],
-			[part(" data ", Theme.gray1), part(d.data, Theme.gray3), part(" · home free ", Theme.gray1), part(d.free, Theme.gray3)]
+			status,
+			health,
+			[label("data in archive:"), part(d.data, Theme.gray3)],
+			[label("home free:"), part(d.free, Theme.gray3)]
 		]
-		for (const h of d.holders || []) {
-			const cut = h.indexOf(" ") // имя процесса — фиолетовым
-			out.push([part("   " + Theme.glyphBusy + " " + h.slice(0, cut), Theme.busy), part(h.slice(cut), Theme.gray3)])
-		}
-		if (d.more > 0)
-			out.push([part("   +" + d.more + " more", Theme.gray1)])
 		for (const e of d.errors || [])
 			out.push([part(" " + Theme.glyphError + " " + e, Theme.error)])
 		for (const w of d.warnings || [])
@@ -147,8 +151,7 @@ Scope {
 
 	// Рамка — прямоугольником, а не знаками «│»: в Qt строки стоят с
 	// промежутком, и линия из знаков рвётся. Название — в верхней линии.
-	// Справа — квадрат под значок состояния на всю высоту текста; пока в
-	// нём крупный глиф состояния (будет свой рисунок).
+	// Справа — значок на всю высоту рамки.
 	PanelWindow {
 		id: win
 		screen: Quickshell.screens.find(s => s.name === ark.screenName) || Quickshell.screens[0]
@@ -159,7 +162,7 @@ Scope {
 		// Окно выше рамки на полстроки: название стоит на верхней линии и
 		// выступает над ней — за краем окна-слоя его бы обрезало.
 		implicitWidth: box.width
-		implicitHeight: box.y + box.height
+		implicitHeight: Math.ceil(box.y + box.height)
 		exclusionMode: ExclusionMode.Ignore
 		WlrLayershell.layer: WlrLayer.Overlay
 		WlrLayershell.keyboardFocus: ark.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -173,12 +176,15 @@ Scope {
 			readonly property real lh: metrics.height
 			readonly property real bw: Math.max(1, Math.round(lh / 20)) // толщина линии
 			readonly property real pad: Math.round(lh / 2)               // от линии до текста
+			readonly property real iconGap: Math.round(lh / 3)           // от линии до значка
+			readonly property real iconSpace: cw                         // от текста до значка (и пробел в конце строк)
 			color: Theme.bg
 			border.color: Theme.line
 			border.width: bw
 			y: Math.ceil(lh / 2)
-			width: body.width + 2 * pad
-			height: body.height + 2 * pad
+			// Целые пиксели: окно-слой целое, дробную рамку оно обрезает справа.
+			width: Math.ceil(icon.x + icon.width + iconGap)
+			height: Math.ceil(Math.max(col.height + 2 * pad, 3 * lh))
 
 			TextMetrics {
 				id: metrics
@@ -212,38 +218,49 @@ Scope {
 				}
 			}
 
-			Row {
-				id: body
+			Column {
+				id: col
 				x: box.pad
 				y: box.pad
-				Column {
-					id: col
-					width: ark.cols * box.cw
-					Repeater {
-						model: ark.lines
-						Text {
-							required property var modelData
-							font: metrics.font
-							textFormat: Text.StyledText
-							text: {
-								let h = ""
-								for (const p of modelData) h += ark.paint(p.c, p.t)
-								return h
+				width: ark.cols * box.cw
+				clip: true
+				Repeater {
+					model: ark.lines
+					Row {
+						required property var modelData
+						Repeater {
+							model: modelData
+							Rectangle { // часть строки; у чипа — свой фон
+								required property var modelData
+								width: piece.width
+								height: piece.height
+								color: modelData.bg || "transparent"
+								Text {
+									id: piece
+									font: metrics.font
+									textFormat: Text.PlainText
+									color: modelData.c
+									// Пробелы — неразрывные: подряд они не схлопываются.
+									text: modelData.t.replace(/ /g, "\u00a0")
+								}
 							}
 						}
 					}
 				}
-				Item { // квадрат значка: сторона — высота текста
-					width: Math.max(col.height, 2 * box.lh)
-					height: width
-					Text {
-						anchors.centerIn: parent
-						font.family: "monospace"
-						font.pixelSize: Math.round(parent.height * 0.8)
-						color: ark.stateColor
-						text: ark.data ? ark.data.glyph : ""
-					}
-				}
+			}
+
+			// Значок — справа на всю высоту рамки: от линии до него сверху,
+			// снизу и справа поровну (iconGap), от текста — шире (iconSpace).
+			ArkanIcon {
+				id: icon
+				margin: 4
+				x: Math.round(col.x + col.width + box.iconSpace)
+				y: box.iconGap
+				height: box.height - 2 * box.iconGap
+				width: Math.round(height * aspect)
+				// Идёт процесс — гаснет до gray0, как значок в окне.
+				color: ark.data && ark.data.state === "progress" && !ark.lit ? Theme.gray0 : ark.stateColor
+				open: ark.data ? ark.data.open === true : false
 			}
 		}
 	}

@@ -67,14 +67,19 @@ func QML() string {
 	ms("blinkOff", BlinkOff)
 	ms("alertHalf", AlertHalf)       // требует внимания: горит и гаснет
 	ms("progressHalf", ProgressHalf) // идёт процесс
+	b.WriteString("\n\t// Оттенки рисованных значков: тёмные детали — цвет, доведённый от чёрного\n")
+	b.WriteString("\t// на iconDark; светлый контур — цвет, смешанный с белым на iconLight.\n")
+	fmt.Fprintf(&b, "\treadonly property real iconDark: %g\n", IconDarkAmount)
+	fmt.Fprintf(&b, "\treadonly property real iconLight: %g\n", IconLightAmount)
 	b.WriteString("\n\t// Размер текста — как в терминале: у kitty по умолчанию 11 пунктов.\n")
 	fmt.Fprintf(&b, "\treadonly property real fontPoint: %g\n", FontPoint)
-	b.WriteString("\n\t// Цвет состояния, фон кнопки (ButtonAmount) и выбранной кнопки (ButtonAmountOn).\n")
+	b.WriteString("\n\t// Цвет состояния, фон кнопки (ButtonAmount), выбранной кнопки (ButtonAmountOn) и чипа (Tint).\n")
 	for s := range nStates {
 		c := p.Color(s)
 		prop(stateNames[s], c)
 		prop(stateNames[s]+"Bg", p.ButtonBg[s])
 		prop(stateNames[s]+"BgOn", p.ButtonBgOn[s])
+		prop(stateNames[s]+"Tint", p.Tint[s]) // фон чипа (Chip)
 	}
 	b.WriteString("}\n")
 	return b.String()

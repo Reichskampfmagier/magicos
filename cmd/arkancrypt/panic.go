@@ -15,14 +15,22 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"magicos/internal/theme"
 )
 
 // Тревожная кнопка (ctrl+win+a, arkancrypt panic):
 //  1. файлы никто не держит — архив закрывается сразу, без вопроса;
-//  2. держат — окно arkancrypt со списком и вопросом «kill?»;
+//  2. держат — окно arkancrypt с экраном тревоги: состояние с вопросом
+//     «kill?», под линией — кто держит файлы;
 //  3. второе нажатие не раньше чем через PanicGap — держателям SIGTERM,
 //     через TermWait оставшимся SIGKILL, архив закрывается;
-//  4. Enter на вопросе — то же, но SIGKILL сразу.
+//  4. Enter на вопросе — то же, но SIGKILL сразу; любая другая клавиша —
+//     отмена.
+//
+// Окно, которое открыла тревожная кнопка, при отмене закрывается, а
+// закрыв архив, секунду показывает sealed и закрывается само. Если окно
+// уже было открыто, оно после этого возвращается к обычному виду.
 //
 // Второй вызов arkancrypt panic — новый процесс: он находит открытое окно
 // через сокет и передаёт нажатие ему, правило PanicGap проверяет окно.
@@ -38,8 +46,9 @@ const (
 func (p paths) PanicSock() string { return filepath.Join(p.Runtime, "panic.sock") }
 
 type (
-	panicMsg    struct{}             // нажали тревожную кнопку
-	panicAskMsg struct{ s snapshot } // держатели есть — вопрос «kill?»
+	panicMsg    struct{ popped bool } // нажали тревожную кнопку; popped — окно открыто ради неё
+	panicAskMsg struct{ s snapshot }  // держатели есть — вопрос «kill?»
+	closeMsg    struct{}              // пора закрыть окно (closeLater)
 )
 
 // listenPanic — окно слушает нажатия тревожной кнопки. Если уже слушает
@@ -70,20 +79,26 @@ func servePanic(l net.Listener, prog *tea.Program) {
 		}
 		line, _ := bufio.NewReader(c).ReadString('\n')
 		c.Close()
-		if line == "panic\n" {
+		switch line {
+		case "panic\n":
 			prog.Send(panicMsg{})
+		case "popped\n":
+			prog.Send(panicMsg{popped: true})
 		}
 	}
 }
 
 // sendPanic — передать нажатие открытому окну; false — окна нет.
-func sendPanic(p paths) bool {
+func sendPanic(p paths) bool { return sendLine(p, "panic\n") }
+
+// sendLine — строка в сокет окна; false — окна нет.
+func sendLine(p paths, line string) bool {
 	c, err := net.DialTimeout("unix", p.PanicSock(), time.Second)
 	if err != nil {
 		return false
 	}
 	defer c.Close()
-	_, err = c.Write([]byte("panic\n"))
+	_, err = c.Write([]byte(line))
 	return err == nil
 }
 
@@ -129,7 +144,7 @@ func popPanic(p paths) error {
 		return err
 	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if sendPanic(p) {
+		if sendLine(p, "popped\n") {
 			return nil
 		}
 	}
@@ -231,4 +246,35 @@ func waitGone(mount string, d time.Duration) {
 			return
 		}
 	}
+}
+
+// CloseAfter — сколько окно, открытое тревожной кнопкой, показывает sealed.
+const CloseAfter = time.Second
+
+func closeLater() tea.Cmd {
+	return tea.Tick(CloseAfter, func(time.Time) tea.Msg { return closeMsg{} })
+}
+
+// panicKey — клавиша на экране тревоги: Enter — убить сразу (SIGKILL) и
+// закрыть, любая другая — отмена. Модификаторы не в счёт: повторная
+// ctrl+win+a сначала присылает окну нажатие ctrl.
+func (m model) panicKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
+	if msg.Code >= tea.KeyLeftShift && msg.Code <= tea.KeyIsoLevel5Shift {
+		return m, nil
+	}
+	if k == "enter" && m.snap.s.Stage == stMounted {
+		return m.kill(false)
+	}
+	m.panicAt, m.panicView, m.status = time.Time{}, false, ""
+	if m.panicPopped {
+		return m.exit()
+	}
+	return m, nil
+}
+
+// panicRows — экран тревоги: состояние, под ним линия шириной w, под ней —
+// кто держит файлы, n строк вместе с линией и состоянием.
+func (m model) panicRows(st theme.Styles, w, n int) []string {
+	out := []string{m.statusLine(st, w), "  " + st.FrameLine(max(w-4, 0))}
+	return append(out, m.holderLines(st, max(n-len(out), 1))...)
 }

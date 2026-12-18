@@ -12,30 +12,38 @@ import (
 
 // Окно arkancrypt (--window, служба magicos-arkancrypt, win+shift+a) — в
 // рамке со всех сторон, как окна volume и wifi, размер постоянный
-// (WindowCols×WindowRows). Слева — текст, справа — квадрат под значок
-// состояния на всю высоту (ширина — по размеру знака терминала, чтобы
-// квадрат был квадратным). Подсказки — слева в нижней линии:
+// (WindowCols×WindowRows). Слева — текст, справа — значок на всю высоту
+// строк: от линий рамки до него сверху, снизу и справа поровну
+// (framedPlace). В настройках «settings» — в верхней линии, правее имени.
+// Подсказки — слева в нижней линии:
 //
-//	┌─ arkancrypt ──────────────────────────────────────────────────────────┐
-//	│  status: ◉ busy                                                       │
-//	│  data   1.2 GB · home free  48.1 GB                                   │
-//	│                                                                       │
-//	│    ◉ nvim 4123  ~/Depot/a.txt                         ▄███▄           │
-//	│  ▲ unencrypted swap · /dev/sda2                       █████           │
-//	│                                                       ▀███▀           │
-//	│                                                                       │
-//	│                                                                       │
-//	│                                                                       │
-//	│  files in use                                                         │
-//	└─ f close · q quit ────────────────────────────────────────────────────┘
+//	┌─ arkancrypt ───────────────────────────────────────────┐
+//	│  status:          ○ no archive        ┌──────────────┐ │
+//	│  health:          ○ unknown           │              │ │
+//	│  data in archive: –                   │              │ │
+//	│  home free:       48.1 GB             │    значок    │ │
+//	│  password  ••••▏         us  ○ caps   │              │ │
+//	│  repeat                               │              │ │
+//	│  lost password = lost data · key: s   └──────────────┘ │
+//	└─ enter next · ↑↓ field · esc cancel ─────── too short ─┘
 //
-// Держателей больше, чем строк, — последняя строка «+N more». Пароль может
-// быть длиннее поля: точки всё равно ничего не говорят, видны последние.
+// Сообщение — справа в нижней линии, как в строчном виде. Экран тревожной
+// кнопки — то же окно: состояние, под ним линия, под ней — кто держит
+// файлы (держателей больше, чем строк, — последняя «+N more»). Пароль
+// может быть длиннее поля: точки всё равно ничего не говорят, видны
+// последние.
 
 // Размер окна в знаках: его задаёт служба magicos-arkancrypt (TestWindowFits).
+// Высота — по самому высокому экрану: новый архив (четыре строки
+// состояния, два поля, подпись) или смена пароля (четыре настройки, три
+// поля). Ширина — текст (WindowText: строки состояния и подпись нового
+// архива) и значок на всю высоту; значку не хватает места — он меньше,
+// текст не сужается. Ключ восстановления длиннее — на его экране значка
+// нет.
 const (
-	WindowCols = 74
-	WindowRows = 12
+	WindowCols = 58
+	WindowRows = 9
+	WindowText = 38
 	AppID      = "magicos-arkancrypt"
 )
 
@@ -46,8 +54,17 @@ func (m model) windowView() string {
 		w, h = WindowCols, WindowRows
 	}
 	iw, ih := w-2, max(h-2, 0)
+
+	// Сообщение — справа в нижней линии, подсказкам — остальное место (как
+	// в строчном виде).
+	tail, tailW := "", 0
+	if m.status != "" {
+		msg := ansi.Truncate(m.status, max(iw/2, 1), "…")
+		tail = " " + fg(m.statusColor(st), msg) + " " + st.FrameLine(1)
+		tailW = lipgloss.Width(msg) + 3
+	}
 	hints := m.hints()
-	bar, fits := theme.HintBar(hints, max(iw-4, 0))
+	bar, fits := theme.HintBar(hints, max(iw-4-tailW, 0))
 	var rows []string
 	if m.help && !fits {
 		for _, r := range st.HintGrid(hints, iw-4) {
@@ -63,86 +80,71 @@ func (m model) windowView() string {
 	case !fits:
 		bottom += " " + fg(st.Gray[1], bar) + " "
 	}
-	bottom += st.FrameLine(iw - lipgloss.Width(bottom))
-	top := st.FrameLine(1) + st.Selected.Render(" arkancrypt ")
+	bottom += st.FrameLine(iw-lipgloss.Width(bottom)-tailW) + tail
+	top := m.title(st)
 	top += st.FrameLine(iw - lipgloss.Width(top))
 	return st.Panel(w, top, rows, bottom)
 }
 
 // iconW — ширина квадрата под значок высотой ih строк, в знаках.
 func iconW(ih int) int {
-	ratio := 2.1 // знак примерно вдвое выше, чем шире
-	if cw, ch := theme.CellSize(); cw > 0 && ch > 0 {
-		ratio = float64(ch) / float64(cw)
-	}
-	return int(math.Round(float64(ih) * ratio))
+	cw, ch := cell()
+	return int(math.Round(float64(ih) * ch / cw))
 }
 
-// windowRows — ih строк шириной iw: текст слева, квадрат значка справа.
+// windowRows — ih строк шириной iw: текст слева, значок справа. Поля
+// паролей — внизу; раскладка и Caps Lock — над ними, а если строки нет —
+// справа в первом поле.
 func (m model) windowRows(st theme.Styles, iw, ih int) []string {
-	icW := min(iconW(ih), iw/3)
-	tw := iw - icW
-	head, _, fields := m.parts(st)
+	box := m.iconBox()
+	box.rows = ih
+	tw := iw - box.cols
 
-	// Снизу — поля, пароль системы и сообщение; над ними — список.
-	var bottom []string
-	if fields {
-		bottom = append(bottom, m.keysLine(st, tw-1))
-	}
-	if m.asking {
-		bottom = append(bottom, m.secretLine(st, "password", m.pass, true, tw))
-	}
-	if m.creating {
-		bottom = append(bottom,
-			m.secretLine(st, "password", m.pass, m.field == 0, tw),
-			m.secretLine(st, "repeat", m.repeat, m.field == 1, tw),
-			"  "+st.Dim.Render(createNote))
-	}
-	if m.settings && m.form != formNone {
-		bottom = append(bottom, m.formLines(st, tw)...)
-	}
-	if m.auth != nil {
-		bottom = append(bottom, m.authLine(st))
-	}
-	if m.status != "" {
-		bottom = append(bottom, "  "+fg(m.statusColor(st), m.status))
-	}
-	// Над ними — ошибки и предупреждения целиком, держатели — сколько влезет.
-	notes := m.noteLines(st)
-	room := max(ih-len(head)-len(bottom)-len(notes), 0)
-	text := append(head[:len(head):len(head)], m.holderLines(st, room)...)
-	text = append(text, notes...)
+	var text, bottom []string
+	var fields func(w int) []string // поля паролей шириной w
 	switch {
+	case m.panicView:
+		text, bottom = m.panicRows(st, tw, ih), m.fieldLines(st, tw)
 	case m.shownKey != nil:
 		text = m.keyRows(st)
 	case m.choosing:
-		text = m.restoreRows(st, ih-len(bottom))
+		text = m.restoreRows(st, ih)
 	case m.settings:
 		text = m.settingsRows(st, tw)
+		if m.form != formNone {
+			fields = func(w int) []string { return m.formLines(st, w) }
+		}
+	default:
+		head, notes := m.parts(st, tw)
+		text, fields = append(head, notes...), func(w int) []string { return m.fieldLines(st, w) }
+	}
+	if fields != nil {
+		bottom = fields(tw)
 	}
 	text = text[:min(len(text), max(ih-len(bottom), 0))]
+	// Раскладка и Caps Lock — строкой над полями, а нет места — справа в
+	// первом поле (оно короче).
+	if m.keysNeeded() && len(bottom) > 0 {
+		keys := m.keys(st)
+		if len(text)+len(bottom) < ih {
+			bottom = append([]string{m.keysLine(st, tw-1)}, bottom...)
+		} else {
+			bottom[0] = rightIn(fields(tw - 1 - lipgloss.Width(keys) - 2)[0], keys, tw-1)
+		}
+	}
 	for len(text)+len(bottom) < ih {
 		text = append(text, "")
 	}
 	text = append(text, bottom...)
 
-	state, _ := m.view()
-	c := m.stateColor(st, state)
-	big := theme.BigGlyph(theme.Glyph(state))
-	top := (ih - len(big)) / 2
+	icon := m.iconRows(st, box)
 	rows := make([]string, ih)
 	for i := range rows {
 		t := ""
 		if i < len(text) {
 			t = ansi.Truncate(text[i], tw, "…")
 		}
-		t += strings.Repeat(" ", max(tw-lipgloss.Width(t), 0))
-		icon := strings.Repeat(" ", icW)
-		if j := i - top; j >= 0 && j < len(big) {
-			left := (icW - theme.BigGlyphW) / 2
-			icon = strings.Repeat(" ", left) + fg(c, big[j]) + strings.Repeat(" ", max(icW-left-theme.BigGlyphW, 0))
-		}
-		rows[i] = t + icon
+		rows[i] = t + strings.Repeat(" ", max(tw-lipgloss.Width(t), 0)) + icon[i]
 	}
 	return rows
 }

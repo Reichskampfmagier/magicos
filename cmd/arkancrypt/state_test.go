@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -239,9 +240,16 @@ func TestViewWidths(t *testing.T) {
 		}
 	}
 	out := ansi.Strip(m.View().Content)
-	for _, s := range []string{"busy", "vim 42", "~/Depot/notes.txt", "unencrypted swap"} {
+	for _, s := range []string{"busy · vim", "health:", "data in archive:", "home free:", "unencrypted swap"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("view lacks %q", s)
+		}
+	}
+	m.panicView = true
+	out = ansi.Strip(m.View().Content)
+	for _, s := range []string{"vim 42", "~/Depot/notes.txt"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("panic view lacks %q", s)
 		}
 	}
 }
@@ -258,14 +266,18 @@ func TestStatusJSON(t *testing.T) {
 	if out.State != "busy" || out.Word != "busy" || out.Glyph != theme.GlyphBusy {
 		t.Errorf("state %+v", out)
 	}
-	if len(out.Holders) != 1 || out.Holders[0] != "nvim 7  ~/Depot/a.txt" {
-		t.Errorf("holders %q", out.Holders)
+	if len(out.Busy) != 1 || out.Busy[0] != "nvim" || !out.Open || out.Health.Word != "unknown" {
+		t.Errorf("busy %q open %v health %+v", out.Busy, out.Open, out.Health)
 	}
 	if len(out.Warnings) != 2 || out.Data != "3.2 GB" {
 		t.Errorf("warnings %q data %q", out.Warnings, out.Data)
 	}
-	if out := statusOf(p, snapshot{exists: true, free: MinFree}); out.State != "active" || out.Word != "sealed" {
+	if out := statusOf(p, snapshot{exists: true, free: MinFree}); out.State != "active" || out.Word != "sealed" || out.Open {
 		t.Errorf("sealed: %+v", out)
+	}
+	sn.health = health{known: true, errs: map[string]int{"corruption": 2}}
+	if h := statusOf(p, sn).Health; h.State != "error" || h.Word != "2 errors" || h.Note != "corruption 2" {
+		t.Errorf("health %+v", h)
 	}
 }
 
@@ -277,7 +289,7 @@ func TestWindowFits(t *testing.T) {
 	m.width, m.height = WindowCols, WindowRows
 	many := make([]holder, 9)
 	for i := range many {
-		many[i] = holder{PID: 40 + i, Name: "vim", File: "/m/depot/notes.txt"}
+		many[i] = holder{PID: 40 + i, Name: []string{"vim", "bash", "libreoffice"}[i%3], File: "/m/depot/notes.txt"}
 	}
 	for _, sn := range []snapshot{
 		{exists: true, free: MinFree},
@@ -295,7 +307,9 @@ func TestWindowFits(t *testing.T) {
 			form.setSel = setPassword
 			form = key(form, tea.KeyEnter, "")
 		}
-		for _, mm := range []model{m, key(m, tea.KeyEnter, ""), key(m, 's', "s"), withKey, choosing, form} {
+		panicked := m
+		panicked.panicView, panicked.panicAt = true, time.Now()
+		for _, mm := range []model{m, key(m, tea.KeyEnter, ""), key(m, 's', "s"), withKey, choosing, form, panicked} {
 			if mm.settings && mm.snap.s.Stage != stMounted {
 				t.Error("settings opened on a closed archive")
 			}
@@ -308,6 +322,12 @@ func TestWindowFits(t *testing.T) {
 				if w := ansi.StringWidth(l); w != WindowCols {
 					t.Errorf("line %d wide, want %d: %q", w, WindowCols, ansi.Strip(l))
 				}
+				if strings.Contains(l, "…") && !mm.panicView && !mm.choosing {
+					t.Errorf("cut: %q", ansi.Strip(l))
+				}
+			}
+			if !mm.choosing && !strings.Contains(mm.View().Content, "files in use") {
+				t.Errorf("status message lost:\n%s", ansi.Strip(mm.View().Content))
 			}
 		}
 	}
@@ -319,6 +339,24 @@ func TestWindowFits(t *testing.T) {
 		fmt.Sprintf("initial_window_height=%dc", WindowRows), "--class " + AppID} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%s lacks %q", WindowUnit, want)
+		}
+	}
+}
+
+func TestFitNames(t *testing.T) {
+	names := []string{"nvim", "bash", "libreoffice"}
+	for _, c := range []struct {
+		room int
+		want string
+	}{
+		{0, "nvim, bash, libreoffice"},
+		{100, "nvim, bash, libreoffice"},
+		{12, "nvim +2"},
+		{13, "nvim, bash +1"},
+		{3, "+3"},
+	} {
+		if got := fitNames(names, c.room); got != c.want {
+			t.Errorf("fitNames(%d) = %q, want %q", c.room, got, c.want)
 		}
 	}
 }
