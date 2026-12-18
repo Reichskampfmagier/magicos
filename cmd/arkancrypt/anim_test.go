@@ -148,3 +148,41 @@ func TestAnimClosingFinishes(t *testing.T) {
 		t.Error("cancelled close? must stop at once")
 	}
 }
+
+// Тревожная кнопка при занятом архиве: с самого нажатия замок фиолетовый,
+// анимация как у закрытия — ядро 2, 1, 0, потом штыри только 2, 1, 2, 1…
+// «kill?» её не перезапускает. Убили — закрытие с того места, где ядро.
+func TestAnimAlarm(t *testing.T) {
+	m := newModel(testPaths(t), udisks{}, nil)
+	m.loaded = true
+	busy := snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}, holders: []holder{{PID: 7, Name: "vim"}}}
+	m.snap = busy
+	next, _ := m.Update(panicMsg{})
+	if m = next.(model); m.working != "closing" || m.anim.dir != "alarm" {
+		t.Fatalf("alarm on a busy archive must be purple at once, got %q", m.anim.dir)
+	}
+	at := m.anim.at
+	next, _ = m.Update(panicAskMsg{s: busy})
+	if m = next.(model); m.anim.dir != "alarm" || !m.anim.at.Equal(at) {
+		t.Fatal("kill? must keep the same alarm animation")
+	}
+	for i, want := range [][2]int{{2, 2}, {1, 2}, {0, 2}, {0, 1}, {0, 2}, {0, 1}} {
+		l := frameAt(m, at, time.Duration(i)*AnimStep+AnimStep/10)
+		purple := m.st.Color(theme.Busy)
+		if l.mark != want[0] || l.pin != want[1] || !same(l.body, purple) || !same(l.pins, purple) {
+			t.Errorf("step %d: mark %d pin %d, want mark %d pin %d, all purple", i, l.mark, l.pin, want[0], want[1])
+		}
+	}
+
+	m.anim.at = time.Now().Add(-3 * AnimStep) // ядро уже повернулось
+	m = key(m, tea.KeyEnter, "")              // убить сейчас
+	if m.anim.dir != "closing" || m.anim.mark != 0 {
+		t.Fatalf("kill: want closing from core 0, got %q mark %d", m.anim.dir, m.anim.mark)
+	}
+	for i, want := range []int{2, 1, 0} {
+		l := frameAt(m, m.anim.at, time.Duration(i)*AnimStep+AnimStep/10)
+		if l.mark != 0 || l.pin != want || !same(l.body, m.st.Color(theme.Paused)) {
+			t.Errorf("closing step %d: mark %d pin %d, want mark 0 pin %d, orange", i, l.mark, l.pin, want)
+		}
+	}
+}

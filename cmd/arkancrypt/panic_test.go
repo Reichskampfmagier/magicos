@@ -108,7 +108,7 @@ func TestPanicRows(t *testing.T) {
 	if !strings.Contains(got[0], "busy") || !strings.Contains(got[0], "kill?") || strings.Contains(got[0], "busy ·") {
 		t.Errorf("status %q", got[0])
 	}
-	if !strings.HasPrefix(got[1], "  ──") || len(got) != 4 {
+	if !strings.HasPrefix(got[1], "──") || len(got) != 4 { // линия — от левого края
 		t.Errorf("rows %q", got)
 	}
 	if got[2] != "  "+theme.GlyphBusy+" nvim    7  ~/Depot/a.txt" || got[3] != "  "+theme.GlyphBusy+" bash 1234  ~/Depot" {
@@ -155,5 +155,20 @@ func TestAncestors(t *testing.T) {
 	defer c.Process.Kill()
 	if a[c.Process.Pid] {
 		t.Error("child is not an ancestor")
+	}
+}
+
+// Экран тревоги в окне — окно помечается для sway (pinPanic: переносится
+// за фокусом); экран закрыли, окно осталось — метка снимается.
+func TestPanicPin(t *testing.T) {
+	m := newModel(testPaths(t), udisks{}, nil)
+	m.window = true
+	s := archState{Stage: stMounted, Mount: "/m"}
+	next, _ := m.Update(panicAskMsg{s: snapshot{exists: true, s: s, holders: []holder{{PID: 7, Name: "vim"}}}})
+	if m = next.(model); !m.panicView || !m.pinned {
+		t.Fatal("panic screen must pin the window")
+	}
+	if m = key(m, tea.KeyEscape, ""); m.panicView || m.pinned {
+		t.Error("closing the panic screen must unpin the window")
 	}
 }

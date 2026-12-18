@@ -275,6 +275,27 @@ func (m model) panicKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 // panicRows — экран тревоги: состояние, под ним линия шириной w, под ней —
 // кто держит файлы, n строк вместе с линией и состоянием.
 func (m model) panicRows(st theme.Styles, w, n int) []string {
-	out := []string{m.statusLine(st, w), "  " + st.FrameLine(max(w-4, 0))}
+	out := []string{m.statusLine(st, w), sepLine(st, w)}
 	return append(out, m.holderLines(st, max(n-len(out), 1))...)
+}
+
+// PanicMark — метка sway у окна, пока в нём экран тревожной кнопки. По ней
+// окошко ArkanStatus (quickshell) переносит окно за фокусом: сменили
+// монитор или рабочий стол — окно переходит туда же, как принудительное
+// меню выключения.
+const PanicMark = "magicos-arkancrypt-panic"
+
+// pinPanic — экран тревоги открылся (on) — пометить окно и перенести на
+// рабочий стол в фокусе, по центру, с фокусом; закрылся — снять метку,
+// окно остаётся где есть.
+func pinPanic(on bool) tea.Cmd {
+	c := `[con_mark="` + PanicMark + `"] unmark ` + PanicMark
+	if on {
+		c = `[app_id="` + AppID + `"] mark --add ` + PanicMark +
+			`, move container to workspace current, move position center, focus`
+	}
+	return func() tea.Msg {
+		exec.Command("swaymsg", c).Run() // нет sway — окно просто остаётся где есть
+		return nil
+	}
 }

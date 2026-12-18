@@ -1,4 +1,5 @@
-// Окошко состояния архива arkancrypt: пока зажаты win+a — справа сверху
+// Окошко состояния архива arkancrypt (и перенос окна тревожной кнопки за
+// фокусом — ниже, у Connections): пока зажаты win+a — справа сверху
 // экрана в фокусе, поверх всех окон. Содержимое — как в окне arkancrypt,
 // без поля пароля: состояние (кто держит файлы — чипом, как в mnt),
 // здоровье, данные в архиве, свободно в home, предупреждения; справа —
@@ -145,6 +146,17 @@ Scope {
 					console.warn("arkancrypt status:", e)
 				}
 			}
+		}
+	}
+
+	// Окно тревожной кнопки (метка magicos-arkancrypt-panic, её ставит
+	// arkancrypt, PanicMark) — за фокусом, как принудительное меню
+	// выключения: сменили рабочий стол или монитор — окно переходит туда же,
+	// по центру, с фокусом. Окна с меткой нет — команда ничего не делает.
+	Connections {
+		target: I3
+		function onFocusedWorkspaceChanged() {
+			I3.dispatch('[con_mark="magicos-arkancrypt-panic"] move container to workspace current, move position center, focus')
 		}
 	}
 

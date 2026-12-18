@@ -30,7 +30,8 @@ import (
 const (
 	MaxW       = 72 // строчная версия не шире
 	MaxHolders = 5  // больше строк держателей не показываем: «+N more»
-	headRows   = 4  // строки состояния: status, health, data in archive, home free
+	headRows   = 5  // строки состояния: status, health, линия, data in archive, home free
+	sepRow     = 2  // где в них линия
 )
 
 func (m model) View() tea.View {
@@ -108,6 +109,10 @@ func fg(c color.Color, s string) string { return lipgloss.NewStyle().Foreground(
 // labelW — ширина подписей строк состояния: значения — в одну колонку.
 const labelW = len("data in archive: ")
 
+// sepLine — линия-разделитель во всю ширину текста w: от левого края
+// (в окне — от рамки, «├»), до значка — два знака.
+func sepLine(st theme.Styles, w int) string { return st.FrameLine(max(w-2, 0)) }
+
 // parts — строки состояния (headRows) и ошибки с предупреждениями; w —
 // ширина текста (имена в чипе «busy» — сколько влезет).
 func (m model) parts(st theme.Styles, w int) (head, notes []string) {
@@ -125,6 +130,7 @@ func (m model) parts(st theme.Styles, w int) (head, notes []string) {
 	head = []string{
 		m.statusLine(st, w),
 		healthLine,
+		sepLine(st, w),
 		label("data in archive:") + st.Row.Render(data),
 		label("home free:") + st.Row.Render(strings.TrimSpace(humanSize(sn.free))),
 	}
@@ -249,9 +255,11 @@ func (m model) rows(st theme.Styles, w int) []string {
 	}
 	head, notes := m.parts(st, w)
 	box := m.iconBox()
-	icon := w-maxWidth(head)-box.cols-1 >= 2 // значок — только если влезает рядом с самой длинной строкой
+	text := append(append([]string{}, head[:sepRow]...), head[sepRow+1:]...) // линия — по месту
+	icon := w-maxWidth(text)-box.cols-1 >= 2                                 // значок — только если влезает рядом с самой длинной строкой
 	var rows []string
 	if icon {
+		head[sepRow] = sepLine(st, w-box.cols-1)
 		ic := m.iconRows(st, box)
 		for i, l := range head {
 			rows = append(rows, l+strings.Repeat(" ", max(w-lipgloss.Width(l)-box.cols-1, 0))+ic[i])

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/color"
 	"time"
 
 	"magicos/internal/theme"
@@ -22,6 +23,11 @@ import (
 // Закрытие доигрывается до конца, даже если архив закрылся сразу:
 // поворот ядра и штыри до «запечатан», тогда корпус — зелёный.
 // Отменили (Esc, неверный пароль и выход) — значок сразу как был.
+//
+// Тревожная кнопка при занятом архиве ("alarm") — с самого нажатия весь
+// замок фиолетовый (занято), анимация как у закрытия: сначала поворот
+// ядра, потом штыри, но только между «открыт» и «посередине» — пока архив
+// занят. Убили держателей — обычное закрытие с того места, где ядро.
 // Остальные процессы (создание, бэкап, восстановление, смена пароля) —
 // мигание, как раньше.
 
@@ -33,8 +39,8 @@ const AnimStep = 500 * time.Millisecond
 // закрылось — доиграть закрытие.
 const AnimSettle = 3 * time.Second
 
-// iconAnim — идущая анимация штырей: "opening" или "closing", с какого
-// момента и где ядро; run — процесс уже идёт (не только вопрос).
+// iconAnim — идущая анимация штырей: "opening", "closing" или "alarm", с
+// какого момента и где ядро; run — процесс уже идёт (не только вопрос).
 type iconAnim struct {
 	dir  string
 	at   time.Time
@@ -51,9 +57,11 @@ type iconTurn struct {
 // animDir — какая анимация штырей нужна сейчас ("" — никакой).
 func (m model) animDir() string {
 	switch {
+	case !m.panicAt.IsZero() || (m.alarm && len(m.snap.holders) > 0):
+		return "alarm" // «kill?» или тревожная кнопка проверяет занятый архив
 	case m.asking || m.working == "opening" || m.snap.doing == "opening":
 		return "opening"
-	case m.confirm == "close" || !m.panicAt.IsZero() || m.working == "closing" || m.snap.doing == "closing":
+	case m.confirm == "close" || m.working == "closing" || m.snap.doing == "closing":
 		return "closing"
 	}
 	return ""
@@ -82,7 +90,11 @@ func (m *model) trackAnim() {
 		case dir == "" && m.anim.dir == "closing" && m.anim.run: // доиграть
 			m.finish, m.endAt = m.anim, now
 		}
-		m.anim = iconAnim{dir: dir, at: now, mark: m.restMark()}
+		mark := m.restMark()
+		if closingLike(dir) && closingLike(m.anim.dir) {
+			mark = animMark(m.anim, now) // тревога → закрытие: ядро не поворачивается назад
+		}
+		m.anim = iconAnim{dir: dir, at: now, mark: mark}
 		m.now = now
 	}
 	if m.finish.dir != "" {
@@ -117,6 +129,17 @@ func (m model) turning() bool {
 // steps — сколько шагов AnimStep прошло за d.
 func steps(d time.Duration) int { return int(max(d, 0) / AnimStep) }
 
+// closingLike — анимация, которая начинается с поворота ядра к «запечатан».
+func closingLike(dir string) bool { return dir == "closing" || dir == "alarm" }
+
+// animMark — где ядро у анимации a в момент now.
+func animMark(a iconAnim, now time.Time) int {
+	if !closingLike(a.dir) {
+		return a.mark
+	}
+	return max(a.mark-steps(now.Sub(a.at)), 0)
+}
+
 // closingDone — закрытие a в момент now дошло до кадра «запечатан»:
 // ядро повернулось (a.mark шагов), штыри задвинуты.
 func closingDone(a iconAnim, now time.Time) bool {
@@ -137,6 +160,9 @@ func (m model) iconFrames() ([]iconLook, int) {
 			body = m.st.Color(theme.Paused) // ещё открыт
 		}
 		k := steps(m.now.Sub(a.at))
+		if d == "alarm" {
+			return alarmFrames(a, m.st.Color(theme.Busy), k)
+		}
 		if d == "opening" {
 			frames := make([]iconLook, 3)
 			for p := range frames {
@@ -160,9 +186,9 @@ func (m model) iconFrames() ([]iconLook, int) {
 		return frames, turn + (k-turn)%3
 	}
 
+	pin := m.restMark()
 	state, _ := m.view()
 	c := m.stateColor(m.st, state)
-	pin := m.restMark()
 	if m.turning() {
 		t := m.turn
 		frames := make([]iconLook, 3)
@@ -184,4 +210,20 @@ func (m model) iconFrames() ([]iconLook, int) {
 		return []iconLook{look, off}, 1
 	}
 	return []iconLook{look}, 0
+}
+
+// alarmFrames — кадры тревоги a (цвет c) и текущий на шаге k: ядро от
+// a.mark до 0 (штыри выдвинуты), потом штыри 2, 1, 2, 1… — архив занят,
+// до конца не задвинуть.
+func alarmFrames(a iconAnim, c color.Color, k int) ([]iconLook, int) {
+	var frames []iconLook
+	for mark := a.mark; mark > 0; mark-- {
+		frames = append(frames, iconLook{body: c, pins: c, pin: 2, mark: mark})
+	}
+	turn := len(frames)
+	frames = append(frames, iconLook{body: c, pins: c, pin: 2}, iconLook{body: c, pins: c, pin: 1})
+	if k < turn {
+		return frames, k
+	}
+	return frames, turn + (k-turn)%2
 }

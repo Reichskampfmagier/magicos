@@ -124,6 +124,8 @@ type model struct {
 	// закрывает, и после закрытия архива оно закрывается само.
 	panicView   bool
 	panicPopped bool
+	pinned      bool   // окно помечено для sway как окно тревожной кнопки (pinPanic)
+	alarm       bool   // тревожная кнопка проверяет архив (panicFirst)
 	working     string // "opening", "closing" или ""
 	auth        *authField
 	status      string
@@ -190,7 +192,7 @@ func pollLayout() tea.Cmd {
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
 func (m model) animate() bool {
 	return m.working != "" || m.snap.doing != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone ||
-		m.animDir() != "" || m.turning() || m.finish.dir != ""
+		m.animDir() != "" || m.turning() || m.finish.dir != "" || !m.panicAt.IsZero()
 }
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
@@ -239,6 +241,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, cmd := m.update(msg)
 	if m, ok := mm.(model); ok && !m.quit {
 		m.trackAnim()
+		if m.window && m.panicView != m.pinned {
+			m.pinned = m.panicView
+			cmd = tea.Batch(cmd, pinPanic(m.pinned))
+		}
 		return m, tea.Batch(cmd, m.syncIcon(), m.tick())
 	}
 	return mm, cmd
@@ -328,7 +334,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case doneMsg:
-		m.working = ""
+		m.working, m.alarm = "", false
 		if m.auth != nil {
 			m.dropAuth()
 		}
@@ -378,7 +384,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.panicPopped = m.panicPopped || msg.popped
 		return m.panic()
 	case panicAskMsg:
-		m.working = ""
+		m.working, m.alarm = "", false
 		m.snap, m.loaded = msg.s, true
 		m.panicAt, m.panicView = time.Now(), true
 		return m, m.tick()
@@ -526,14 +532,14 @@ func (m model) panic() (tea.Model, tea.Cmd) {
 	m.choosing = false
 	m.dropForm()
 	m.hideKey()
-	m.working = "closing"
+	m.working, m.alarm = "closing", true
 	u, p := m.u, m.p
 	return m, tea.Batch(func() tea.Msg { return panicFirst(u, p) }, m.tick())
 }
 
 // kill — убить держателей и закрыть; soft — сначала SIGTERM.
 func (m model) kill(soft bool) (tea.Model, tea.Cmd) {
-	m.panicAt = time.Time{}
+	m.panicAt, m.alarm = time.Time{}, false
 	m.status = ""
 	m.working = "closing"
 	u, p := m.u, m.p

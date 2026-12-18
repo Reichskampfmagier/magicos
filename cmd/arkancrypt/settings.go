@@ -196,6 +196,9 @@ func (m model) settingsRows(st theme.Styles, w int) []string {
 	var rows []string
 	for i := range nSettings {
 		rows = append(rows, m.settingRow(st, i, w))
+		if i == setIdleTime { // автозакрытие — отдельно от пароля и ключа
+			rows = append(rows, sepLine(st, w))
+		}
 	}
 	return rows // под строками — поля паролей (formLines), если открыты
 }
