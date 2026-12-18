@@ -21,7 +21,10 @@ import (
 const MinFree = 5 << 30 // 5 ГБ
 
 // freeSpace — сколько места свободно для пользователя на ФС папки dir.
-func freeSpace(dir string) (uint64, error) {
+// Переменная, чтобы тесты не зависели от места на диске сборки.
+var freeSpace = statFree
+
+func statFree(dir string) (uint64, error) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(dir, &fs); err != nil {
 		return 0, err

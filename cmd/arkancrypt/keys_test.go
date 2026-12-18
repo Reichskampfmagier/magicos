@@ -112,6 +112,9 @@ func TestKeysOnFile(t *testing.T) {
 // Бэкап разреженный и маленький; второй в ту же минуту не затирает первый;
 // восстановление — только когда архива нет, файл тот же и снова LUKS.
 func TestBackupRestore(t *testing.T) {
+	// Временная папка теста бывает в tmpfs с малым местом: порог тут не проверяем.
+	defer func(f func(string) (uint64, error)) { freeSpace = f }(freeSpace)
+	freeSpace = func(string) (uint64, error) { return 1 << 50, nil }
 	src := testLuks(t, "pass")
 	p := testPaths(t)
 	os.MkdirAll(p.Data, 0o700)
