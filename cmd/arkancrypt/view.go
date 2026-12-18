@@ -40,7 +40,7 @@ func (m model) View() tea.View {
 	default:
 		v = tea.NewView(m.inlineView())
 	}
-	v.AltScreen = m.window // окно — целиком наше
+	v.AltScreen = m.window || m.shownKey != nil // ключ восстановления — не в прокрутку терминала
 	v.KeyboardEnhancements = theme.Keyboard
 	return v
 }
@@ -100,8 +100,8 @@ func (m model) parts(st theme.Styles) (head, rest []string, fields bool) {
 	sn := m.snap
 	state, word := m.view()
 	first := "  " + st.Dim.Render("status: ") + fg(m.stateColor(st, state), theme.Glyph(state)+" "+word)
-	if m.confirm {
-		first += "  " + m.st.Chip(theme.Progress, "close?")
+	if m.confirm != "" {
+		first += "  " + m.st.Chip(theme.Progress, m.confirm+"?")
 	}
 	if !m.panicAt.IsZero() {
 		first += "  " + m.st.Chip(theme.Alert, "kill?")
@@ -165,7 +165,14 @@ func (m model) stateColor(st theme.Styles, state theme.State) color.Color {
 // rows — строки шириной w: слева — head, справа от них — крупный значок
 // состояния (если влезает), ниже — остальное и поля пароля.
 func (m model) rows(st theme.Styles, w int) []string {
-	if m.settings {
+	switch {
+	case m.shownKey != nil:
+		return m.keyRows(st)
+	case m.choosing:
+		return m.restoreRows(st, 2+len(m.backups))
+	case m.settings && m.form != formNone:
+		return append(m.settingsRows(st, w), m.formLines(st, w)...)
+	case m.settings:
 		return m.settingsRows(st, w)
 	}
 	head, rest, fields := m.parts(st)
@@ -218,8 +225,9 @@ func (m model) rows(st theme.Styles, w int) []string {
 	return rows
 }
 
-// createNote — под полями создания: ключа восстановления пока нет.
-const createNote = "no recovery key · forgotten password = lost data"
+// createNote — под полями создания: ключа восстановления пока нет, его
+// добавляют в настройках открытого архива.
+const createNote = "forgotten password = lost data · recovery key: s, when open"
 
 func maxWidth(ls []string) int {
 	n := 0
@@ -320,7 +328,13 @@ func (m model) hints() []theme.KeyHint {
 		return []theme.KeyHint{h("enter", "next"), h("↑↓", "field"), h("esc", "cancel")}
 	case m.creating:
 		return []theme.KeyHint{h("enter", "create"), h("↑↓", "field"), h("esc", "cancel")}
-	case m.confirm:
+	case m.shownKey != nil:
+		return []theme.KeyHint{h("enter", "written down")}
+	case m.choosing:
+		return m.chooseHints()
+	case m.confirm == "backup":
+		return []theme.KeyHint{h("enter", "back up"), h("esc", "cancel")}
+	case m.confirm != "":
 		return []theme.KeyHint{h("enter", "close"), h("esc", "keep open")}
 	case !m.panicAt.IsZero():
 		return []theme.KeyHint{h("enter", "kill now"), h("ctrl+win+a", "kill"), h("esc", "cancel")}
@@ -335,10 +349,19 @@ func (m model) hints() []theme.KeyHint {
 		} else if m.loaded && m.snap.err == nil {
 			hs = append(hs, h("f", "create"))
 		}
+		if m.canBackup() {
+			hs = append(hs, h("b", "backup"))
+		}
+		if m.canRestore() {
+			hs = append(hs, h("r", "restore"))
+		}
 	case stLoop, stUnlocked:
 		hs = append(hs, h("enter", "finish opening"), h("f", "close"))
 	case stMounted:
 		hs = append(hs, h("f", "close"))
 	}
-	return append(hs, h("s", "settings"), h("q", "quit"))
+	if m.canSettings() {
+		hs = append(hs, h("s", "settings"))
+	}
+	return append(hs, h("q", "quit"))
 }

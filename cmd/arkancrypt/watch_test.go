@@ -38,6 +38,11 @@ func TestSettingsMenu(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
 	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}}
+	closed := m
+	closed.snap = snapshot{exists: true}
+	if key(closed, 's', "s").settings {
+		t.Fatal("s opened settings on a closed archive")
+	}
 	m = key(m, 's', "s")
 	if !m.settings {
 		t.Fatal("s did not open settings")

@@ -13,7 +13,7 @@ import (
 	"magicos/internal/theme"
 )
 
-const usageText = `usage: arkancrypt [--window | --toggle | create | status --json | panic | watch]`
+const usageText = `usage: arkancrypt [--window | --toggle | create | status --json | panic | backup | restore <file> | watch]`
 
 func main() {
 	// Без дампа памяти при падении; другие программы пользователя не могут
@@ -40,6 +40,10 @@ func main() {
 		runPanic(defaultPaths())
 	case "status":
 		runStatus(defaultPaths(), args[1:])
+	case "backup":
+		runBackup(defaultPaths())
+	case "restore":
+		runRestore(defaultPaths(), args[1:])
 	case "watch":
 		runWatch(defaultPaths())
 	default:

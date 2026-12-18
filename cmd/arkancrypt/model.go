@@ -104,8 +104,16 @@ type model struct {
 	setSel   int        // строка меню
 	conf     conf       // настройки, пока открыто меню
 	edit     *idleField // правится время простоя
+	form     int        // поля паролей в настройках (formPass, formAddKey, formDelKey)
+	old      secretField
+	slots    int    // занятых слотов ключей: 1 — только пароль, 2 — и ключ восстановления
+	shownKey []byte // новый ключ восстановления на экране
 
-	confirm bool      // вопрос «close?»
+	choosing bool     // список бэкапов (R)
+	backups  []string // бэкапы, новые сверху
+	pick     int
+
+	confirm string    // вопрос у строки: «close?» или «backup?»
 	panicAt time.Time // вопрос «kill?»: когда нажали тревожную кнопку
 	working string    // "opening", "closing" или ""
 	auth    *authField
@@ -115,7 +123,7 @@ type model struct {
 }
 
 func newModel(p paths, u udisks, agent *polkit.Agent) model {
-	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret(), repeat: newSecret()}
+	return model{p: p, u: u, agent: agent, st: theme.New(), now: time.Now(), pass: newSecret(), repeat: newSecret(), old: newSecret()}
 }
 
 func (m model) Init() tea.Cmd {
@@ -162,7 +170,7 @@ func pollLayout() tea.Cmd {
 
 // animate — нужна ли перерисовка по таймеру: мигает процесс или каретка.
 func (m model) animate() bool {
-	return m.working != "" || m.asking || m.creating || m.auth != nil || m.edit != nil
+	return m.working != "" || m.asking || m.creating || m.auth != nil || m.edit != nil || m.form != formNone
 }
 
 // tick запускает мигание, если оно нужно и ещё не идёт.
@@ -209,6 +217,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if mm, cmd, ok := m.secretsUpdate(msg); ok {
+		return mm, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
@@ -226,7 +237,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case snapMsg:
 		m.snap, m.loaded = snapshot(msg), true
 		if m.snap.s.Stage == stClosed {
-			m.confirm, m.panicAt = false, time.Time{} // закрыли снаружи
+			m.panicAt = time.Time{} // закрыли снаружи
+		}
+		if (m.confirm == "close" && m.snap.s.Stage == stClosed) || (m.confirm == "backup" && !m.canBackup()) {
+			m.confirm = ""
+		}
+		if m.choosing && !m.canRestore() {
+			m.choosing = false // архив появился снаружи
+		}
+		if m.settings && !m.canSettings() && m.working == "" {
+			m.settings, m.edit = false, nil // настройки — только на открытом
+			m.dropForm()
 		}
 		if m.asking && m.snap.s.Stage >= stUnlocked {
 			m.dropPass() // открыли снаружи
@@ -240,7 +261,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case layoutMsg:
 		m.layout = string(msg)
-		if m.asking || m.creating {
+		if m.asking || m.creating || m.form != formNone {
 			return m, pollLayout()
 		}
 
@@ -346,6 +367,15 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.working != "" {
 		return m, nil // udisks2 работает: прерывать нельзя
 	}
+	if m.shownKey != nil {
+		if k == "enter" || k == "esc" {
+			m.hideKey() // записал — экран закрыть, ключ затереть
+		}
+		return m, nil
+	}
+	if m.choosing {
+		return m.chooseKey(k)
+	}
 	if m.asking {
 		return m.passKey(msg, k)
 	}
@@ -353,7 +383,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.createKey(msg, k)
 	}
 	if m.settings {
-		return m.settingsKey(k)
+		return m.settingsKey(msg, k)
 	}
 	if !m.panicAt.IsZero() {
 		m.panicAt = time.Time{} // любая клавиша, кроме Enter, только снимает вопрос
@@ -362,9 +392,13 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.confirm {
-		m.confirm = false // любая клавиша, кроме Enter, только снимает вопрос
+	if m.confirm != "" {
+		what := m.confirm
+		m.confirm = "" // любая клавиша, кроме Enter, только снимает вопрос
 		if k == "enter" {
+			if what == "backup" {
+				return m.startBackup()
+			}
 			return m.start(true)
 		}
 		return m, nil
@@ -378,13 +412,23 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "h":
 		m.help = true
 	case "s":
-		return m.openSettings()
+		if m.canSettings() {
+			return m.openSettings()
+		}
+	case "b":
+		if m.canBackup() {
+			m.confirm, m.status = "backup", ""
+		}
+	case "r":
+		if m.canRestore() {
+			return m.openRestore()
+		}
 	case "f":
 		// F — открыть или закрыть: закрыт — как Enter; открыт или открыт
 		// наполовину — вопрос «close?» (довести открытие — Enter).
 		if m.snap.s.Stage != stClosed {
 			if !m.snap.s.Other {
-				m.confirm, m.status = true, ""
+				m.confirm, m.status = "close", ""
 			}
 			return m, nil
 		}
@@ -433,7 +477,10 @@ func (m model) panic() (tea.Model, tea.Cmd) {
 		m.dropAuth()
 	}
 	m.dropPass()
-	m.confirm, m.settings, m.edit, m.status = false, false, nil, ""
+	m.confirm, m.settings, m.edit, m.status = "", false, nil, ""
+	m.choosing = false
+	m.dropForm()
+	m.hideKey()
 	m.working = "closing"
 	u, p := m.u, m.p
 	return m, tea.Batch(func() tea.Msg { return panicFirst(u, p) }, m.tick())

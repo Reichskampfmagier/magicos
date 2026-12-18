@@ -137,7 +137,7 @@ func newArchive(path string) (*os.File, error) {
 // lockState — блокировка действий, меняющих состояние: два экземпляра
 // arkancrypt не делают одно и то же одновременно. Снимается закрытием
 // файла (и сама — когда процесс умирает). В файле — что делается
-// (what: opening, closing, creating): его читает peekLock.
+// (what: opening, closing, creating, backing up, restoring, updating): его читает peekLock.
 func lockState(p paths, what string) (*os.File, error) {
 	if err := os.MkdirAll(p.Runtime, 0o700); err != nil {
 		return nil, err
@@ -172,7 +172,7 @@ func peekLock(p paths) string {
 	b := make([]byte, 16)
 	n, _ := f.ReadAt(b, 0)
 	switch w := string(b[:n]); w {
-	case "opening", "closing", "creating":
+	case "opening", "closing", "creating", "backing up", "restoring", "updating":
 		return w
 	}
 	return ""

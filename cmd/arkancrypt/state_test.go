@@ -185,16 +185,16 @@ func TestCloseConfirm(t *testing.T) {
 	m.loaded = true
 	m.snap = snapshot{exists: true, s: archState{Stage: stMounted, Mount: "/m"}}
 	m = key(m, 'f', "f")
-	if !m.confirm {
+	if m.confirm != "close" {
 		t.Fatal("f did not ask close?")
 	}
 	m = key(m, 'f', "f")
-	if m.confirm || m.working != "" {
+	if m.confirm != "" || m.working != "" {
 		t.Fatal("second f must only drop the question")
 	}
 	m = key(m, 'f', "f")
 	m = key(m, tea.KeyEscape, "")
-	if m.confirm || m.quit {
+	if m.confirm != "" || m.quit {
 		t.Fatal("esc must only drop the question")
 	}
 }
@@ -210,7 +210,7 @@ func TestPasswordField(t *testing.T) {
 	}
 	m = key(m, 'q', "q")
 	m = key(m, 'f', "f")
-	if m.quit || m.confirm || string(m.pass.text) != "qf" {
+	if m.quit || m.confirm != "" || string(m.pass.text) != "qf" {
 		t.Fatalf("letters are not text: quit=%v %q", m.quit, string(m.pass.text))
 	}
 	// Ввод не отображается.
@@ -286,7 +286,19 @@ func TestWindowFits(t *testing.T) {
 			holders: many, swaps: []string{"/dev/sda2", "/dev/sdb2"}},
 	} {
 		m.snap = sn
-		for _, mm := range []model{m, key(m, tea.KeyEnter, ""), key(m, 's', "s")} {
+		withKey := m
+		withKey.shownKey = []byte("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789")
+		choosing := m
+		choosing.choosing, choosing.backups = true, []string{"/h/arkancrypt-2026-12-18-0905.tar.zst", "/h/b", "/h/c", "/h/d", "/h/e", "/h/f", "/h/g", "/h/i", "/h/j", "/h/k"}
+		form := key(m, 's', "s")
+		if form.settings {
+			form.setSel = setPassword
+			form = key(form, tea.KeyEnter, "")
+		}
+		for _, mm := range []model{m, key(m, tea.KeyEnter, ""), key(m, 's', "s"), withKey, choosing, form} {
+			if mm.settings && mm.snap.s.Stage != stMounted {
+				t.Error("settings opened on a closed archive")
+			}
 			mm.status = "files in use"
 			lines := strings.Split(mm.View().Content, "\n")
 			if len(lines) != WindowRows {

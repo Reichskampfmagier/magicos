@@ -98,6 +98,9 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 			m.secretLine(st, "repeat", m.repeat, m.field == 1, tw),
 			"  "+st.Dim.Render(createNote))
 	}
+	if m.settings && m.form != formNone {
+		bottom = append(bottom, m.formLines(st, tw)...)
+	}
 	if m.auth != nil {
 		bottom = append(bottom, m.authLine(st))
 	}
@@ -109,9 +112,15 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 	room := max(ih-len(head)-len(bottom)-len(notes), 0)
 	text := append(head[:len(head):len(head)], m.holderLines(st, room)...)
 	text = append(text, notes...)
-	if m.settings {
+	switch {
+	case m.shownKey != nil:
+		text = m.keyRows(st)
+	case m.choosing:
+		text = m.restoreRows(st, ih-len(bottom))
+	case m.settings:
 		text = m.settingsRows(st, tw)
 	}
+	text = text[:min(len(text), max(ih-len(bottom), 0))]
 	for len(text)+len(bottom) < ih {
 		text = append(text, "")
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -160,15 +161,29 @@ func (u udisks) open(p paths, pass []byte) (s archState, err error) {
 		}
 		// keyfile_contents — ровно эти байты, как cryptsetup --key-file=-.
 		// discard — возврат места: btrfs → LUKS → loop → файл.
-		var clear dbus.ObjectPath
-		err := u.obj(s.Loop).Call(ifEncrypted+".Unlock", interactive, "", opts{
-			"keyfile_contents": dbus.MakeVariant(pass),
-			"discard":          dbus.MakeVariant(true),
-		}).Store(&clear)
-		if err != nil {
-			if wrongPass(err) {
-				return s, errWrongPass
+		unlock := func(secret []byte) (dbus.ObjectPath, error) {
+			var clear dbus.ObjectPath
+			err := u.obj(s.Loop).Call(ifEncrypted+".Unlock", interactive, "", opts{
+				"keyfile_contents": dbus.MakeVariant(secret),
+				"discard":          dbus.MakeVariant(true),
+			}).Store(&clear)
+			if err != nil && wrongPass(err) {
+				err = errWrongPass
 			}
+			return clear, err
+		}
+		clear, err := unlock(pass)
+		if errors.Is(err, errWrongPass) {
+			// Ключ восстановления, набранный не в точной записи (строчными,
+			// без дефисов), — ещё раз в точной.
+			if key := recoveryForm(pass); key != nil && !bytes.Equal(key, pass) {
+				clear, err = unlock(key)
+				for i := range key {
+					key[i] = 0 // clear здесь — путь, а не встроенная функция
+				}
+			}
+		}
+		if err != nil {
 			return s, err
 		}
 		s.Stage, s.Clear = stUnlocked, clear

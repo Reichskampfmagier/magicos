@@ -13,13 +13,17 @@ import (
 	"magicos/internal/theme"
 )
 
-// Настройки (S) — как в intrusive. Две строки:
+// Настройки (S) — как в intrusive, только на открытом архиве. Строки:
 //
 //   - idle close: off/on, Enter (или F) переключает и сразу сохраняет;
 //   - idle time: часы и минуты простоя. Enter (или F) — править в строке:
 //     ←/→ — ячейка, ↑/↓ — значение по кругу, цифры — как на табло в clock
 //     (первая встаёт в правый разряд, следующая сдвигает её влево; больше
-//     предела — предел). Enter или F — сохранить, Esc — отменить.
+//     предела — предел). Enter или F — сохранить, Esc — отменить;
+//   - password: Enter — поля current, new, repeat (secrets.go);
+//   - recovery key: off/on — есть ли ключ. Нет — Enter добавляет (пароль,
+//     потом экран с ключом); есть — X ставит «remove key?» и поле пароля,
+//     Enter с паролем удаляет.
 //
 // ↑/↓ — строка, S или Esc — закрыть меню. Служба watch подхватывает новое
 // значение сама.
@@ -27,10 +31,12 @@ import (
 const (
 	setIdleOn = iota
 	setIdleTime
+	setPassword
+	setRecovery
 	nSettings
 )
 
-var settingNames = [nSettings]string{"idle close", "idle time"}
+var settingNames = [nSettings]string{"idle close", "idle time", "password", "recovery key"}
 
 const settingLabelW = 14
 
@@ -85,14 +91,24 @@ func (f *idleField) digit(d int) {
 
 func (f *idleField) minutes() int { return f.v[0]*60 + f.v[1] }
 
+// canSettings — настройки доступны только на открытом архиве: закрытым он
+// никому не виден, и менять в нём нечего.
+func (m model) canSettings() bool {
+	return m.loaded && m.snap.s.Stage == stMounted && !m.snap.s.Other
+}
+
 func (m model) openSettings() (tea.Model, tea.Cmd) {
 	m.settings, m.setSel, m.conf, m.status = true, 0, loadConf(m.p), ""
+	m.slots = slotCount(m.p)
 	return m, nil
 }
 
-func (m model) settingsKey(k string) (tea.Model, tea.Cmd) {
+func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	if m.edit != nil {
 		return m.editKey(k)
+	}
+	if m.form != formNone {
+		return m.formKey(msg, k)
 	}
 	switch k {
 	case "s", "esc", "backspace", "q":
@@ -108,13 +124,26 @@ func (m model) settingsKey(k string) (tea.Model, tea.Cmd) {
 		m.setSel = min(m.setSel+1, nSettings-1)
 	case "enter", "f":
 		m.status = ""
-		if m.setSel == setIdleOn {
+		switch m.setSel {
+		case setIdleOn:
 			c := m.conf
 			c.IdleOff = !c.IdleOff
 			return m.saveSettings(c)
+		case setIdleTime:
+			m.edit = newIdleField(m.conf.idleMinutes())
+			return m, m.tick()
+		case setPassword:
+			return m.openForm(formPass)
+		case setRecovery:
+			if m.slots == 1 {
+				return m.openForm(formAddKey)
+			}
 		}
-		m.edit = newIdleField(m.conf.idleMinutes())
-		return m, m.tick()
+	case "x":
+		if m.setSel == setRecovery && m.slots > 1 {
+			m.status = ""
+			return m.openForm(formDelKey)
+		}
 	}
 	return m, nil
 }
@@ -164,11 +193,23 @@ func (m model) saveSettings(c conf) (tea.Model, tea.Cmd) {
 
 // settingsRows — строки меню настроек шириной w (без рамки).
 func (m model) settingsRows(st theme.Styles, w int) []string {
-	rows := []string{"  " + st.Header.Render("settings"), ""}
+	var rows []string
+	if m.form == formNone {
+		rows = []string{"  " + st.Header.Render("settings"), ""}
+	}
 	for i := range nSettings {
 		rows = append(rows, m.settingRow(st, i, w))
 	}
+	if m.form != formNone {
+		return rows // под строками — поля паролей (formLines)
+	}
 	notes := []string{"no input this long — archive closes", "files in use — it waits for them"}
+	switch m.setSel {
+	case setPassword:
+		notes = []string{"data stays as it is · only the password changes", "old backups open with the old password"}
+	case setRecovery:
+		notes = []string{"opens the archive if the password is forgotten", "shown once · write it down"}
+	}
 	if m.edit != nil {
 		notes = []string{idleCells[m.edit.cell].name}
 	}
@@ -212,6 +253,25 @@ func (m model) settingRow(st theme.Styles, i, w int) string {
 			row += n.Render(fmt.Sprintf("%02d", v[j])) + dim.Render(c.post)
 		}
 		row += bg.Foreground(st.Gray[0]).Render(" idle")
+	case setPassword:
+		row += bg.Render(" ") + bg.Foreground(st.Gray[2]).Render("••••••••")
+		if m.form == formPass {
+			row += bg.Render("  ") + st.Chip(theme.Progress, "change?")
+		}
+	case setRecovery:
+		switch {
+		case m.slots < 1:
+			row += bg.Render(" ") + bg.Foreground(st.Gray[1]).Render("unknown")
+		default:
+			on := m.slots > 1
+			row += st.Button(theme.Off, "off", !on) + bg.Render(" ") + st.Button(theme.Active, "on", on)
+		}
+		switch m.form {
+		case formAddKey:
+			row += bg.Render("  ") + st.Chip(theme.Progress, "add key?")
+		case formDelKey:
+			row += bg.Render("  ") + st.Chip(theme.Alert, "remove key?")
+		}
 	}
 	return row + bg.Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
 }
@@ -221,11 +281,25 @@ func (m model) settingsHints() []theme.KeyHint {
 	if m.edit != nil {
 		return []theme.KeyHint{h("←→", "field"), h("↑↓ 0-9", "value"), h("enter", "save"), h("esc", "cancel")}
 	}
-	do := "on/off"
-	if m.setSel == setIdleTime {
-		do = "edit"
+	if m.form != formNone {
+		return m.formHints()
 	}
-	return []theme.KeyHint{h("↑↓", "select"), h("enter", do), h("s", "done")}
+	hs := []theme.KeyHint{h("↑↓", "select")}
+	switch m.setSel {
+	case setIdleOn:
+		hs = append(hs, h("enter", "on/off"))
+	case setIdleTime:
+		hs = append(hs, h("enter", "edit"))
+	case setPassword:
+		hs = append(hs, h("enter", "change"))
+	case setRecovery:
+		if m.slots == 1 {
+			hs = append(hs, h("enter", "add"))
+		} else if m.slots > 1 {
+			hs = append(hs, h("x", "remove"))
+		}
+	}
+	return append(hs, h("s", "done"))
 }
 
 // fileExists — есть ли файл (отметки службы watch).

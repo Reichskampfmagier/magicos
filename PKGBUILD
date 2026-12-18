@@ -14,6 +14,7 @@ depends=(
 	'wireguard-tools' 'iptables'                                  # wifi: vpn
 	'udisks2' 'util-linux'                                        # mnt
 	'btrfs-progs'                                                 # arkancrypt: btrfs внутри архива (mkfs.btrfs у udisks2)
+	'cryptsetup' 'tar' 'zstd'                                     # arkancrypt: пароль и ключ восстановления, бэкап
 	'kitty' 'sway' 'fontconfig' 'pipewire-audio' 'sound-theme-freedesktop' # clock; kitty — и map (графика kitty), и компактный терминал
 	'superfile'                                                   # проводник (win+e)
 	'xkeyboard-config'                                            # layouttool: список раскладок
