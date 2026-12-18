@@ -7,32 +7,23 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"magicos/internal/theme"
 )
 
-// Строчная версия — как minicommander: линия сверху, линия снизу, боков нет.
-// Подсказки — слева в нижней линии, сообщение — справа в ней же. Справа от
-// строк состояния — значок (icon.go):
+// Строчная версия — точно такая же, как окно (window.go), только без
+// боковых линий, как в minicommander: линия сверху, линия снизу. Высота
+// и ширина — те же, в узком терминале — уже:
 //
-//	─ arkancrypt ─────────────────────────────────────────
-//	  status:          ◉ open  busy · nvim, bash     ▗▟█▙▖
-//	  health:          ● ok                          ▐███▌
-//	  data in archive: 1.2 GB                        ▝▜█▛▘
-//	  home free:       48.1 GB
-//	  ▲ unencrypted swap · /dev/sda2
-//	─ f close · s settings · q quit ── wrong password ─
-//
-// Кто держит файлы — чипом у состояния, как в mnt. Оконная (--window) — в
-// рамке со всех сторон, постоянного размера (window.go).
+//	─ arkancrypt ──────────────────────────────────────────────
+//	  status:          ◉ open  busy · nvim       ┌────────────┐
+//	  health:          ● ok                      │            │
+//	──────────────────────────────────────       │   значок   │
+//	  …                                          └────────────┘
+//	─ f close · s settings · q quit ──────── wrong password ──
 
-const (
-	MaxW       = 72 // строчная версия не шире
-	MaxHolders = 5  // больше строк держателей не показываем: «+N more»
-	headRows   = 5  // строки состояния: status, health, линия, data in archive, home free
-	sepRow     = 2  // где в них линия
-)
+// MaxW — строчный вид не шире окна без боковых линий (и мастер create).
+const MaxW = WindowCols - 2
 
 func (m model) View() tea.View {
 	var v tea.View
@@ -51,41 +42,8 @@ func (m model) View() tea.View {
 
 func (m model) inlineView() string {
 	st := m.st.Pulse(m.now)
-	w := MaxW
-	if m.width > 0 {
-		w = min(m.width, MaxW)
-	}
-
-	// Сообщение — справа в нижней линии, подсказкам — остальное место.
-	tail, tailW := "", 0
-	if m.status != "" {
-		msg := ansi.Truncate(m.status, max(w/2, 1), "…")
-		tail = " " + fg(m.statusColor(st), msg) + " " + st.FrameLine(1)
-		tailW = lipgloss.Width(msg) + 3
-	}
-	hints := m.hints()
-	bar, fits := theme.HintBar(hints, max(w-4-tailW, 0))
-	rows := m.rows(st, w)
-	if m.help && !fits {
-		rows = nil
-		for _, r := range st.HintGrid(hints, w-2) {
-			rows = append(rows, "  "+r)
-		}
-	}
-
-	var b strings.Builder
-	title := m.title(st)
-	b.WriteString(title + st.FrameLine(w-lipgloss.Width(title)) + "\n")
-	for _, r := range rows {
-		b.WriteString(ansi.Truncate(r, w, "…") + "\n")
-	}
-	left := st.FrameLine(1)
-	if bar != "" {
-		left += " " + st.Hint.Render(bar) + " "
-	}
-	b.WriteString(left + st.FrameLine(w-lipgloss.Width(left)-tailW) + tail)
-	b.WriteString(theme.Gap())
-	return b.String()
+	top, rows, bottom := m.framed(st)
+	return top + "\n" + strings.Join(rows, "\n") + "\n" + bottom + theme.Gap()
 }
 
 // title — начало верхней линии: имя, а в настройках правее — «settings».
@@ -113,7 +71,7 @@ const labelW = len("data in archive: ")
 // (в окне — от рамки, «├»), до значка — два знака.
 func sepLine(st theme.Styles, w int) string { return st.FrameLine(max(w-2, 0)) }
 
-// parts — строки состояния (headRows) и ошибки с предупреждениями; w —
+// parts — строки состояния и ошибки с предупреждениями; w —
 // ширина текста (имена в чипе «busy» — сколько влезет).
 func (m model) parts(st theme.Styles, w int) (head, notes []string) {
 	sn := m.snap
@@ -236,42 +194,6 @@ func (m model) stateColor(st theme.Styles, state theme.State) color.Color {
 		return st.Gray[2]
 	}
 	return st.Color(state)
-}
-
-// rows — строки строчного вида шириной w: строки состояния со значком
-// справа, ниже — ошибки и поля.
-func (m model) rows(st theme.Styles, w int) []string {
-	switch {
-	case m.panicView:
-		return append(m.panicRows(st, w, 2+MaxHolders+1), m.fieldLines(st, w)...)
-	case m.shownKey != nil:
-		return m.keyRows(st)
-	case m.choosing:
-		return m.restoreRows(st, 2+len(m.backups))
-	case m.settings && m.form != formNone:
-		return append(append(m.settingsRows(st, w), m.keysLine(st, w-1)), m.formLines(st, w)...)
-	case m.settings:
-		return m.settingsRows(st, w)
-	}
-	head, notes := m.parts(st, w)
-	box := m.iconBox()
-	text := append(append([]string{}, head[:sepRow]...), head[sepRow+1:]...) // линия — по месту
-	icon := w-maxWidth(text)-box.cols-1 >= 2                                 // значок — только если влезает рядом с самой длинной строкой
-	var rows []string
-	if icon {
-		head[sepRow] = sepLine(st, w-box.cols-1)
-		ic := m.iconRows(st, box)
-		for i, l := range head {
-			rows = append(rows, l+strings.Repeat(" ", max(w-lipgloss.Width(l)-box.cols-1, 0))+ic[i])
-		}
-	} else {
-		rows = append(rows, head...)
-	}
-	rows = append(rows, notes...)
-	if m.asking || m.creating {
-		rows = append(rows, m.keysLine(st, w-1))
-	}
-	return append(rows, m.fieldLines(st, w)...)
 }
 
 // keysNeeded — открыты поля паролей: над ними — раскладка и Caps Lock.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -12,7 +11,8 @@ import (
 
 // Окно arkancrypt (--window, служба magicos-arkancrypt, win+shift+a) — в
 // рамке со всех сторон, как окна volume и wifi, размер постоянный
-// (WindowCols×WindowRows). Слева — текст, справа — значок на всю высоту
+// (WindowCols×WindowRows). Строчный вид — точно такой же, только без
+// боковых линий (framed). Слева — текст, справа — значок на всю высоту
 // строк: от линий рамки до него сверху, снизу и справа поровну
 // (framedPlace). В настройках «settings» — в верхней линии, правее имени.
 // Подсказки — слева в нижней линии:
@@ -50,14 +50,34 @@ const (
 
 func (m model) windowView() string {
 	st := m.st.Pulse(m.now)
-	w, h := m.width, m.height
-	if w <= 0 || h <= 0 {
-		w, h = WindowCols, WindowRows
-	}
-	iw, ih := w-2, max(h-2, 0)
+	w, _ := m.frameSize()
+	top, rows, bottom := m.framed(st)
+	return st.Panel(w+2, top, rows, bottom)
+}
 
-	// Сообщение — справа в нижней линии, подсказкам — остальное место (как
-	// в строчном виде).
+// frameSize — место внутри рамки: в окне — размер окна без линий, в
+// строчном виде — то же, что в окне (уже, если терминал узкий).
+func (m model) frameSize() (iw, ih int) {
+	if m.window {
+		w, h := m.width, m.height
+		if w <= 0 || h <= 0 {
+			w, h = WindowCols, WindowRows
+		}
+		return w - 2, max(h-2, 0)
+	}
+	iw = WindowCols - 2
+	if m.width > 0 {
+		iw = min(m.width, iw)
+	}
+	return iw, WindowRows - 2
+}
+
+// framed — верхняя линия, строки и нижняя линия шириной frameSize: общие
+// для окна (в рамке) и строчного вида (без боковых линий).
+func (m model) framed(st theme.Styles) (top string, rows []string, bottom string) {
+	iw, ih := m.frameSize()
+
+	// Сообщение — справа в нижней линии, подсказкам — остальное место.
 	tail, tailW := "", 0
 	if m.status != "" {
 		msg := ansi.Truncate(m.status, max(iw/2, 1), "…")
@@ -66,15 +86,17 @@ func (m model) windowView() string {
 	}
 	hints := m.hints()
 	bar, fits := theme.HintBar(hints, max(iw-4-tailW, 0))
-	var rows []string
 	if m.help && !fits {
 		for _, r := range st.HintGrid(hints, iw-4) {
 			rows = append(rows, "  "+r)
 		}
+		for len(rows) < ih {
+			rows = append(rows, "")
+		}
 	} else {
 		rows = m.windowRows(st, iw, ih)
 	}
-	bottom := st.FrameLine(1)
+	bottom = st.FrameLine(1)
 	switch {
 	case fits && len(hints) > 0:
 		bottom += " " + hintLine(st, hints) + " "
@@ -82,15 +104,9 @@ func (m model) windowView() string {
 		bottom += " " + fg(st.Gray[1], bar) + " "
 	}
 	bottom += st.FrameLine(iw-lipgloss.Width(bottom)-tailW) + tail
-	top := m.title(st)
+	top = m.title(st)
 	top += st.FrameLine(iw - lipgloss.Width(top))
-	return st.Panel(w, top, rows, bottom)
-}
-
-// iconW — ширина квадрата под значок высотой ih строк, в знаках.
-func iconW(ih int) int {
-	cw, ch := cell()
-	return int(math.Round(float64(ih) * ch / cw))
+	return top, rows, bottom
 }
 
 // windowRows — ih строк шириной iw: текст слева, значок справа. Поля

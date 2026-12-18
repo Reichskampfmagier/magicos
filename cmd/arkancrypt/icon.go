@@ -40,20 +40,12 @@ const (
 	iconTopOpen, iconBotOpen = -288.0, 153.25 // открыт
 	iconCY                   = (iconTopShut + iconBotShut) / 2
 	iconHalfH                = iconCY - iconTopOpen // от центра до верхнего штыря
-	iconMargin               = 24.0                 // воздух вокруг в строчном виде
 	iconLine                 = 3.5                  // толщина контура и бороздки
 )
 
 // iconPlace — где рисунок в картинке: точка центра сейфа (0, 0 макета) в
 // пикселях и пикселей на единицу макета.
 type iconPlace struct{ x, y, k float64 }
-
-// fitPlace — рисунок по центру картинки w×h с воздухом margin (в единицах
-// макета) со всех сторон.
-func fitPlace(w, h, margin float64) iconPlace {
-	k := min(w/(2*iconHalfW+2*margin), h/(2*iconHalfH+2*margin))
-	return iconPlace{w / 2, h/2 - k*iconCY, k}
-}
 
 // housing — корпус штыря (до поворота): шестиугольник.
 var housing = [][2]float64{{-58, -125.8}, {-58, -182.43}, {-34, -224}, {34, -224}, {58, -182.43}, {58, -125.8}}
@@ -202,31 +194,25 @@ func hex(c color.Color) string {
 }
 
 func (l iconLook) key(box iconBox, cw, ch int, bg color.Color) string {
-	return fmt.Sprintf("%s/%s/%d%d/%s/%dx%d/%v/%dx%d", hex(l.body), hex(l.pins), l.pin, l.mark, hex(bg), box.cols, box.rows, box.framed, cw, ch)
+	return fmt.Sprintf("%s/%s/%d%d/%s/%dx%d/%dx%d", hex(l.body), hex(l.pins), l.pin, l.mark, hex(bg), box.cols, box.rows, cw, ch)
 }
 
 // iconBox — место значка в знаках; cols 0 — значка нет. framed — в окне,
 // у рамки.
-type iconBox struct {
-	cols, rows int
-	framed     bool
-}
+type iconBox struct{ cols, rows int }
 
-// iconBox — где значок в этом виде: в окне — справа на всю высоту, в
-// строчном виде — квадрат у строк состояния.
+// iconBox — где значок: справа на всю высоту строк, в окне и в строчном
+// виде одинаково (frameSize). На экране ключа восстановления значка нет.
 func (m model) iconBox() iconBox {
-	w, h := m.width, m.height
-	if m.window {
-		if w <= 0 || h <= 0 {
-			w, h = WindowCols, WindowRows
-		}
-		ih := max(h-2, 0)
-		if m.shownKey != nil { // ключ восстановления — целиком, значок уступает место
-			return iconBox{0, ih, true}
-		}
-		return iconBox{max(min(framedCols(ih), w-2-WindowText), 0), ih, true}
+	iw, ih := m.frameSize()
+	if m.shownKey != nil { // ключ восстановления — целиком, значок уступает место
+		return iconBox{0, ih}
 	}
-	return iconBox{iconW(headRows), headRows, false}
+	cols := min(framedCols(ih), iw-WindowText)
+	if cols < theme.BigGlyphW { // узкий терминал: значку не место — всё тексту
+		cols = 0
+	}
+	return iconBox{cols, ih}
 }
 
 // cell — размер знака в пикселях; без терминала — примерное отношение.
@@ -282,10 +268,7 @@ func (m model) iconSpecs() ([]theme.PicSpec, int) {
 			Key: l.key(box, cw, ch, bg), Cols: box.cols, Rows: box.rows,
 			Draw: func() []byte {
 				pw, ph := box.cols*cw, box.rows*ch
-				if box.framed {
-					return iconPNG(pw, ph, framedPlace(box, float64(cw), float64(ch)), l, bg)
-				}
-				return iconPNG(pw, ph, fitPlace(float64(pw), float64(ph), iconMargin), l, bg)
+				return iconPNG(pw, ph, framedPlace(box, float64(cw), float64(ch)), l, bg)
 			},
 		})
 	}
