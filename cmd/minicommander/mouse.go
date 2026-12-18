@@ -33,6 +33,7 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.move(+wheelRows)
 		}
 	case tea.MouseClickMsg:
+		m.err = "" // клик — тоже следующее действие: ошибку прошлого видели
 		row, ok := m.frame.Row(ms.Y)
 		if !ok || row > m.frameRows() {
 			return m, nil // мимо окна

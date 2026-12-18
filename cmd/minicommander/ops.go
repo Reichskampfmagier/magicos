@@ -152,6 +152,61 @@ func Move(src, dst string, prog func(done, total int64)) error {
 // RemoveAll — удалить файл или папку (насовсем; для корзины есть trash.go).
 func RemoveAll(path string) error { return os.RemoveAll(path) }
 
+// errMount — путь сам смонтированный диск или держит такой внутри.
+var errMount = errors.New("mounted drive inside")
+
+// mountsFile — список точек монтирования процесса (тесты подменяют).
+var mountsFile = "/proc/self/mountinfo"
+
+// hasMount — p или что-то внутри p — точка монтирования. Такое не
+// удаляем насовсем и не убираем в корзину: os.RemoveAll зашёл бы на
+// смонтированный диск и стёр его содержимое. Список не прочитался — да
+// (не знаем — не рискуем). Ссылка — нет: удаляется сама ссылка.
+func hasMount(p string) bool {
+	if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	rp, err := filepath.EvalSymlinks(p) // точки монтирования записаны настоящими путями
+	if err != nil {
+		rp = filepath.Clean(p)
+	}
+	data, err := os.ReadFile(mountsFile)
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 {
+			continue
+		}
+		mp := unescapeMount(f[4]) // пятое поле mountinfo — точка монтирования
+		if mp == rp || strings.HasPrefix(mp, rp+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// unescapeMount — путь из mountinfo: пробел, табуляция, перевод строки и
+// обратная косая там записаны восьмеричными \040, \011, \012, \134.
+func unescapeMount(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && isOct(s[i+1]) && isOct(s[i+2]) && isOct(s[i+3]) {
+			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isOct(c byte) bool { return c >= '0' && c <= '7' }
+
 // UniqueName — имя, которого ещё нет в dir: при совпадении номер перед
 // расширением («f.txt» → «f 1.txt» → «f 2.txt»; папке — «sub 1»).
 func UniqueName(dir, name string) string {

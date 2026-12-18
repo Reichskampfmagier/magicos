@@ -219,10 +219,13 @@ func (m model) body(st theme.Styles, w int) []string {
 		rows = append(rows, moreLine(st, "↓", len(m.view)-hi))
 	}
 	switch {
-	case m.err != "":
-		rows = append(rows, indent+st.Error.Render(m.err))
+	case m.noAccess:
+		rows = append(rows, indent+st.Error.Render("no access"))
 	case len(m.view) == 0:
 		rows = append(rows, indent+st.Dim.Render("empty"))
+	}
+	if m.err != "" {
+		rows = append(rows, indent+st.Error.Render(m.err))
 	}
 	return rows
 }
@@ -349,7 +352,7 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 		s := st.List.Cursor
 		chip := ""
 		if m.confirm != "" {
-			chip = " " + st.Chip(theme.Alert, m.confirm) // «delete?» — красный
+			chip = " " + st.Chip(theme.Alert, m.confirm) // «trash?», «delete forever?» — красный
 		}
 		room := max(w-ansi.StringWidth(chip), 1)
 		text := ansi.Truncate(glyph+name+cols, room, "…")

@@ -68,7 +68,8 @@ type model struct {
 	releases     bool // терминал сообщает об отпускании клавиш
 	help         bool // h зажата — сетка подсказок вместо содержимого
 	quit         bool
-	err          string // «no access» — папка не читается
+	noAccess     bool   // папка не читается — «no access» вместо списка
+	err          string // ошибка последнего действия; снимается следующей клавишей или кликом
 
 	// Картинки kitty: стрелка сортировки (sortpic.go). cw, ch — размер
 	// клетки в пикселях; 0 — картинок нет, стрелка — знаком.
@@ -106,12 +107,14 @@ type model struct {
 	pendingCut     bool     // эта вставка — вырезанная
 
 	// Операции и отмена (этап 3).
-	jr          journal  // журнал операций для Ctrl+Z (только в памяти)
-	confirm     string   // вопрос у строки («delete?»/«wait?»), пусто — вопроса нет
-	pendRemove  []string // пути, ждущие подтверждения «delete?»
-	opsRunning  int      // сколько фоновых операций идёт сейчас
-	prog        opProg   // прогресс-строка (нижняя линия во время операции)
-	pendingQuit bool     // выйти, когда закончатся все фоновые операции
+	jr          journal   // журнал операций для Ctrl+Z (только в памяти)
+	confirm     string    // вопрос у строки («trash?», «delete forever?», «wait?»), пусто — вопроса нет
+	pendTrash   []string  // пути, ждущие подтверждения «trash?»
+	pendRemove  []string  // пути, ждущие подтверждения «delete forever?»
+	askedAt     time.Time // когда задан вопрос «delete forever?» (защита от двойного Enter)
+	opsRunning  int       // сколько фоновых операций идёт сейчас
+	prog        opProg    // прогресс-строка (нижняя линия во время операции)
+	pendingQuit bool      // выйти, когда закончатся все фоновые операции
 
 	// Открытие (этап 3): F — внешний редактор/просмотр.
 	release func() error // снять интерфейс на время внешней программы (main.go: p.ReleaseTerminal)
@@ -242,16 +245,41 @@ func (m *model) applyFilter() {
 	}
 }
 
-// load читает текущую папку. Не читается — ошибка видна, список пуст.
+// load читает текущую папку. Не читается — «no access», список пуст.
+// Ошибку последнего действия (m.err) не трогает: перечитывание по inotify
+// не должно стирать её раньше, чем её увидят. Из выделения уходят имена,
+// которых в папке больше нет.
 func (m *model) load() {
 	entries, err := readEntries(m.dir)
 	if err != nil {
-		m.err, m.entries, m.view, m.cursor, m.start = "no access", nil, nil, -1, 0
+		m.noAccess, m.entries, m.view, m.cursor, m.start = true, nil, nil, -1, 0
+		m.sel, m.anchor = map[string]bool{}, ""
 		return
 	}
-	m.err = ""
+	m.noAccess = false
 	m.entries = entries
+	m.pruneSel()
 	m.applyFilter() // view = отфильтровано + отсортировано; курсор на первую
+}
+
+// pruneSel — убрать из выделения имена, которых нет в списке папки
+// (удалены или переименованы, в том числе другой программой).
+func (m *model) pruneSel() {
+	if len(m.sel) == 0 {
+		return
+	}
+	here := make(map[string]bool, len(m.entries))
+	for _, e := range m.entries {
+		here[e.name] = true
+	}
+	for name := range m.sel {
+		if !here[name] {
+			delete(m.sel, name)
+		}
+	}
+	if !here[m.anchor] {
+		m.anchor = ""
+	}
 }
 
 // gotoDir переходит в папку: курсор — на landedOn (если она есть в
@@ -267,6 +295,9 @@ func (m *model) gotoDir(dir, landedOn string) {
 		landedOn = m.memo[m.dir]
 	}
 	m.clearSearch() // поиск — внутри папки: в другой папке он снят
+	// Выделение — тоже внутри папки: оно хранит только имена, и в другой
+	// папке те же имена значили бы чужие файлы.
+	m.sel, m.anchor = map[string]bool{}, ""
 	m.load()
 	if landedOn != "" {
 		for i, e := range m.view {
@@ -477,6 +508,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
+		prevErr := m.err
+		m.err = "" // ошибку прошлого действия видели — следующая клавиша её снимает
 		// Фильтр вводится: буквы — просто буквы, а не команды.
 		if m.filterInput {
 			return m.filterKey(msg)
@@ -489,19 +522,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "backspace" {
 			k = "esc" // Backspace вне текстовых полей — то же, что Esc
 		}
-		// Вопрос у строки («delete?», «wait?»): Enter подтверждает,
-		// повторное нажатие клавиши действия ничего не меняет, любая
-		// другая клавиша снимает вопрос (общее правило подтверждения).
+		// Вопрос у строки («trash?», «delete forever?», «wait?»): Enter
+		// подтверждает, повторное нажатие клавиши действия ничего не
+		// меняет, любая другая клавиша снимает вопрос (общее правило
+		// подтверждения).
 		if m.confirm != "" {
-			if k == "enter" {
-				if m.confirm == "wait?" {
-					m.confirm = ""
-					m.pendingQuit = true // выход после последней операции
-				} else {
-					m.confirmRemove()
+			switch {
+			case k == "enter" && m.confirm == "wait?":
+				m.confirm = ""
+				m.pendingQuit = true // выход после последней операции
+			case k == "enter" && m.pendTrash != nil:
+				m.trashConfirmed()
+			case k == "enter" && m.pendRemove != nil:
+				if time.Since(m.askedAt) < enterGuard {
+					m.err = prevErr // Enter из той же серии, что и «trash?», — не ответ
+					return m, nil
 				}
-			} else if k != "x" {
-				m.confirm, m.pendRemove = "", nil
+				m.confirmRemove()
+			case k == "x":
+				m.err = prevErr // повторный X — вопрос и его причина остаются как были
+			default:
+				m.confirm, m.pendTrash, m.pendRemove = "", nil, nil
 			}
 			return m, nil
 		}
@@ -568,7 +609,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+v":
 			m.pasteBuffer()
 		case "x":
-			m.trashTargets()
+			m.askTrash()
 		case "r":
 			if m.startRename() {
 				return m, m.beginPulse()
@@ -1241,41 +1282,91 @@ func inTrash(path string, names []string) error {
 	return nil
 }
 
-// trashTargets — X: выделенное в корзину (сразу, без подтверждения —
-// обратимо); в журнал — запись «deleted». Без выделения ничего не
-// происходит: строка под курсором не удаляется. Корзина недоступна —
-// вопрос «delete?» (удаление насовсем, подтверждается Enter).
-func (m *model) trashTargets() {
+// enterGuard — сколько после появления вопроса «delete forever?» Enter не
+// считается ответом: он задаётся сразу за Enter на «trash?», и второй
+// Enter той же привычной серии не должен удалить насовсем.
+const enterGuard = 500 * time.Millisecond
+
+// trashQuestion — вопрос X: сколько уйдёт в корзину (выделенное может
+// быть скрыто поиском, поэтому число видно сразу).
+func trashQuestion(n int) string {
+	if n == 1 {
+		return "trash?"
+	}
+	return fmt.Sprintf("trash %d?", n)
+}
+
+// askTrash — X: вопрос «trash?» у строки; выделенное уходит в корзину
+// после Enter. Без выделения ничего не происходит: строка под курсором не
+// удаляется.
+func (m *model) askTrash() {
 	paths := m.selPaths()
 	if len(paths) == 0 {
 		return
 	}
-	names, err := Trash(paths)
-	if err != nil {
-		m.confirm, m.pendRemove = "delete?", paths
-		return
-	}
-	m.jr.push(deletedEntry(paths, names))
-	for _, p := range paths {
-		delete(m.sel, filepath.Base(p))
-	}
-	m.load()
-	m.scroll()
+	m.confirm, m.pendTrash = trashQuestion(len(paths)), paths
 }
 
-// confirmRemove — Enter на вопросе «delete?»: удалить насовсем
+// trashConfirmed — Enter на «trash?»: каждый путь — в корзину отдельно.
+// Ушедшее в корзину — в журнал (Ctrl+Z вернёт), даже если с другими
+// путями не вышло. Не вышло — причина видна, и только для тех путей,
+// что ещё на месте и не держат смонтированный диск, — отдельный вопрос
+// «delete forever?» (удаление насовсем).
+func (m *model) trashConfirmed() {
+	paths := m.pendTrash
+	m.confirm, m.pendTrash = "", nil
+	var done, names, left []string
+	var fail error
+	failed := 0
+	for _, p := range paths {
+		name, err := trashOne(p)
+		if err != nil {
+			failed++
+			if fail == nil {
+				fail = err
+			}
+			if _, serr := os.Lstat(p); serr == nil && !hasMount(p) {
+				left = append(left, p)
+			}
+			continue
+		}
+		done, names = append(done, p), append(names, name)
+	}
+	if len(done) > 0 {
+		m.jr.push(deletedEntry(done, names))
+	}
+	m.load() // ушедшее из папки уходит и из выделения
+	m.scroll()
+	if fail == nil {
+		return
+	}
+	m.err = "not trashed: " + fail.Error()
+	if failed > 1 {
+		m.err = fmt.Sprintf("%d not trashed: %s", failed, fail)
+	}
+	if len(left) > 0 {
+		m.confirm, m.pendRemove, m.askedAt = "delete forever?", left, time.Now()
+	}
+}
+
+// confirmRemove — Enter на вопросе «delete forever?»: удалить насовсем
 // (RemoveAll; необратимо, в журнал не попадает).
 func (m *model) confirmRemove() {
 	paths := m.pendRemove
 	m.confirm, m.pendRemove = "", nil
 	var fail error
 	for _, p := range paths {
-		if err := RemoveAll(p); err != nil && fail == nil {
+		var err error
+		if hasMount(p) { // диск могли смонтировать, пока висел вопрос
+			err = fmt.Errorf("%s: %w", filepath.Base(p), errMount)
+		} else {
+			err = RemoveAll(p)
+		}
+		if err != nil && fail == nil {
 			fail = err
 		}
-		delete(m.sel, filepath.Base(p))
 	}
-	m.load()
+	m.load() // удалённое уходит и из выделения
 	m.scroll()
 	if fail != nil {
 		m.err = fail.Error()

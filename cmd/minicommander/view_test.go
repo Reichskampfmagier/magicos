@@ -392,22 +392,21 @@ func TestViewCollideMenu(t *testing.T) {
 	}
 }
 
-// Вопрос «delete?» у строки: чип виден, подсказки переключаются на
+// Вопрос «trash?» у строки: чип виден, подсказки переключаются на
 // подтверждение; Esc снимает вопрос — чип исчезает.
 func TestViewDeleteConfirm(t *testing.T) {
-	t.Setenv("HOME", "/nonexistent-home-for-ex-test") // корзина недоступна
 	m, _ := fixture(t)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
 	content := viewAt(t, m, 80, 18)
-	if !strings.Contains(content, "delete?") {
-		t.Fatalf("вид без «delete?»:\n%s", content)
+	if !strings.Contains(content, "trash?") {
+		t.Fatalf("вид без «trash?»:\n%s", content)
 	}
 	if !strings.Contains(content, "confirm") {
 		t.Fatalf("подсказки без confirm:\n%s", content)
 	}
 	m = press(m, keyPress(tea.KeyEsc))
 	content = viewAt(t, m, 80, 18)
-	if strings.Contains(content, "delete?") {
+	if strings.Contains(content, "trash?") {
 		t.Fatalf("чип всё ещё после esc:\n%s", content)
 	}
 }

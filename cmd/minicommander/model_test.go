@@ -219,8 +219,8 @@ func TestNoAccess(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
 	m := newModel(theme.New(), sub, filepath.Join(t.TempDir(), "out"))
-	if m.err == "" || m.cursor != -1 || len(m.entries) != 0 {
-		t.Fatalf("err %q cursor %d entries %d", m.err, m.cursor, len(m.entries))
+	if !m.noAccess || m.cursor != -1 || len(m.entries) != 0 {
+		t.Fatalf("noAccess %v cursor %d entries %d", m.noAccess, m.cursor, len(m.entries))
 	}
 	// Клавиши списка ничего не меняют и не падают.
 	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyUp), keyPress(tea.KeyRight))
@@ -904,8 +904,9 @@ func TestSelection(t *testing.T) {
 	}
 }
 
-// X — удаление в корзину: файла нет в папке, есть в корзине (files/<имя>);
-// запись «deleted» в журнал; Ctrl+Z возвращает файл на место.
+// X — вопрос «trash?», Enter — в корзину: файла нет в папке, есть в
+// корзине (files/<имя>); запись «deleted» в журнал; Ctrl+Z возвращает
+// файл на место.
 func TestTrashKey(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
@@ -916,8 +917,18 @@ func TestTrashKey(t *testing.T) {
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
+	if m.confirm != "trash?" {
+		t.Fatalf("confirm %q, want «trash?»", m.confirm)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
+		t.Fatal("файл ушёл до подтверждения")
+	}
+	m = press(m, keyPress(tea.KeyEnter))
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
-		t.Fatal("файл всё ещё в папке — X не удалил")
+		t.Fatal("файл всё ещё в папке — Enter не убрал в корзину")
+	}
+	if m.confirm != "" || len(m.sel) != 0 {
+		t.Fatalf("после корзины: confirm %q sel %v", m.confirm, m.sel)
 	}
 	tdir, err := TrashDir(filepath.Join(dir, "x.txt"))
 	if err != nil {
@@ -939,8 +950,9 @@ func TestTrashKey(t *testing.T) {
 	}
 }
 
-// Корзина недоступна (HOME — никуда): X ставит вопрос «delete?», Enter
-// выполняет RemoveAll насовсем; в журнал не попадает.
+// Корзина недоступна (HOME — никуда): X, Enter — причина видна и отдельный
+// вопрос «delete forever?»; Enter сразу за ним не считается (защита от
+// двойного Enter); Enter потом — RemoveAll насовсем, в журнал не попадает.
 func TestTrashNoAccess(t *testing.T) {
 	t.Setenv("HOME", "/nonexistent-home-for-ex-test")
 	dir := t.TempDir()
@@ -950,14 +962,21 @@ func TestTrashNoAccess(t *testing.T) {
 	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
-	if m.confirm != "delete?" {
-		t.Fatalf("confirm %q, want «delete?»", m.confirm)
+	m = press(m, keyPress(' '), keyPress('x'), keyPress(tea.KeyEnter))
+	if m.confirm != "delete forever?" {
+		t.Fatalf("confirm %q, want «delete forever?»", m.confirm)
 	}
-	// Файл на месте: вопрос ещё не подтверждён.
+	if !strings.Contains(m.err, "not trashed") {
+		t.Fatalf("причина не видна: err %q", m.err)
+	}
+	m = press(m, keyPress(tea.KeyEnter)) // второй Enter той же серии — не ответ
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {
-		t.Fatalf("файл пропал до подтверждения: %v", err)
+		t.Fatalf("двойной Enter удалил насовсем: %v", err)
 	}
+	if m.confirm != "delete forever?" || !strings.Contains(m.err, "not trashed") {
+		t.Fatalf("после раннего Enter: вопрос %q, причина %q", m.confirm, m.err)
+	}
+	m.askedAt = time.Now().Add(-time.Second) // прошло время — Enter осознанный
 	m = press(m, keyPress(tea.KeyEnter))
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err == nil {
 		t.Fatal("файл не удалён насовсем после enter")
@@ -981,7 +1000,7 @@ func TestUndoRefusal(t *testing.T) {
 	m := newModel(theme.New(), dir, filepath.Join(t.TempDir(), "out"))
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
-	m = press(m, keyPress(' '), keyPress('x')) // выделить и в корзину, запись в журнале
+	m = press(m, keyPress(' '), keyPress('x'), keyPress(tea.KeyEnter)) // выделить и в корзину, запись в журнале
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("new"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1001,10 +1020,10 @@ func TestUndoRefusal(t *testing.T) {
 	}
 }
 
-// Вопрос «delete?»: повторный X — ничего; Esc снимает вопрос и больше
+// Вопрос «trash?»: повторный X — ничего; Esc снимает вопрос и больше
 // ничего не делает; любая другая клавиша тоже снимает вопрос.
 func TestConfirmEsc(t *testing.T) {
-	t.Setenv("HOME", "/nonexistent-home-for-ex-test")
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1013,11 +1032,11 @@ func TestConfirmEsc(t *testing.T) {
 	mm, _ := m.Update(tea.WindowSizeMsg{Height: 18})
 	m = mm.(model)
 	m = press(m, keyPress(' '), keyPress('x')) // X — только выделенное
-	if m.confirm != "delete?" {
+	if m.confirm != "trash?" {
 		t.Fatalf("confirm %q", m.confirm)
 	}
 	m = press(m, keyPress('x')) // повторное нажатие — ничего не меняется
-	if m.confirm != "delete?" {
+	if m.confirm != "trash?" {
 		t.Fatal("повторный X изменил вопрос")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "x.txt")); err != nil {

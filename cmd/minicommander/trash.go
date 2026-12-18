@@ -94,6 +94,11 @@ func trashOne(path string) (string, error) {
 	if _, err := os.Lstat(abs); err != nil {
 		return "", err
 	}
+	// Смонтированный диск в корзину не переносится: rename его не возьмёт,
+	// а запасной путь «копия + удаление» стёр бы сам диск.
+	if hasMount(abs) {
+		return "", fmt.Errorf("%s: %w", filepath.Base(abs), errMount)
+	}
 	tdir, err := TrashDir(abs)
 	if err != nil {
 		return "", err
