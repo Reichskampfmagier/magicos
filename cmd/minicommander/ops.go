@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,18 +209,72 @@ func unescapeMount(s string) string {
 func isOct(c byte) bool { return c >= '0' && c <= '7' }
 
 // UniqueName — имя, которого ещё нет в dir: при совпадении номер перед
-// расширением («f.txt» → «f 1.txt» → «f 2.txt»; папке — «sub 1»).
+// расширением («f.txt» → «f 1.txt» → «f 2.txt»; папке — «photos.2024 1»;
+// «.bashrc» → «.bashrc 1»; «a.tar.gz» → «a 1.tar.gz»). Папка это или
+// файл — по тому, что уже лежит под этим именем.
 func UniqueName(dir, name string) string {
-	if !exists(filepath.Join(dir, name)) {
+	st, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
 		return name
 	}
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
 	for i := 1; ; i++ {
-		cand := fmt.Sprintf("%s %d%s", base, i, ext)
+		cand := numberedName(name, i, st.IsDir())
 		if !exists(filepath.Join(dir, cand)) {
 			return cand
 		}
+	}
+}
+
+// numberedName — имя с номером i перед расширением; 0 — само имя.
+func numberedName(name string, i int, dir bool) string {
+	if i == 0 {
+		return name
+	}
+	base, ext := splitExt(name, dir)
+	return fmt.Sprintf("%s %d%s", base, i, ext)
+}
+
+// compoundExts — двойные расширения архивов: номер ставится перед ними.
+var compoundExts = []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar.lz", ".tar.lz4", ".tar.lzma", ".tar.br"}
+
+// splitExt — основа и расширение имени. У папки и у скрытого файла без
+// второй точки («.bashrc») расширения нет; «расширение» с пробелом
+// («v1.2 final») или слишком длинное — тоже не расширение.
+func splitExt(name string, dir bool) (string, string) {
+	if dir {
+		return name, ""
+	}
+	lower := strings.ToLower(name)
+	for _, c := range compoundExts {
+		if len(name) > len(c) && strings.HasSuffix(lower, c) {
+			return name[:len(name)-len(c)], name[len(name)-len(c):]
+		}
+	}
+	ext := filepath.Ext(name)
+	if ext == "" || ext == name || strings.ContainsRune(ext, ' ') || len(ext) > 16 {
+		return name, ""
+	}
+	return name[:len(name)-len(ext)], ext
+}
+
+// moveNoReplace — перемещение, которое ничего не перезаписывает: на месте
+// dst что-то есть — отказ «file exists». Внутри диска — renameat2 с
+// RENAME_NOREPLACE (проверка и перенос одним действием ядра); ФС не умеет
+// или другой диск — проверка, потом Move.
+func moveNoReplace(src, dst string) error {
+	err := unix.Renameat2(unix.AT_FDCWD, src, unix.AT_FDCWD, dst, unix.RENAME_NOREPLACE)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, unix.EEXIST):
+		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: fs.ErrExist}
+	case errors.Is(err, unix.EXDEV), errors.Is(err, unix.EINVAL), errors.Is(err, unix.ENOSYS):
+		if exists(dst) {
+			return &os.LinkError{Op: "rename", Old: src, New: dst, Err: fs.ErrExist}
+		}
+		return Move(src, dst, nil)
+	default:
+		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: err}
 	}
 }
 

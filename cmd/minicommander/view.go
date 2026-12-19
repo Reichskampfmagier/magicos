@@ -34,7 +34,7 @@ func hints() []theme.KeyHint {
 		{Key: "ctrl+f", Do: "find"},
 		{Key: "space", Do: "select"},
 		{Key: "x", Do: "trash"},
-		{Key: "r", Do: "rename"},
+		{Key: "n", Do: "rename"},
 		{Key: "f", Do: "open"},
 		{Key: "ctrl+c", Do: "copy"},
 		{Key: "ctrl+x", Do: "cut"},

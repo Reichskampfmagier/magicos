@@ -491,7 +491,7 @@ func TestCaretPulse(t *testing.T) {
 	if m.ticking || cmd != nil {
 		t.Fatal("тик должен остановиться после закрытия поля")
 	}
-	m = press(m, keyPress('r')) // переименование: поле открывается с тиком
+	m = press(m, keyPress('n')) // переименование: поле открывается с тиком
 	if !m.renameInput || !m.ticking {
 		t.Fatal("переименование: поле не открылось с тиком каретки")
 	}
@@ -502,7 +502,7 @@ func TestCaretPulse(t *testing.T) {
 func TestFieldCaretMove(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	if m.renamePos != len(m.renameText) {
 		t.Fatalf("переименование: каретка %d, не в конце %d", m.renamePos, len(m.renameText))
 	}
@@ -1094,7 +1094,7 @@ func TestReplaceUndo(t *testing.T) {
 func TestRename(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt (sub — первая строка)
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	if !m.renameInput {
 		t.Fatal("поле не открылось после r")
 	}
@@ -1137,7 +1137,7 @@ func TestRename(t *testing.T) {
 func TestRenameCancel(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown))
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	m = press(m, typeKey('q')) // часть имени набрана
 	m = press(m, keyPress(tea.KeyEsc))
 	if m.renameInput || len(m.renameText) != 0 {
@@ -1150,7 +1150,7 @@ func TestRenameCancel(t *testing.T) {
 		t.Fatal("журнал после отмены не пуст")
 	}
 	// пустое поле при Enter — тоже отмена (как Esc)
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	m = press(m, ctrl(tea.KeyBackspace))
 	m = press(m, keyPress(tea.KeyEnter))
 	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra.txt")); err != nil {
@@ -1165,7 +1165,7 @@ func TestRenameCancel(t *testing.T) {
 func TestRenameCollision(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown), keyPress(tea.KeyDown)) // apple.txt
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	m = press(m, ctrl(tea.KeyBackspace))
 	for _, r := range "Zebra.txt" {
 		m = press(m, typeKey(r))

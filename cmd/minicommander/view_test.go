@@ -232,7 +232,7 @@ func TestViewFilterInput(t *testing.T) {
 func TestViewRenameInput(t *testing.T) {
 	m, _ := fixture(t)
 	m = press(m, keyPress(tea.KeyDown)) // Zebra.txt
-	m = press(m, keyPress('r'))
+	m = press(m, keyPress('n'))
 	content := viewAt(t, m, 80, 18)
 	lines := strings.Split(content, "\n")
 	if strings.Contains(lines[0], theme.GlyphCaret) {

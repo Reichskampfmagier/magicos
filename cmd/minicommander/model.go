@@ -91,7 +91,7 @@ type model struct {
 	filterPos   int             // каретка поиска: индекс следующего знака (←/→)
 	filterInput bool            // фокус в поле поиска (верхняя линия), а не в списке
 	filter      string          // действующий поиск (нижний регистр) — по ходу ввода
-	renameInput bool            // переименование сейчас вводится (R, в верхней линии)
+	renameInput bool            // переименование сейчас вводится (N, в верхней линии)
 	renameText  []rune          // вводимое новое имя (предзаполнено старым)
 	renamePos   int             // каретка переименования: индекс следующего знака (←/→)
 	renameOld   string          // старое имя переименоываемого файла
@@ -610,7 +610,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pasteBuffer()
 		case "x":
 			m.askTrash()
-		case "r":
+		case "n": // переименование (R по правилам — сброс)
 			if m.startRename() {
 				return m, m.beginPulse()
 			}
@@ -792,7 +792,7 @@ func (m *model) clearSearch() {
 	m.filterInput, m.filterText, m.filterPos, m.filter = false, m.filterText[:0], 0, ""
 }
 
-// startRename — R: имя файла под курсором становится полем ввода
+// startRename — N: имя файла под курсором становится полем ввода
 // (предзаполнено старым именем); каретка мигает (m.picked). Курсора
 // нет — ничего.
 func (m *model) startRename() bool {
@@ -1122,7 +1122,7 @@ func movedEntry(moved []movedFile) opEntry {
 		},
 		undo: func() error {
 			for _, mv := range moved {
-				if err := Move(mv.dst, mv.src, nil); err != nil {
+				if err := moveNoReplace(mv.dst, mv.src); err != nil { // на старом месте что-то появилось — не затирать
 					return err
 				}
 			}
@@ -1209,7 +1209,8 @@ type replacedFile struct {
 
 // replacedEntry — запись журнала замены при вставке (меню r): проверка —
 // вставленный файл на месте как в снимке, старый — в корзине; отмена —
-// вернуть старый файл из корзины (перекрывает вставленный).
+// вставленное в корзину (не насовсем: у вырезанного это единственная
+// копия), старое — из корзины на его место. Поверх ничего не пишется.
 func replacedEntry(repl []replacedFile) opEntry {
 	return opEntry{
 		desc: "replaced",
@@ -1231,6 +1232,9 @@ func replacedEntry(repl []replacedFile) opEntry {
 				return err
 			}
 			for _, r := range repl {
+				if _, err := trashOne(r.path); err != nil {
+					return err
+				}
 				if err := RestoreFromTrash(tdir, r.oldName); err != nil {
 					return err
 				}
