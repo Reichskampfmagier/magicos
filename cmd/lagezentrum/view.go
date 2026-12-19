@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -26,7 +27,30 @@ func (m model) View() tea.View {
 	v.KeyboardEnhancements = theme.Keyboard // протокол kitty: Ctrl+H — не Backspace, клавиши на любой раскладке
 	v.MouseMode = tea.MouseModeAllMotion    // и движение без кнопки: фокус идёт за мышью
 	v.WindowTitle = WindowTitle
+	v.Cursor = m.cursor()
 	return v
+}
+
+// cursor — курсор терминала там, где курсор Neovim, и его вида: блок в
+// normal, черта в insert. Не мигает: мигание в MagicOS — перерисовка, а
+// не атрибут терминала. Фокус не в редакторе, поверх меню или подсказки,
+// Neovim занят — курсора нет.
+func (m model) cursor() *tea.Cursor {
+	l := m.layout()
+	s := m.scr
+	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy ||
+		s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.editW {
+		return nil
+	}
+	c := tea.NewCursor(l.editX+s.col, 1+s.row)
+	c.Blink = false
+	switch s.cursorShape() {
+	case "vertical":
+		c.Shape = tea.CursorBar
+	case "horizontal":
+		c.Shape = tea.CursorUnderline
+	}
+	return c
 }
 
 // render — весь кадр.
@@ -80,27 +104,69 @@ func (m model) topLine(st theme.Styles, l layout) string {
 	return title(st, "files", m.focus == focusTree, l.treeW) + joint(st, "┬") + tabs
 }
 
-// tabsLine — вкладки открытых файлов в линии шириной w. Пока заглушка:
-// одна вкладка-прочерк.
+// tabsLine — вкладки открытых файлов в линии шириной w. Пока одна:
+// открытый файл (заметка — без «.md»); файла нет — прочерк.
 func (m model) tabsLine(st theme.Styles, w int) string {
-	return fillLine(st, st.Tabs([]theme.Tab{{Name: "—"}}, 0, w), w)
+	name := "—"
+	if m.file != "" && m.scr != nil {
+		name = strings.TrimSuffix(filepath.Base(m.file), ".md")
+	}
+	return fillLine(st, st.Tabs([]theme.Tab{{Name: name}}, 0, w), w)
 }
 
 // bottomLine — нутро нижней линии: под деревом — линия, под редактором —
 // открытый файл, режим Neovim, строка и столбец курсора; справа — ошибка.
-// Пока заглушки — прочерки.
+// Неизвестное — прочерк.
 func (m model) bottomLine(st theme.Styles, l layout) string {
-	dash := " " + st.Row.Render("—") + " "
+	item := func(s string) string { return " " + st.Row.Render(s) + " " }
+	file, mode, pos := "—", "—", "—"
+	if m.scr != nil {
+		if m.file != "" {
+			file = m.file
+		}
+		mode = modeWord(m.scr.mode)
+		if m.pos[0] > 0 {
+			pos = posText(m.pos[0], m.pos[1])
+		}
+	}
 	var right []string
 	if m.err != "" {
 		right = []string{" " + st.Error.Render(theme.GlyphError+" "+m.err) + " "}
 	}
-	ed := items(st, []string{dash, dash, dash}, right, l.editW)
+	ed := items(st, []string{item(file), item(fmt.Sprintf("%-*s", ModeW, mode)), item(pos)}, right, l.editW)
 	if !l.tree {
 		return ed
 	}
 	return st.FrameLine(l.treeW) + joint(st, "┴") + ed
 }
+
+// ModeW — ширина слова режима: соседние подписи не прыгают.
+const ModeW = len("command")
+
+// modeWord — режим Neovim (mode_change) коротким словом.
+func modeWord(mode string) string {
+	switch {
+	case mode == "":
+		return "—"
+	case strings.Contains(mode, "select"):
+		return "select"
+	case strings.HasPrefix(mode, "insert"):
+		return "insert"
+	case strings.HasPrefix(mode, "replace"):
+		return "replace"
+	case strings.HasPrefix(mode, "visual"):
+		return "visual"
+	case strings.HasPrefix(mode, "cmdline"):
+		return "command"
+	case mode == "terminal":
+		return "terminal"
+	}
+	return "normal" // normal, operator и служебные (more, showmatch…)
+}
+
+// posText — строка и столбец курсора одной ширины, пока строк меньше
+// 10 000, а столбец меньше 1000: ширина не прыгает.
+func posText(line, col int) string { return fmt.Sprintf("%4d:%-3d", line, col) }
 
 // treeRows — дерево: l.h строк по l.treeW знаков. Пока заглушка — прочерк.
 func (m model) treeRows(st theme.Styles, l layout) []string {
@@ -110,8 +176,8 @@ func (m model) treeRows(st theme.Styles, l layout) []string {
 	return fitRows([]string{" " + st.Row.Render("—")}, l.treeW, l.h)
 }
 
-// editorRows — редактор: l.h строк по l.editW знаков. Поверх — меню
-// Alt+V или подсказки сеткой. Пока файлов нет — серое «no file».
+// editorRows — редактор: l.h строк по l.editW знаков — экран Neovim.
+// Поверх — меню Alt+V или подсказки сеткой. Файла нет — серое «no file».
 func (m model) editorRows(st theme.Styles, l layout) []string {
 	var rows []string
 	if m.help {
@@ -120,6 +186,8 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			rows[i] = " " + rows[i]
 		}
 		rows = fitRows(rows, l.editW, l.h)
+	} else if m.scr != nil {
+		rows = m.scr.rows(l.editW, l.h)
 	} else {
 		body := lipgloss.Place(l.editW, l.h, lipgloss.Center, lipgloss.Center, st.Header.Render("no file"))
 		rows = fitRows(strings.Split(body, "\n"), l.editW, l.h)

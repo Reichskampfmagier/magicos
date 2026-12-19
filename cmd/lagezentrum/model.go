@@ -33,6 +33,14 @@ type model struct {
 	releases      bool  // терминал сообщает об отпускании клавиш
 	drag          bool  // мышь тянет границу между деревом и редактором
 	err           string
+
+	ed       *editor // встроенный Neovim (nvim.go); nil — без него (тесты)
+	dir      string  // папка базы: в ней Neovim открывает файлы
+	file     string  // открытый файл, от корня базы
+	scr      *screen // экран Neovim (screen.go); nil — ещё не нарисован
+	nvimDown bool    // Neovim не запустился или завершился
+	pos      [2]int  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	asked    [2]int  // размер сетки, который у Neovim уже попросили
 }
 
 type savedMsg struct{ err error }
@@ -45,7 +53,16 @@ func newModel(set settings, err error) model {
 	return m
 }
 
-func (m model) Init() tea.Cmd { return tea.RequestBackgroundColor }
+func (m model) Init() tea.Cmd {
+	if m.ed == nil {
+		return tea.RequestBackgroundColor
+	}
+	// Размер окна ещё неизвестен: Neovim начинает с 80×24, потом
+	// подгоняется (syncSize). Цвета — пока по запасному фону, придёт
+	// настоящий — заново.
+	m.ed.lua(highlightLua, hlGroups(m.st))
+	return tea.Batch(tea.RequestBackgroundColor, m.ed.start(m.dir, m.file, 80, 24))
+}
 
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
 func (m model) layout() layout {
@@ -85,10 +102,20 @@ func (m model) save() tea.Cmd {
 	return func() tea.Msg { return savedMsg{set.save()} }
 }
 
+// Update — после любого сообщения сетка Neovim подгоняется под место
+// редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := m.update(msg)
+	return m.syncSize(), cmd
+}
+
+func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
+		if m.ed != nil {
+			m.ed.lua(highlightLua, hlGroups(m.st)) // оттенки — от настоящего фона
+		}
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -117,12 +144,56 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.err = "settings: " + msg.err.Error()
 		}
+
+	case redrawMsg:
+		if m.scr == nil {
+			m.scr = newScreen()
+		}
+		if err := m.scr.apply(msg.events); err != nil {
+			m.err = "nvim: " + err.Error()
+		}
+	case nvimStartedMsg:
+		if msg.err != nil {
+			m.nvimDown, m.err = true, "nvim: "+msg.err.Error()
+		}
+	case nvimExitedMsg:
+		m.nvimDown, m.scr, m.pos = true, nil, [2]int{}
+	case nvimCursorMsg:
+		m.pos = [2]int{msg.line, msg.col}
+	case nvimErrMsg:
+		if !m.nvimDown {
+			m.err = "nvim: " + msg.err.Error()
+		}
+	}
+	return m, nil
+}
+
+// syncSize — место редактора изменилось (окно, панели, граница): попросить
+// у Neovim сетку того же размера.
+func (m model) syncSize() model {
+	l := m.layout()
+	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.editW, l.h} {
+		return m
+	}
+	if m.ed.resize(l.editW, l.h) {
+		m.asked = [2]int{l.editW, l.h}
+	}
+	return m
+}
+
+// toNvim — клавиша в Neovim.
+func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
+	if m.ed == nil || m.nvimDown {
+		return m, nil
+	}
+	if keys := nvimKey(tea.Key(msg)); keys != "" && !m.ed.input(keys) {
+		m.err = "nvim: " + errLost.Error()
 	}
 	return m, nil
 }
 
 // key — нажатая клавиша.
-func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	k := theme.Key(msg)
 	switch k {
 	case "ctrl+q":
@@ -146,7 +217,16 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "alt+v":
 		m.menu, m.menuSel, m.help = true, 0, false
 	case "esc":
-		m.help = false
+		if m.help { // подсказки, когда терминал не сообщает об отпускании
+			m.help = false
+			break
+		}
+		fallthrough
+	default:
+		// Всё, что не сочетание приложения, — панели с фокусом.
+		if m.focus == focusEditor {
+			return m.toNvim(msg)
+		}
 	}
 	return m, nil
 }

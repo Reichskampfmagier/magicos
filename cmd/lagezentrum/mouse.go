@@ -30,7 +30,7 @@ func (m model) panelAt(x, y int) (f focus, ok bool) {
 }
 
 // click — нажата кнопка мыши.
-func (m model) click(ms tea.Mouse) (tea.Model, tea.Cmd) {
+func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if ms.Button != tea.MouseLeft {
 		return m, nil
 	}
@@ -47,7 +47,7 @@ func (m model) click(ms tea.Mouse) (tea.Model, tea.Cmd) {
 // motion — мышь двигается. Тянут границу — дерево шире или уже. Без
 // нажатой кнопки зашла в другую панель — фокус туда. С нажатой кнопкой
 // (выделяют текст) фокус не прыгает.
-func (m model) motion(ms tea.Mouse) (tea.Model, tea.Cmd) {
+func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if m.drag {
 		m.set.TreeW = dragTreeW(ms.X, m.width)
 		return m, nil
@@ -62,7 +62,7 @@ func (m model) motion(ms tea.Mouse) (tea.Model, tea.Cmd) {
 }
 
 // release — кнопку отпустили: новая ширина дерева запоминается.
-func (m model) release() (tea.Model, tea.Cmd) {
+func (m model) release() (model, tea.Cmd) {
 	if !m.drag {
 		return m, nil
 	}

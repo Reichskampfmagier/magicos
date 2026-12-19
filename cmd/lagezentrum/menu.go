@@ -20,7 +20,7 @@ type panelItem struct{ key, arrow, name string }
 var panelItems = []panelItem{{"left", "←", "files"}}
 
 // menuKey — клавиша при открытом меню.
-func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
+func (m model) menuKey(k string) (model, tea.Cmd) {
 	switch k {
 	case "esc", "backspace":
 		m.menu = false
@@ -41,7 +41,7 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 }
 
 // togglePanel — спрятать или показать панель пункта i; выбор запоминается.
-func (m model) togglePanel(i int) (tea.Model, tea.Cmd) {
+func (m model) togglePanel(i int) (model, tea.Cmd) {
 	m.menuSel = i
 	m.set.HideTree = !m.set.HideTree
 	m.fixFocus()

@@ -8,6 +8,7 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4
 	github.com/charmbracelet/x/ansi v0.11.9
 	github.com/godbus/dbus/v5 v5.2.4
+	github.com/neovim/go-client v1.2.1
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
