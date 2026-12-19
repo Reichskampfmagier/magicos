@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -16,116 +17,171 @@ import (
 // подменяется на «всегда EXDEV», чтобы проверить путь междустройства.
 var renameFn = os.Rename
 
-// CopyFile — копирует файл src в dst; режим dst = режим src. prog
-// вызывается с (готово, всего) байт по мере копирования.
-func CopyFile(src, dst string, prog func(done, total int64)) error {
-	in, err := os.Open(src)
+// errSpecial — канал, сокет или устройство: копировать у них нечего, а
+// молча пропустить нельзя — при переносе на другой диск они бы пропали.
+var errSpecial = errors.New("pipe, socket or device: not copied")
+
+// CopyAny — копия src в новое место dst (там что-то есть — отказ «exists»):
+//   - файл — содержимое, права и время изменения;
+//   - ссылка — ссылкой (ведёт туда же, куда вела);
+//   - папка — деревом; права и время папок ставятся после содержимого,
+//     иначе в папку «только для чтения» было бы не записать.
+//
+// Канал, сокет или устройство где угодно в дереве — отказ errSpecial ещё
+// до начала. Ошибка посередине — недоделанная копия удаляется: в итоге
+// либо целая копия, либо ничего. Права и время — по возможности (флешка
+// с FAT их не хранит), их ошибки копию не отменяют. prog — (готово, всего)
+// байт по мере копирования, может быть nil.
+func CopyAny(src, dst string, prog func(done, total int64)) error {
+	if exists(dst) {
+		return &os.LinkError{Op: "copy", Old: src, New: dst, Err: fs.ErrExist}
+	}
+	total, err := copyPlan(src)
+	if err != nil {
+		return err
+	}
+	if err := copyWalk(src, dst, total, prog); err != nil {
+		forceRemove(dst)
+		return err
+	}
+	return nil
+}
+
+// copyPlan — сколько байт копировать; особый файл — отказ errSpecial.
+func copyPlan(src string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch m := info.Mode(); {
+		case m&fs.ModeSymlink != 0, m.IsDir():
+		case m.IsRegular():
+			total += info.Size()
+		default:
+			return fmt.Errorf("%s: %w", p, errSpecial)
+		}
+		return nil
+	})
+	return total, err
+}
+
+// copyWalk — само копирование (см. CopyAny). Папки создаются с правами
+// 0700 и получают свои права и время в конце, от глубоких к верхним:
+// запись внутрь папки меняет её время.
+func copyWalk(src, dst string, total int64, prog func(done, total int64)) error {
+	type dirMeta struct {
+		path  string
+		mode  fs.FileMode
+		mtime time.Time
+	}
+	var dirs []dirMeta
+	var done int64
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch m := info.Mode(); {
+		case m&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(target, to)
+		case m.IsDir():
+			if err := os.Mkdir(to, 0o700); err != nil {
+				return err
+			}
+			dirs = append(dirs, dirMeta{to, m.Perm(), info.ModTime()})
+			return nil
+		case m.IsRegular():
+			err := copyFile(p, to, info, func(cd int64) {
+				if prog != nil {
+					prog(done+cd, total)
+				}
+			})
+			done += info.Size()
+			return err
+		default:
+			return fmt.Errorf("%s: %w", p, errSpecial) // появился после copyPlan
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		os.Chmod(dirs[i].path, dirs[i].mode)
+		os.Chtimes(dirs[i].path, time.Time{}, dirs[i].mtime)
+	}
+	if prog != nil {
+		prog(total, total)
+	}
+	return nil
+}
+
+// copyFile — один обычный файл в новое место (O_EXCL: поверх не пишет).
+// Источник открывается без ожидания (O_NONBLOCK): если вместо файла уже
+// канал, открытие не повиснет, а проверка ниже откажет.
+func copyFile(src, dst string, info fs.FileInfo, prog func(done int64)) error {
+	in, err := os.OpenFile(src, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	st, err := in.Stat()
+	if st, err := in.Stat(); err != nil {
+		return err
+	} else if !st.Mode().IsRegular() {
+		return fmt.Errorf("%s: %w", src, errSpecial)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, st.Mode().Perm())
-	if err != nil {
-		return err
+	_, err = copyProgress(in, out, info.Size(), func(d, _ int64) {
+		if prog != nil {
+			prog(d)
+		}
+	})
+	if cerr := out.Close(); err == nil {
+		err = cerr
 	}
-	if _, err := copyProgress(in, out, st.Size(), prog); err != nil {
-		out.Close()
+	if err != nil {
 		os.Remove(dst) // неполная копия — мусор
 		return err
 	}
-	if err := out.Close(); err != nil {
-		os.Remove(dst)
-		return err
-	}
-	return os.Chmod(dst, st.Mode().Perm())
+	os.Chmod(dst, info.Mode().Perm()) // umask мог урезать права при создании
+	os.Chtimes(dst, time.Time{}, info.ModTime())
+	return nil
 }
 
-// CopyTree — копирует папку рекурсивно: структуру, файлы (с режимами) и
-// симлинки (как симлинки). Прогресс — суммарные байты файлов.
-func CopyTree(src, dst string, prog func(done, total int64)) error {
-	var total int64
-	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			target, terr := os.Readlink(p)
-			if terr != nil {
-				return terr
-			}
-			rel, rerr := filepath.Rel(src, p)
-			if rerr != nil {
-				return rerr
-			}
-			return os.Symlink(target, filepath.Join(dst, rel))
-		}
-		if d.IsDir() {
-			info, ierr := d.Info()
-			if ierr != nil {
-				return ierr
-			}
-			return os.MkdirAll(filepath.Join(dst, relOrEmpty(src, p)), info.Mode().Perm())
-		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return ierr
-		}
-		total += info.Size()
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	var done int64
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		rel, rerr := filepath.Rel(src, p)
-		if rerr != nil {
-			return rerr
-		}
-		if cerr := CopyFile(p, filepath.Join(dst, rel), func(cd, ct int64) {
-			if prog != nil {
-				prog(done+cd, total)
-			}
-		}); cerr != nil {
-			return cerr
-		}
-		done += fileSize(p)
-		if prog != nil {
-			prog(done, total)
+// forceRemove — удалить недоделанную копию, даже если в ней уже есть
+// папки без права записи.
+func forceRemove(p string) {
+	filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			os.Chmod(q, 0o700)
 		}
 		return nil
 	})
-}
-
-// relOrEmpty — относительный путь p от src (для MkdirAll корня — пусто).
-func relOrEmpty(src, p string) string {
-	rel, err := filepath.Rel(src, p)
-	if err != nil {
-		return ""
-	}
-	return rel
-}
-
-// fileSize — размер файла; ошибка — 0 (прогресс не должен падать).
-func fileSize(p string) int64 {
-	if st, err := os.Stat(p); err == nil {
-		return st.Size()
-	}
-	return 0
+	os.RemoveAll(p)
 }
 
 // Move — перемещение: в пределах диска переименованием (мгновенно);
-// междустройства — копирование и только после успеха удаление оригинала.
+// на другой диск — копия (CopyAny) и только после неё удаление оригинала.
+// Смонтированный диск так не переносится: «удаление оригинала» стёрло бы его.
 func Move(src, dst string, prog func(done, total int64)) error {
 	err := renameFn(src, dst)
 	if err == nil {
@@ -134,18 +190,11 @@ func Move(src, dst string, prog func(done, total int64)) error {
 	if !errors.Is(err, unix.EXDEV) {
 		return err
 	}
-	st, serr := os.Lstat(src)
-	if serr != nil {
-		return serr
+	if hasMount(src) {
+		return fmt.Errorf("%s: %w", filepath.Base(src), errMount)
 	}
-	if st.IsDir() {
-		if cerr := CopyTree(src, dst, prog); cerr != nil {
-			return cerr
-		}
-	} else {
-		if cerr := CopyFile(src, dst, prog); cerr != nil {
-			return cerr
-		}
+	if err := CopyAny(src, dst, prog); err != nil {
+		return err
 	}
 	return RemoveAll(src) // оригинал удаляем только после успешной копии
 }

@@ -101,10 +101,11 @@ type model struct {
 	view []entry // то, что видно: отфильтровано + отсортировано (навигация по нему)
 
 	// Буфер обмена (этап 3): Ctrl+C/X кладёт файлы, Ctrl+V вставляет.
-	bufCount       int      // файлов в буфере (0 — пусто); метка внизу окна
-	bufCut         bool     // буфер — вырезанное (перемещение при вставке)
-	pendingCollide []string // источники, ждущие решения о совпадении имён
-	pendingCut     bool     // эта вставка — вырезанная
+	bufCount       int          // файлов в буфере (0 — пусто); метка внизу окна
+	bufCut         bool         // буфер — вырезанное (перемещение при вставке)
+	pendingCollide []string     // источники, ждущие решения о совпадении имён
+	pendingCut     bool         // эта вставка — вырезанная
+	pendingDone    []pastedFile // уже вставленное этой вставкой (до решения о совпадениях)
 
 	// Операции и отмена (этап 3).
 	jr          journal   // журнал операций для Ctrl+Z (только в памяти)
@@ -665,7 +666,7 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 			m.copyTextChoice(k)
 			m.menu = menuNone
 		case k == "esc":
-			m.pendingCollide, m.pendingCut = nil, false
+			m.cancelCollide()
 			m.menu = menuNone
 		}
 		return m, nil
@@ -820,52 +821,105 @@ func (m model) renameKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch theme.Key(msg) {
 	case "enter":
-		m.renameInput = false
 		m.applyRename()
 	case "esc":
-		m.renameInput, m.renameText, m.renameOld = false, m.renameText[:0], ""
+		m.closeRename()
 	}
 	return m, nil
 }
 
-// applyRename — Enter на поле переименования: renameFn в той же папке;
-// цель занята — UniqueName (keep both-нумерация). В журнал — «renamed».
+// closeRename — поле переименования закрыто, введённое забыто.
+func (m *model) closeRename() {
+	m.renameInput, m.renameText, m.renameOld = false, m.renameText[:0], ""
+}
+
+// checkName — новое имя годится для файла в этой папке: без «/» (иначе
+// файл уехал бы в другую папку), не «.» и не «..», не длиннее предела ФС.
+func checkName(name string) error {
+	switch {
+	case strings.ContainsRune(name, '/'):
+		return errors.New("no / in names")
+	case strings.ContainsRune(name, 0), name == ".", name == "..":
+		return errors.New("bad name")
+	case len(name) > maxName:
+		return errors.New("name too long")
+	}
+	return nil
+}
+
+// sameFile — a и b — один и тот же файл (на флешке с FAT «a.txt» и
+// «A.txt» — одно имя). Ссылки не разворачиваются: переименуется сама ссылка.
+func sameFile(a, b string) bool {
+	sa, err1 := os.Lstat(a)
+	sb, err2 := os.Lstat(b)
+	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
+}
+
+// applyRename — Enter на поле переименования. Пустое или то же имя —
+// отмена, как Esc. Негодное имя или имя, занятое другим файлом, — отказ
+// словами, поле остаётся открытым: можно поправить. Смена только регистра
+// там, где это один файл (FAT), — переименование. Поверх ничего не
+// пишется. В журнал — «renamed»; курсор — на переименованном.
 func (m *model) applyRename() {
 	newName := string(m.renameText)
 	old := m.renameOld
-	m.renameText, m.renameOld = m.renameText[:0], ""
 	if newName == "" || newName == old {
-		return // пустое имя — отмена как у Esc; то же имя — ничего
+		m.closeRename()
+		return
 	}
-	src, dst := filepath.Join(m.dir, old), filepath.Join(m.dir, newName)
-	if exists(dst) {
-		dst = filepath.Join(m.dir, UniqueName(m.dir, newName))
-	}
-	if err := renameFn(src, dst); err != nil {
+	if err := checkName(newName); err != nil {
 		m.err = err.Error()
 		return
 	}
-	m.jr.push(renamedEntry(src, dst))
-	delete(m.sel, old)
+	src, dst := filepath.Join(m.dir, old), filepath.Join(m.dir, newName)
+	same := sameFile(src, dst)
+	if exists(dst) && !same {
+		m.err = newName + " exists"
+		return
+	}
+	m.closeRename()
+	var err error
+	if same {
+		err = renameFn(src, dst)
+	} else {
+		err = moveNoReplace(src, dst)
+	}
+	if err != nil {
+		m.err = err.Error()
+		return
+	}
+	m.jr.push(renamedEntry(src, dst, same))
 	m.load()
+	for i, e := range m.view {
+		if e.name == newName {
+			m.cursor = i
+			break
+		}
+	}
 	m.scroll()
 }
 
-// renamedEntry — запись журнала переименования: проверка — новый файл
-// на месте, старого нет; отмена — вернуть старое имя.
-func renamedEntry(src, dst string) opEntry {
+// renamedEntry — запись журнала переименования: проверка — новое имя на
+// месте, старого нет (при смене регистра на FAT это одно имя); отмена —
+// вернуть старое имя, ничего не затирая.
+func renamedEntry(src, dst string, same bool) opEntry {
 	return opEntry{
 		desc: "renamed",
 		check: func() error {
-			if err := goneCheck(src); err != nil {
-				return err
+			if !same {
+				if err := goneCheck(src); err != nil {
+					return err
+				}
 			}
-			if _, err := os.Lstat(dst); err != nil {
-				return err
-			}
-			return nil
+			_, err := os.Lstat(dst)
+			return err
 		},
-		undo: func() error { return renameFn(dst, src) },
+		undo: func() error {
+			if same {
+				return renameFn(dst, src)
+			}
+			return moveNoReplace(dst, src)
+		},
 	}
 }
 
@@ -1034,8 +1088,9 @@ func (m *model) copyToBuffer(cut bool) {
 // pasteBuffer — вставить буфер в текущую папку. Копия внутри той же
 // папки — сразу keep both (нумерация); цель занята — меню совпадения
 // (решение r/s/k действует на все совпадения этой вставки); вырезание —
-// перемещение (междустройства — копия+удаление). Вырезанное, переехавшее
-// в другую папку, отменяется Ctrl+Z (запись журнала «moved»).
+// перемещение (на другой диск — копия, потом удаление). Вся вставка —
+// одна запись журнала «pasted», вместе с решениями меню совпадения:
+// Ctrl+Z отменяет её целиком.
 //
 // Вырезанное вставляется один раз: сразу после чтения буфер обмена
 // опустошается, и вторая вставка не находит в нём ничего — тихо, без
@@ -1057,186 +1112,252 @@ func (m *model) pasteBuffer() {
 		}
 	}
 	m.bufCount, m.bufCut = len(srcs), cut
+	here := realPath(m.dir)
 	var collide []string
+	var done []pastedFile
 	var fail error
-	var moved []movedFile
+	note := func(err error) {
+		if err != nil && fail == nil {
+			fail = err
+		}
+	}
 	for _, src := range srcs {
+		if err := selfPaste(src, here); err != nil {
+			note(err)
+			continue
+		}
 		base := filepath.Base(src)
-		dst := filepath.Join(m.dir, base)
-		if filepath.Dir(src) == m.dir {
+		if realPath(filepath.Dir(src)) == here { // та же папка (в том числе через ссылку)
 			if cut {
 				continue // перемещение на себя — ничего
 			}
-			if cerr := pasteOne(src, filepath.Join(m.dir, UniqueName(m.dir, base)), false); cerr != nil && fail == nil {
-				fail = cerr
+			dst := filepath.Join(m.dir, UniqueName(m.dir, base))
+			if err := CopyAny(src, dst, nil); err != nil {
+				note(err)
+				continue
 			}
+			done = append(done, pastedOf(src, dst, false, ""))
 			continue
 		}
+		dst := filepath.Join(m.dir, base)
 		if exists(dst) {
 			collide = append(collide, src)
 			continue
 		}
-		perr := pasteOne(src, dst, cut)
-		if perr != nil {
-			if fail == nil {
-				fail = perr
-			}
+		if err := pasteOne(src, dst, cut); err != nil {
+			note(err)
 			continue
 		}
-		if cut {
-			moved = append(moved, movedFile{src: src, dst: dst})
-		}
-	}
-	if len(moved) > 0 {
-		m.jr.push(movedEntry(moved))
+		done = append(done, pastedOf(src, dst, cut, ""))
 	}
 	m.afterPaste()
 	if fail != nil {
 		m.err = fail.Error()
 	}
 	if len(collide) > 0 {
-		m.pendingCollide, m.pendingCut = collide, cut
+		m.pendingCollide, m.pendingCut, m.pendingDone = collide, cut, done
 		m.openMenu(menuCollide)
+		return
 	}
+	m.pushPasted(done)
 }
 
-// movedFile — одно перемещение при вырезанной вставке: src → dst.
-type movedFile struct{ src, dst string }
+// errIntoItself — папку вставляют в неё саму или в её подпапку.
+var errIntoItself = errors.New("can't paste a folder into itself")
 
-// movedEntry — запись журнала вырезанной вставки: проверка — вставленные
-// файлы на месте в dst, оригиналы исчезли; отмена — вернуть каждый файл
-// на своё место.
-func movedEntry(moved []movedFile) opEntry {
-	return opEntry{
-		desc: "moved",
-		check: func() error {
-			for _, mv := range moved {
-				if err := goneCheck(mv.src); err != nil {
-					return err
-				}
-				if _, err := os.Lstat(mv.dst); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-		undo: func() error {
-			for _, mv := range moved {
-				if err := moveNoReplace(mv.dst, mv.src); err != nil { // на старом месте что-то появилось — не затирать
-					return err
-				}
-			}
-			return nil
-		},
+// errReplaceSource — замена убрала бы в корзину сам источник (или папку,
+// где он лежит).
+var errReplaceSource = errors.New("can't replace the source itself")
+
+// realPath — путь без ссылок (как его видит ядро); не вышло — как есть.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
 	}
+	return filepath.Clean(p)
 }
 
-// pasteOne — вставка одного источника: вырезанное перемещается, копия
-// файла копируется, копия папки — деревом.
+// within — p — это dir или лежит внутри dir.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, dir+"/") || dir == "/"
+}
+
+// selfPaste — src — папка, а here (настоящий путь) — она сама или внутри
+// неё: копия ходила бы по кругу, перенос невозможен. Источника нет —
+// эта ошибка.
+func selfPaste(src, here string) error {
+	st, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() && within(here, realPath(src)) {
+		return fmt.Errorf("%s: %w", filepath.Base(src), errIntoItself)
+	}
+	return nil
+}
+
+// replaceCheck — замена dst источником src не уберёт в корзину сам
+// источник: dst — не он же и не папка, внутри которой он лежит.
+func replaceCheck(src, dst string) error {
+	if within(realPath(src), realPath(dst)) {
+		return fmt.Errorf("%s: %w", filepath.Base(src), errReplaceSource)
+	}
+	s, err1 := os.Stat(src)
+	d, err2 := os.Stat(dst)
+	if err1 == nil && err2 == nil && os.SameFile(s, d) {
+		return fmt.Errorf("%s: %w", filepath.Base(src), errReplaceSource)
+	}
+	return nil
+}
+
+// pasteOne — вставка одного источника: вырезанное перемещается, копия —
+// CopyAny (файл, ссылка или папка целиком).
 func pasteOne(src, dst string, cut bool) error {
 	if cut {
 		return Move(src, dst, nil)
 	}
-	if st, err := os.Lstat(src); err == nil && st.IsDir() {
-		return CopyTree(src, dst, nil)
-	}
-	return CopyFile(src, dst, nil)
+	return CopyAny(src, dst, nil)
 }
 
 // resolveCollide — решение о совпадениях имён этой вставки: r — заменить
-// (существующий файл уходит в корзину; замена — одна запись журнала на
-// все замены этого нажатия), s — пропустить, k — оставить оба (вставка
-// получает номер).
+// (существующее уходит в корзину), s — пропустить, k — оставить оба
+// (вставка получает номер). Вставка не вышла — заменённое возвращается
+// из корзины на место. Журнал — одна запись на всю вставку.
 func (m *model) resolveCollide(dec string) {
-	srcs, cut := m.pendingCollide, m.pendingCut
-	m.pendingCollide, m.pendingCut = nil, false
+	srcs, cut, done := m.pendingCollide, m.pendingCut, m.pendingDone
+	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
 	var fail error
-	var repl []replacedFile
-	var moved []movedFile
+	note := func(err error) {
+		if err != nil && fail == nil {
+			fail = err
+		}
+	}
 	for _, src := range srcs {
 		base := filepath.Base(src)
 		dst := filepath.Join(m.dir, base)
-		var oldName string
+		oldName := ""
 		switch dec {
 		case "s":
 			continue // пропустить: не вставлять
 		case "r":
-			names, err := Trash([]string{dst})
-			if err != nil {
-				fail = err
+			if err := replaceCheck(src, dst); err != nil {
+				note(err)
 				continue
 			}
-			oldName = names[0]
+			name, err := trashOne(dst)
+			if err != nil {
+				note(err)
+				continue
+			}
+			oldName = name
 		case "k":
 			dst = filepath.Join(m.dir, UniqueName(m.dir, base))
 		}
-		perr := pasteOne(src, dst, cut)
-		if perr != nil {
-			if fail == nil {
-				fail = perr
+		if err := pasteOne(src, dst, cut); err != nil {
+			note(err)
+			if oldName != "" { // старое — обратно на место
+				if tdir, terr := TrashDir(dst); terr == nil {
+					note(RestoreFromTrash(tdir, oldName))
+				}
 			}
 			continue
 		}
-		if cut {
-			moved = append(moved, movedFile{src: src, dst: dst})
-		}
-		if oldName != "" {
-			if st, serr := os.Lstat(dst); serr == nil {
-				repl = append(repl, replacedFile{path: dst, oldName: oldName, size: st.Size(), mtime: st.ModTime()})
-			}
-		}
+		done = append(done, pastedOf(src, dst, cut, oldName))
 	}
-	if len(repl) > 0 {
-		m.jr.push(replacedEntry(repl))
-	}
-	if len(moved) > 0 {
-		m.jr.push(movedEntry(moved))
-	}
+	m.pushPasted(done)
 	m.afterPaste()
 	if fail != nil {
 		m.err = fail.Error()
 	}
 }
 
-// replacedFile — одна замена при вставке: старый файл в корзине под
-// именем oldName, вставленный — по пути path (снимок для проверки отмены).
-type replacedFile struct {
-	path    string
-	oldName string
-	size    int64
-	mtime   time.Time
+// cancelCollide — Esc в меню совпадения: совпавшие не вставляются, то,
+// что уже вставлено этой вставкой, остаётся (и отменяется Ctrl+Z).
+func (m *model) cancelCollide() {
+	done := m.pendingDone
+	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
+	m.pushPasted(done)
 }
 
-// replacedEntry — запись журнала замены при вставке (меню r): проверка —
-// вставленный файл на месте как в снимке, старый — в корзине; отмена —
-// вставленное в корзину (не насовсем: у вырезанного это единственная
-// копия), старое — из корзины на его место. Поверх ничего не пишется.
-func replacedEntry(repl []replacedFile) opEntry {
+// pastedFile — одна вставленная вещь: откуда (src), куда (dst), вырезана
+// ли; oldName — то, что было на месте dst и ушло в корзину (замена).
+// file, size, mtime — снимок вставленного файла: отмена не тронет файл,
+// который успели изменить.
+type pastedFile struct {
+	src, dst string
+	cut      bool
+	oldName  string
+	file     bool
+	size     int64
+	mtime    time.Time
+}
+
+// pastedOf — запись о вставке со снимком вставленного.
+func pastedOf(src, dst string, cut bool, oldName string) pastedFile {
+	p := pastedFile{src: src, dst: dst, cut: cut, oldName: oldName}
+	if st, err := os.Lstat(dst); err == nil && st.Mode().IsRegular() {
+		p.file, p.size, p.mtime = true, st.Size(), st.ModTime()
+	}
+	return p
+}
+
+// pushPasted — запись журнала на всю вставку (если что-то вставлено).
+func (m *model) pushPasted(done []pastedFile) {
+	if len(done) > 0 {
+		m.jr.push(pastedEntry(done))
+	}
+}
+
+// pastedEntry — запись журнала вставки. Проверка: вставленное на месте
+// (файл — как в снимке), вырезанного на старом месте нет, заменённое в
+// корзине. Отмена — с конца: вырезанное едет обратно, копия уходит в
+// корзину (не насовсем), заменённое возвращается из корзины. Поверх
+// ничего не пишется.
+func pastedEntry(items []pastedFile) opEntry {
 	return opEntry{
-		desc: "replaced",
+		desc: "pasted",
 		check: func() error {
-			for _, r := range repl {
-				if err := statCheck(r.path, r.size, r.mtime); err != nil {
+			for _, it := range items {
+				if it.cut {
+					if err := goneCheck(it.src); err != nil {
+						return err
+					}
+				}
+				if it.file {
+					if err := statCheck(it.dst, it.size, it.mtime); err != nil {
+						return err
+					}
+				} else if _, err := os.Lstat(it.dst); err != nil {
 					return err
 				}
+				if it.oldName != "" {
+					if err := inTrash(it.dst, []string{it.oldName}); err != nil {
+						return err
+					}
+				}
 			}
-			names := make([]string, len(repl))
-			for i, r := range repl {
-				names[i] = r.oldName
-			}
-			return inTrash(repl[0].path, names)
+			return nil
 		},
 		undo: func() error {
-			tdir, err := TrashDir(repl[0].path)
-			if err != nil {
-				return err
-			}
-			for _, r := range repl {
-				if _, err := trashOne(r.path); err != nil {
+			for i := len(items) - 1; i >= 0; i-- {
+				it := items[i]
+				var err error
+				if it.cut {
+					err = moveNoReplace(it.dst, it.src)
+				} else {
+					_, err = trashOne(it.dst)
+				}
+				if err != nil {
 					return err
 				}
-				if err := RestoreFromTrash(tdir, r.oldName); err != nil {
-					return err
+				if it.oldName != "" {
+					tdir, err := TrashDir(it.dst)
+					if err != nil {
+						return err
+					}
+					if err := RestoreFromTrash(tdir, it.oldName); err != nil {
+						return err
+					}
 				}
 			}
 			return nil

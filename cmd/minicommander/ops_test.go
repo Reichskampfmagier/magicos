@@ -16,7 +16,7 @@ func TestCopyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var done, total int64
-	if err := CopyFile(src, filepath.Join(dir, "b.txt"), func(d, tot int64) { done, total = d, tot }); err != nil {
+	if err := CopyAny(src, filepath.Join(dir, "b.txt"), func(d, tot int64) { done, total = d, tot }); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "b.txt"))
@@ -45,7 +45,7 @@ func TestCopyTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, "dst")
-	if err := CopyTree(src, dst, nil); err != nil {
+	if err := CopyAny(src, dst, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dst, "sub", "f2"))

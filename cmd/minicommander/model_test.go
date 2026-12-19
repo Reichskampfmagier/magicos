@@ -1171,14 +1171,27 @@ func TestRenameCollision(t *testing.T) {
 		m = press(m, typeKey(r))
 	}
 	m = press(m, keyPress(tea.KeyEnter))
-	if _, err := os.Lstat(filepath.Join(m.dir, "Zebra 1.txt")); err != nil {
-		t.Fatalf("нет файла с номером: %v", err)
+	// Имя занято: отказ словами, поле открыто, ни один файл не тронут.
+	if !m.renameInput || m.err != "Zebra.txt exists" {
+		t.Fatalf("поле %v, err %q", m.renameInput, m.err)
 	}
 	if data, err := os.ReadFile(filepath.Join(m.dir, "Zebra.txt")); err != nil || string(data) != "x" {
 		t.Fatalf("оригинал изменён: %q err %v", data, err)
 	}
-	if _, err := os.Lstat(filepath.Join(m.dir, "apple.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("старое имя всё ещё на месте")
+	if _, err := os.Lstat(filepath.Join(m.dir, "apple.txt")); err != nil {
+		t.Fatal("apple.txt пропал")
+	}
+	// Поправили имя — переименовано, курсор на нём.
+	m = press(m, keyPress(tea.KeyBackspace), keyPress(tea.KeyBackspace), keyPress(tea.KeyBackspace)) // «Zebra.»
+	for _, r := range "md" {
+		m = press(m, typeKey(r))
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if m.renameInput || m.err != "" {
+		t.Fatalf("после правки: поле %v, err %q", m.renameInput, m.err)
+	}
+	if m.view[m.cursor].name != "Zebra.md" {
+		t.Fatalf("курсор на %q", m.view[m.cursor].name)
 	}
 }
 
