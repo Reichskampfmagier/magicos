@@ -9,6 +9,12 @@ import (
 // он остаётся, пока мышь не зайдёт в другую панель. Клик тоже переводит
 // фокус. Границу между деревом и редактором можно тянуть — ширина
 // дерева запоминается, когда кнопку отпустили.
+//
+// В тексте мышь — у Neovim (nvim_input_mouse): клик ставит курсор,
+// двойной и тройной — выделяют слово и строку, перетаскивание выделяет,
+// колесо прокручивает. В write выделенное заменяется набранным, в read
+// выделение — обычное, буквы — команды (appmode.go). Правая и средняя
+// кнопки в Neovim не идут: меню и вставку выделения он рисовал бы сам.
 
 // noPanel — мышь ещё не была ни над одной панелью.
 const noPanel focus = -1
@@ -41,6 +47,60 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok {
 		m.focus, m.hover = f, f
 	}
+	if row, col, ok := m.gridAt(ms.X, ms.Y); ok {
+		m.pressed = true
+		m.toNvimMouse("left", "press", ms, row, col)
+	}
+	return m, nil
+}
+
+// gridAt — клетка сетки Neovim под мышью; ok — мышь над текстом.
+func (m model) gridAt(x, y int) (row, col int, ok bool) {
+	l := m.layout()
+	row, col = y-1, x-l.editX
+	ok = !l.small && !m.menu && !m.help && m.ed != nil && !m.nvimDown &&
+		row >= 0 && row < l.h && col >= 0 && col < l.editW
+	return row, col, ok
+}
+
+// toNvimMouse — событие мыши в Neovim. Сообщения уходят, как от клавиши.
+func (m model) toNvimMouse(button, action string, ms tea.Mouse, row, col int) {
+	if m.ed == nil || m.nvimDown {
+		return
+	}
+	l := m.layout()
+	row, col = max(min(row, l.h-1), 0), max(min(col, l.editW-1), 0)
+	mod := ""
+	if ms.Mod&tea.ModShift != 0 {
+		mod += "S"
+	}
+	if ms.Mod&tea.ModCtrl != 0 {
+		mod += "C"
+	}
+	if ms.Mod&tea.ModAlt != 0 {
+		mod += "A"
+	}
+	if m.scr != nil {
+		m.scr.clearMessages()
+	}
+	if !m.ed.mouse(button, action, mod, row, col) {
+		m.err = "nvim: " + errLost.Error()
+	}
+}
+
+// wheel — колесо над текстом прокручивает его.
+func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
+	row, col, ok := m.gridAt(ms.X, ms.Y)
+	if !ok {
+		return m, nil
+	}
+	dir := map[tea.MouseButton]string{
+		tea.MouseWheelUp: "up", tea.MouseWheelDown: "down",
+		tea.MouseWheelLeft: "left", tea.MouseWheelRight: "right",
+	}[ms.Button]
+	if dir != "" {
+		m.toNvimMouse("wheel", dir, ms, row, col)
+	}
 	return m, nil
 }
 
@@ -52,6 +112,11 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.set.TreeW = dragTreeW(ms.X, m.width)
 		return m, nil
 	}
+	if m.pressed { // выделение; за краем текста — у края
+		l := m.layout()
+		m.toNvimMouse("left", "drag", ms, ms.Y-1, ms.X-l.editX)
+		return m, nil
+	}
 	if ms.Button != tea.MouseNone {
 		return m, nil
 	}
@@ -61,8 +126,15 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	return m, nil
 }
 
-// release — кнопку отпустили: новая ширина дерева запоминается.
-func (m model) release() (model, tea.Cmd) {
+// release — кнопку отпустили: выделение кончилось или новая ширина
+// дерева запоминается.
+func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
+	if m.pressed {
+		m.pressed = false
+		l := m.layout()
+		m.toNvimMouse("left", "release", ms, ms.Y-1, ms.X-l.editX)
+		return m, nil
+	}
 	if !m.drag {
 		return m, nil
 	}

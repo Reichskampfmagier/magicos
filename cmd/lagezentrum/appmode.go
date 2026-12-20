@@ -30,6 +30,9 @@ local function apply(buf)
 end
 function _G.lagezentrum_mode(m)
 	mode = m
+	-- write: выделенное мышью заменяется набранным (select), read:
+	-- обычное выделение, буквы — команды.
+	vim.o.selectmode = m == 'write' and 'mouse' or ''
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do apply(b) end
 	if m == 'write' then
 		if vim.fn.mode() == 'n' then vim.cmd('startinsert') end
@@ -103,7 +106,7 @@ func (m model) escKey() (model, bool) {
 // замена Neovim — своим словом (они бывают в обоих режимах).
 func (m model) modeLabel() string {
 	if m.scr != nil {
-		switch w := modeWord(m.scr.mode); w {
+		switch w := m.scr.word(); w {
 		case "visual", "select", "replace":
 			return w
 		}

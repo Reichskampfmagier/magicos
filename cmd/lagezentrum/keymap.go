@@ -38,7 +38,7 @@ func (s *screen) commandMode() bool {
 	if s == nil {
 		return false
 	}
-	switch modeWord(s.mode) {
+	switch s.word() {
 	case "normal", "visual":
 		return true
 	}

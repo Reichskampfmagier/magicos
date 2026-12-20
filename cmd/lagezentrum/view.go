@@ -189,6 +189,15 @@ func (m model) msgInLine(st theme.Styles, left []string) (string, bool) {
 const ModeW = len("command")
 
 // modeWord — режим Neovim (mode_change) коротким словом.
+// word — режим Neovim словом (modeWord), select — по слову Neovim
+// (nvimSelectMsg).
+func (s *screen) word() string {
+	if w := modeWord(s.mode); w != "visual" || !s.selecting {
+		return w
+	}
+	return "select"
+}
+
 func modeWord(mode string) string {
 	switch {
 	case mode == "":

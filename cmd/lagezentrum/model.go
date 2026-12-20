@@ -41,6 +41,7 @@ type model struct {
 	nvimDown bool    // Neovim не запустился или завершился
 	pos      [2]int  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
 	asked    [2]int  // размер сетки, который у Neovim уже попросили
+	pressed  bool    // левую кнопку нажали в тексте: движение — выделение в Neovim
 	argNext  bool    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
@@ -140,7 +141,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.MouseMotionMsg:
 		return m.motion(msg.Mouse())
 	case tea.MouseReleaseMsg:
-		return m.release()
+		return m.release(msg.Mouse())
+	case tea.MouseWheelMsg:
+		return m.wheel(msg.Mouse())
 
 	case savedMsg:
 		if msg.err != nil {
@@ -160,6 +163,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case nvimExitedMsg:
 		m.nvimDown, m.scr, m.pos = true, nil, [2]int{}
+	case nvimSelectMsg:
+		if m.scr != nil {
+			m.scr.selecting = bool(msg)
+		}
 	case nvimCursorMsg:
 		m.pos = [2]int{msg.line, msg.col}
 	case nvimErrMsg:

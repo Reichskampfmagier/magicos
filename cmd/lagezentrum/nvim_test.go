@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,4 +267,58 @@ func TestNvimRussian(t *testing.T) {
 	// Ж (Shift+;) — командная строка.
 	lv.typ(tea.KeyPressMsg{Code: 'ж', Text: "Ж", BaseCode: ';', Mod: tea.ModShift})
 	lv.pump("Ж — командная строка", func(m model) bool { _, ok := m.scr.cmdActive(); return ok && bottomHas("─ : ")(m) })
+}
+
+// Мышь в тексте — у Neovim: клик, выделение, колесо.
+func TestNvimMouse(t *testing.T) {
+	var text strings.Builder
+	text.WriteString("первая строка\nвторая строка\n")
+	for i := 3; i <= 60; i++ {
+		fmt.Fprintf(&text, "строка %d\n", i)
+	}
+	lv := newLive(t, text.String(), 90, 14)
+	lv.pump("текст", screenHas("вторая строка"))
+	l := lv.m.layout()
+	at := func(row, col int) tea.Mouse { return tea.Mouse{X: l.editX + col, Y: 1 + row, Button: tea.MouseLeft} }
+	click := func(row, col int) {
+		lv.update(tea.MouseClickMsg(at(row, col)))
+		lv.update(tea.MouseReleaseMsg(at(row, col)))
+	}
+
+	// Клик ставит курсор: строка 2, знак 4 (столбец 3 — от нуля).
+	click(1, 3)
+	lv.pump("клик", func(m model) bool { return m.pos == [2]int{2, 4} })
+
+	// Перетаскивание в read — обычное выделение.
+	lv.update(tea.MouseClickMsg(at(0, 0)))
+	lv.update(tea.MouseMotionMsg(at(0, 6)))
+	lv.update(tea.MouseReleaseMsg(at(0, 6)))
+	lv.pump("выделение", func(m model) bool { return m.scr.mode == "visual" && bottomHas("visual")(m) })
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEscape})
+	lv.pump("normal", func(m model) bool { return m.scr.mode == "normal" })
+
+	// Колесо прокручивает.
+	wheel := at(3, 3)
+	wheel.Button = tea.MouseWheelDown
+	lv.update(tea.MouseWheelMsg(wheel))
+	lv.pump("прокрутка", func(m model) bool { return !screenHas("первая строка")(m) })
+
+	// Колесо над деревом текст не трогает.
+	tree := tea.Mouse{X: 2, Y: 3, Button: tea.MouseWheelUp}
+	lv.update(tea.MouseWheelMsg(tree))
+	lv.settle()
+	if screenHas("первая строка")(lv.m) {
+		t.Error("колесо над деревом прокрутило текст")
+	}
+
+	// write: выделенное мышью заменяется набранным.
+	lv.typ(tea.KeyPressMsg{Code: 'g'}, tea.KeyPressMsg{Code: 'g'})
+	lv.typ(ctrlI)
+	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" && screenHas("первая строка")(m) })
+	lv.update(tea.MouseClickMsg(at(0, 7)))
+	lv.update(tea.MouseMotionMsg(at(0, 12)))
+	lv.update(tea.MouseReleaseMsg(at(0, 12)))
+	lv.pump("select", func(m model) bool { return m.scr.word() == "select" && bottomHas("select")(m) })
+	lv.typ(txt("линия")...)
+	lv.pump("замена", func(m model) bool { return screenHas("первая линия")(m) && m.scr.mode == "insert" })
 }

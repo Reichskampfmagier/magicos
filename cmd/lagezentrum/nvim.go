@@ -49,11 +49,17 @@ o.breakindent = true
 o.clipboard = ''
 o.swapfile = false
 o.undofile = false
-o.mouse = ''
+o.mouse = 'a'          -- мышь передаёт Lagezentrum (mouse.go)
+o.mousemodel = 'extend' -- правая кнопка — без меню Neovim
 local function cursor()
 	vim.rpcnotify(0, 'lagezentrum', 'cursor', vim.fn.line('.'), vim.fn.charcol('.'))
 end
 vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
+-- Выделение для замены набранным (select) интерфейс называет так же, как
+-- обычное, — visual; какое оно, Neovim сообщает сам.
+vim.api.nvim_create_autocmd('ModeChanged', {callback = function()
+	vim.rpcnotify(0, 'lagezentrum', 'select', vim.fn.mode():match('^[sS\19]') ~= nil)
+end})
 `
 
 // QueueLen — сколько запросов ждёт Neovim, пока он занят. Очередь полна —
@@ -69,6 +75,9 @@ type nvimStartedMsg struct{ err error }
 
 // nvimExitedMsg — процесс Neovim завершился.
 type nvimExitedMsg struct{}
+
+// nvimSelectMsg — выделение — select (набранное заменяет его), не visual.
+type nvimSelectMsg bool
 
 // nvimCursorMsg — курсор в тексте: строка и столбец в знаках, с 1.
 type nvimCursorMsg struct{ line, col int }
@@ -188,6 +197,10 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "cursor" {
 		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})
 	}
+	if len(args) == 2 && args[0] == "select" {
+		b, _ := args[1].(bool)
+		e.send(nvimSelectMsg(b))
+	}
 }
 
 // input — клавиши в нотации Neovim (keys.go).
@@ -196,6 +209,12 @@ func (e *editor) input(keys string) bool {
 		_, err := v.Input(keys)
 		return err
 	})
+}
+
+// mouse — событие мыши в клетке сетки (nvim_input_mouse): button —
+// left, wheel; action — press, drag, release, up, down; mod — S, C, A.
+func (e *editor) mouse(button, action, mod string, row, col int) bool {
+	return e.request(func(v *nvim.Nvim) error { return v.InputMouse(button, action, mod, 0, row, col) })
 }
 
 // resize — новый размер сетки.

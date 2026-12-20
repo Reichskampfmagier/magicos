@@ -55,6 +55,7 @@ type screen struct {
 	modes        []modeInfo // виды курсора по номеру режима
 	mode         string     // режим (mode_change): normal, insert, visual…
 	modeIdx      int
+	selecting    bool // выделение — select, а не visual (nvimSelectMsg)
 
 	cmd          []cmdline // командная строка по уровням; пусто — закрыта (cmdline.go)
 	pum          *popup    // меню дополнения; nil — нет
@@ -147,6 +148,9 @@ func (s *screen) event(name string, args []any) error {
 			return errArgs
 		}
 		s.mode, s.modeIdx = toStr(args[0]), toInt(args[1])
+		if !strings.HasPrefix(s.mode, "visual") {
+			s.selecting = false
+		}
 	case "busy_start":
 		s.busy = true
 	case "busy_stop":
