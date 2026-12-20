@@ -149,7 +149,7 @@ func (m model) startEditor() tea.Cmd {
 	if m.file != "" {
 		file = filepath.Join(m.base, m.file)
 	}
-	cmd := m.ed.start(m.cwd, file, w, h)
+	cmd := m.ed.start(m.cwd, m.base, file, w, h)
 	m.demoMarks() // после открытия файла
 	return cmd
 }

@@ -31,38 +31,6 @@ var uiOptions = map[string]any{
 	"ext_messages":  true,
 }
 
-// setupLua — настройки Neovim после запуска: без строки состояния и
-// линейки (режим и позиция — в нижней линии рамки), мягкий перенос
-// строк, системный буфер — только явной командой. О движении курсора
-// Neovim сообщает сам: строка и столбец в знаках (не в байтах).
-const setupLua = `
-local o = vim.o
-o.laststatus = 0
-o.showtabline = 0
-o.ruler = false
-o.showmode = false
-o.showcmd = false
-o.shortmess = o.shortmess .. 'I'
-o.wrap = true
-o.linebreak = true
-o.breakindent = true
-o.clipboard = ''
-o.swapfile = false
-o.undofile = false
-o.signcolumn = 'auto' -- поле для меток (marks.go) — только когда они есть
-o.mouse = 'a'          -- мышь передаёт Lagezentrum (mouse.go)
-o.mousemodel = 'extend' -- правая кнопка — без меню Neovim
-local function cursor()
-	vim.rpcnotify(0, 'lagezentrum', 'cursor', vim.fn.line('.'), vim.fn.charcol('.'))
-end
-vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
--- Выделение для замены набранным (select) интерфейс называет так же, как
--- обычное, — visual; какое оно, Neovim сообщает сам.
-vim.api.nvim_create_autocmd('ModeChanged', {callback = function()
-	vim.rpcnotify(0, 'lagezentrum', 'select', vim.fn.mode():match('^[sS\19]') ~= nil)
-end})
-`
-
 // QueueLen — сколько запросов ждёт Neovim, пока он занят. Очередь полна —
 // Neovim не отвечает, запрос теряется (nvimLost).
 const QueueLen = 4096
@@ -118,11 +86,20 @@ func (e *editor) request(f func(*nvim.Nvim) error) bool {
 
 // start — команда: запустить Neovim в папке dir с сеткой w×h и открыть
 // file. Запросы, поставленные раньше, выполнятся после запуска.
-func (e *editor) start(dir, file string, w, h int) tea.Cmd {
+func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 	return func() tea.Msg {
+		real, err := realBase(base)
+		if err != nil {
+			return nvimStartedMsg{err}
+		}
+		env, err := nvimEnv(real, dir)
+		if err != nil {
+			return nvimStartedMsg{err}
+		}
 		v, err := nvim.NewChildProcess(
 			nvim.ChildProcessArgs("--embed", "--clean", "-n", "-i", "NONE"),
 			nvim.ChildProcessDir(dir),
+			nvim.ChildProcessEnv(env),
 			nvim.ChildProcessServe(false),
 			// Свой журнал клиента молчит: он писал бы поверх окна.
 			nvim.ChildProcessLogf(func(string, ...any) {}),
@@ -143,7 +120,8 @@ func (e *editor) start(dir, file string, w, h int) tea.Cmd {
 			e.send(nvimExitedMsg{e})
 		}()
 		for _, step := range []func() error{
-			func() error { return v.ExecLua(setupLua+modeLua+marksLua+quitLua, nil) },
+			func() error { return v.ExecLua(initLua, nil, real) }, // isolate.go
+			func() error { return v.ExecLua(modeLua+marksLua+quitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
 				if file == "" { // все файлы закрыты (:q) — пусто
@@ -199,7 +177,7 @@ func (e *editor) redraw(updates ...[]any) {
 	}
 }
 
-// notify — свои уведомления из setupLua: rpcnotify(0, 'lagezentrum', …).
+// notify — свои уведомления из init.lua и сторожей: rpcnotify(0, 'lagezentrum', …).
 func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "cursor" {
 		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})

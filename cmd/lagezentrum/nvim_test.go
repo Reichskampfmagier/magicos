@@ -54,7 +54,7 @@ func newLive(t *testing.T, text string, w, h int) *live {
 	lv.m.ed, lv.m.base, lv.m.file, lv.m.cwd = e, dir, "n.md", t.TempDir()
 	lv.m.out = &sender{send: e.send}
 	l := lv.m.layout()
-	lv.update(e.start(lv.m.cwd, filepath.Join(dir, "n.md"), l.editW, l.h)())
+	lv.update(e.start(lv.m.cwd, dir, filepath.Join(dir, "n.md"), l.editW, l.h)())
 	return lv
 }
 

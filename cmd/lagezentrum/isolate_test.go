@@ -1,0 +1,128 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// command — набрать команду Neovim и Enter.
+func (lv *live) command(c string) {
+	lv.typ(txt(":" + c)...)
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter})
+}
+
+// Neovim изолирован: свой init, swap, shada, история правок и системный
+// буфер выключены, всё, что он пишет, — в .lagezentrum/nvim базы, файлы
+// базы он не держит открытыми, рабочая папка — вне базы.
+func TestNvimIsolation(t *testing.T) {
+	lv := newLive(t, "текст\n", 90, 12)
+	lv.pump("текст", screenHas("текст"))
+	base, _ := realBase(lv.m.base)
+	for code, want := range map[string]any{
+		"return vim.o.swapfile":  false,
+		"return vim.o.undofile":  false,
+		"return vim.o.shada":     "",
+		"return vim.o.clipboard": "",
+	} {
+		if got := lv.luaResult(code); got != want {
+			t.Errorf("%s = %v, want %v", code, got, want)
+		}
+	}
+	for _, what := range []string{"config", "data", "state", "cache"} {
+		got, _ := lv.luaResult("return vim.fn.stdpath(...)", what).(string)
+		if !strings.HasPrefix(got, base+NvimDir+"/") {
+			t.Errorf("stdpath(%s) = %q — вне .lagezentrum/nvim", what, got)
+		}
+	}
+	if got, _ := lv.luaResult("return vim.fn.tempname()").(string); !strings.HasPrefix(got, filepath.Join(lv.m.cwd, "tmp")+"/") {
+		t.Errorf("tempname() = %q — не в служебной папке", got)
+	}
+
+	// Выключенные плагины: их файлы Neovim открывает, но сразу выходит —
+	// ни команд, ни обработчиков чтения и записи.
+	num := func(code string, args ...any) int64 {
+		switch v := lv.luaResult(code, args...).(type) {
+		case int64:
+			return v
+		case uint64:
+			return int64(v)
+		}
+		return -1
+	}
+	for _, c := range []string{"Explore", "Man", "EditorConfigReload", "Tutor"} {
+		if num("return vim.fn.exists(':' .. ...)", c) != 0 {
+			t.Errorf("есть команда :%s", c)
+		}
+	}
+	// Чтение и запись в обход файлов: только term:// самого Neovim.
+	for _, ev := range []string{"BufReadCmd", "FileReadCmd", "SourceCmd", "SpellFileMissing"} {
+		code := "local n = 0 for _, a in ipairs(vim.api.nvim_get_autocmds({event = ...})) do if a.group_name ~= 'nvim.terminal' then n = n + 1 end end return n"
+		if n := num(code, ev); n != 0 {
+			t.Errorf("обработчики %s: %d", ev, n)
+		}
+	}
+	if rtp, _ := lv.luaResult("return vim.o.runtimepath").(string); strings.Contains(rtp, "/etc/xdg") || strings.Contains(rtp, "/site") {
+		t.Errorf("runtimepath с чужими папками: %s", rtp)
+	}
+
+	pid := int(num("return vim.fn.getpid()"))
+	if cwd, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid)); strings.HasPrefix(cwd+"/", base) {
+		t.Errorf("рабочая папка Neovim в базе: %s", cwd)
+	}
+	fds, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
+	for _, fd := range fds {
+		if p, _ := os.Readlink(fd); strings.HasPrefix(p, base) {
+			t.Errorf("Neovim держит открытым файл базы: %s", p)
+		}
+	}
+}
+
+// Запись только внутри базы: по полному пути снаружи, по относительному
+// (рабочая папка — вне базы), через ссылку в базе на папку снаружи —
+// отказ словом, файла нет. Внутри — запись целиком, части и дописывание.
+func TestNvimWriteGuard(t *testing.T) {
+	lv := newLive(t, "первая\nвторая\n", 90, 12)
+	lv.pump("текст", screenHas("вторая"))
+	base := lv.m.base
+	outDir := t.TempDir()
+	os.Symlink(outDir, filepath.Join(base, "link"))
+
+	denied := map[string]string{
+		"полный путь снаружи": filepath.Join(outDir, "x.md"),
+		"от «~»":              "~/x.md",
+		"относительный":       "rel.md",
+		"ссылка наружу":       filepath.Join(base, "link", "y.md"),
+	}
+	for what, path := range denied {
+		lv.command("w " + path)
+		lv.pump(what, frameHas("write outside base"))
+		lv.typ(esc)
+		lv.settle()
+	}
+	home, _ := os.UserHomeDir()
+	for _, p := range []string{filepath.Join(outDir, "x.md"), filepath.Join(home, "x.md"), filepath.Join(lv.m.cwd, "rel.md"), filepath.Join(outDir, "y.md")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("записано вне базы: %s", p)
+		}
+	}
+	lv.command("1w >> " + filepath.Join(outDir, "x.md"))
+	lv.pump("дописывание снаружи", frameHas("write outside base"))
+	lv.typ(esc)
+
+	copyMD, part := filepath.Join(base, "copy.md"), filepath.Join(base, "part.md")
+	lv.command("w " + copyMD)
+	lv.command("1w " + part)
+	lv.command("2w >> " + part)
+	lv.settle()
+	if data, _ := os.ReadFile(copyMD); string(data) != "первая\nвторая\n" {
+		t.Errorf("copy.md: %q", data)
+	}
+	if data, _ := os.ReadFile(part); string(data) != "первая\nвторая\n" {
+		t.Errorf("part.md: %q", data)
+	}
+}
