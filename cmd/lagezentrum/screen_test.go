@@ -202,3 +202,61 @@ func TestNvimKey(t *testing.T) {
 		}
 	}
 }
+
+// Командные режимы — по клавише стандартной раскладки; аргумент f, t, r —
+// как набран; вставка и командная строка — как набраны.
+func TestKeysLayout(t *testing.T) {
+	ru := func(typed, base rune) tea.KeyPressMsg {
+		return tea.KeyPressMsg{Code: typed, Text: string(typed), BaseCode: base}
+	}
+	shift := func(k tea.KeyPressMsg, upper rune) tea.KeyPressMsg {
+		k.Mod, k.Text = tea.ModShift, string(upper)
+		return k
+	}
+	m := sized(settings{}, 80, 20)
+	m.scr = newScreen()
+	m.scr.mode = "normal"
+	for _, c := range []struct {
+		k    tea.KeyPressMsg
+		want string
+	}{
+		{ru('о', 'j'), "j"},
+		{shift(ru('ш', 'i'), 'Ш'), "I"},
+		{shift(ru('ж', ';'), 'Ж'), ":"},
+		{ru('.', '/'), "/"},                          // «.» на клавише / — поиск
+		{shift(ru('7', '7'), '?'), "&"},              // Shift+7: на русской «?», команда — &
+		{tea.KeyPressMsg{Code: 'ш', Text: "ш"}, "i"}, // без протокола kitty — по таблице
+		{tea.KeyPressMsg{Code: 'j', Text: "j"}, "j"},
+		{tea.KeyPressMsg{Code: 'ч', BaseCode: 'x', Mod: tea.ModCtrl}, "<C-x>"},
+	} {
+		m.scr.mode = "normal" // «:» и «/» переключают его в командную строку
+		if got, _ := m.keysFor(c.k); got != c.want {
+			t.Errorf("normal %q: %q, want %q", c.k.Text, got, c.want)
+		}
+	}
+	m.scr.mode = "normal"
+	// f — аргумент как набран, после него — снова команды.
+	keys, arg := m.keysFor(ru('а', 'f'))
+	if keys != "f" || !arg {
+		t.Fatalf("f: %q %v", keys, arg)
+	}
+	m.argNext = true
+	if got, arg := m.keysFor(ru('в', 'd')); got != "в" || arg {
+		t.Errorf("аргумент f: %q %v", got, arg)
+	}
+	m.argNext = false
+	// "a — регистр латинский: переводится.
+	if got, _ := m.keysFor(ru('ф', 'a')); got != "a" {
+		t.Errorf("регистр: %q", got)
+	}
+	for _, mode := range []string{"insert", "cmdline_normal", "replace", "visual_select"} {
+		m.scr.mode = mode
+		if got, _ := m.keysFor(ru('о', 'j')); got != "о" {
+			t.Errorf("%s: %q, want «о»", mode, got)
+		}
+	}
+	m.scr.mode = "visual"
+	if got, _ := m.keysFor(ru('о', 'j')); got != "j" {
+		t.Errorf("visual: %q", got)
+	}
+}

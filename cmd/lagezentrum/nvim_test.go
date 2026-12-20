@@ -245,3 +245,25 @@ func TestNvimCmdline(t *testing.T) {
 }
 
 func m(lv *live) model { return lv.m }
+
+// Команды в русской раскладке — с живым Neovim (read: обычный режим).
+func TestNvimRussian(t *testing.T) {
+	lv := newLive(t, "один два\nтри\n", 80, 12)
+	lv.pump("текст", screenHas("один два"))
+	ru := func(typed, base rune) tea.KeyPressMsg {
+		return tea.KeyPressMsg{Code: typed, Text: string(typed), BaseCode: base}
+	}
+
+	lv.typ(ru('о', 'j')) // j
+	lv.pump("о — вниз", func(m model) bool { return m.pos == [2]int{2, 1} })
+	lv.typ(ru('л', 'k'), ru('а', 'f'), ru('в', 'd'))                           // k, затем f и русская «в»
+	lv.pump("fв — к «в»", func(m model) bool { return m.pos == [2]int{1, 7} }) // «один дв»: «в» — седьмой знак
+	// «.» на клавише / — поиск; в строке поиска — русский текст как набран.
+	lv.typ(ru('.', '/'), ru('т', 'n'), ru('р', 'h'))
+	lv.pump("строка поиска", bottomHas("/тр"))
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter})
+	lv.pump("нашлось «тр»", func(m model) bool { return m.pos == [2]int{2, 1} })
+	// Ж (Shift+;) — командная строка.
+	lv.typ(tea.KeyPressMsg{Code: 'ж', Text: "Ж", BaseCode: ';', Mod: tea.ModShift})
+	lv.pump("Ж — командная строка", func(m model) bool { _, ok := m.scr.cmdActive(); return ok && bottomHas("─ : ")(m) })
+}

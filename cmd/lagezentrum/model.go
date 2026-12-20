@@ -41,6 +41,7 @@ type model struct {
 	nvimDown bool    // Neovim не запустился или завершился
 	pos      [2]int  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
 	asked    [2]int  // размер сетки, который у Neovim уже попросили
+	argNext  bool    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
@@ -187,10 +188,11 @@ func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.ed == nil || m.nvimDown {
 		return m, nil
 	}
-	keys := nvimKey(tea.Key(msg))
+	keys, arg := m.keysFor(msg) // раскладка — keymap.go
 	if keys == "" {
 		return m, nil
 	}
+	m.argNext = arg
 	if m.scr != nil {
 		m.scr.clearMessages() // их место займут ответы на эту клавишу
 	}
