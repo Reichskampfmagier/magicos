@@ -92,7 +92,7 @@ func (m model) keysFor(msg tea.KeyPressMsg) (keys string, arg bool) {
 	if cmd && !m.argNext {
 		switch keys {
 		case ":", "/", "?":
-			m.scr.mode = "cmdline_normal" // до ответа Neovim
+			m.scr.guessMode("cmdline_normal") // до ответа Neovim
 		}
 	}
 	return keys, cmd && !m.argNext && argKeys[keys]

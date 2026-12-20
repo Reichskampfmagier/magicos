@@ -58,7 +58,7 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 func (m model) gridAt(x, y int) (row, col int, ok bool) {
 	l := m.layout()
 	row, col = y-1, x-l.editX
-	ok = !l.small && !m.menu && !m.help && m.ed != nil && !m.nvimDown &&
+	ok = !l.small && !m.menu && !m.help && m.ed != nil && !m.nvimDown && m.file != "" &&
 		row >= 0 && row < l.h && col >= 0 && col < l.editW
 	return row, col, ok
 }

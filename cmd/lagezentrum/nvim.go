@@ -74,8 +74,9 @@ type redrawMsg struct{ events [][]any }
 // nvimStartedMsg — Neovim запущен (err — не вышло).
 type nvimStartedMsg struct{ err error }
 
-// nvimExitedMsg — процесс Neovim завершился.
-type nvimExitedMsg struct{}
+// nvimExitedMsg — процесс Neovim завершился; ed — чей (после
+// перезапуска старый уже не нужен).
+type nvimExitedMsg struct{ ed *editor }
 
 // nvimSelectMsg — выделение — select (набранное заменяет его), не visual.
 type nvimSelectMsg bool
@@ -139,12 +140,17 @@ func (e *editor) start(dir, file string, w, h int) tea.Cmd {
 		}
 		go func() {
 			v.Serve()
-			e.send(nvimExitedMsg{})
+			e.send(nvimExitedMsg{e})
 		}()
 		for _, step := range []func() error{
-			func() error { return v.ExecLua(setupLua+modeLua+marksLua, nil) },
+			func() error { return v.ExecLua(setupLua+modeLua+marksLua+quitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
-			func() error { return v.Command("edit " + escapePath(file)) },
+			func() error {
+				if file == "" { // все файлы закрыты (:q) — пусто
+					return nil
+				}
+				return v.Command("edit " + escapePath(file))
+			},
 		} {
 			if err := step(); err != nil {
 				v.Close()
@@ -197,6 +203,9 @@ func (e *editor) redraw(updates ...[]any) {
 func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "cursor" {
 		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})
+	}
+	if len(args) == 2 && args[0] == "closed" {
+		e.send(nvimClosedMsg{toStr(args[1])})
 	}
 	if len(args) == 2 && args[0] == "select" {
 		b, _ := args[1].(bool)

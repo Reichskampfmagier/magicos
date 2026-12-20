@@ -2,6 +2,7 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"time"
 
 	"magicos/internal/theme"
 )
@@ -34,15 +35,16 @@ type model struct {
 	drag          bool  // мышь тянет границу между деревом и редактором
 	err           string
 
-	ed       *editor // встроенный Neovim (nvim.go); nil — без него (тесты)
-	dir      string  // папка базы: в ней Neovim открывает файлы
-	file     string  // открытый файл, от корня базы
-	scr      *screen // экран Neovim (screen.go); nil — ещё не нарисован
-	nvimDown bool    // Neovim не запустился или завершился
-	pos      [2]int  // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
-	asked    [2]int  // размер сетки, который у Neovim уже попросили
-	pressed  bool    // левую кнопку нажали в тексте: движение — выделение в Neovim
-	argNext  bool    // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
+	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
+	dir      string      // папка базы: в ней Neovim открывает файлы
+	file     string      // открытый файл, от корня базы
+	scr      *screen     // экран Neovim (screen.go); nil — ещё не нарисован
+	nvimDown bool        // Neovim не запустился или завершился
+	pos      [2]int      // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	asked    [2]int      // размер сетки, который у Neovim уже попросили
+	restarts []time.Time // когда Neovim перезапускали (quit.go)
+	pressed  bool        // левую кнопку нажали в тексте: движение — выделение в Neovim
+	argNext  bool        // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
@@ -62,11 +64,7 @@ func (m model) Init() tea.Cmd {
 	// Размер окна ещё неизвестен: Neovim начинает с 80×24, потом
 	// подгоняется (syncSize). Цвета — пока по запасному фону, придёт
 	// настоящий — заново.
-	m.ed.lua(highlightLua, hlGroups(m.st))
-	m.setMode() // режим, выбранный в прошлый раз
-	cmd := m.ed.start(m.dir, m.file, 80, 24)
-	m.demoMarks() // после открытия файла: запросы идут по очереди
-	return tea.Batch(tea.RequestBackgroundColor, cmd)
+	return tea.Batch(tea.RequestBackgroundColor, m.startEditor())
 }
 
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
@@ -164,7 +162,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.nvimDown, m.err = true, "nvim: "+msg.err.Error()
 		}
 	case nvimExitedMsg:
-		m.nvimDown, m.scr, m.pos = true, nil, [2]int{}
+		return m.exited(msg) // quit.go
+	case nvimClosedMsg:
+		m = m.closed(msg)
 	case nvimSelectMsg:
 		if m.scr != nil {
 			m.scr.selecting = bool(msg)
@@ -194,7 +194,7 @@ func (m model) syncSize() model {
 
 // toNvim — клавиша в Neovim.
 func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
-	if m.ed == nil || m.nvimDown {
+	if m.ed == nil || m.nvimDown || m.file == "" { // нет файла — нечего править
 		return m, nil
 	}
 	keys, arg := m.keysFor(msg) // раскладка — keymap.go

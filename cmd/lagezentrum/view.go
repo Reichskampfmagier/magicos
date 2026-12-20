@@ -38,7 +38,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy {
+	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy || m.file == "" {
 		return nil
 	}
 	var c *tea.Cursor
@@ -240,7 +240,7 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 			rows[i] = " " + rows[i]
 		}
 		rows = fitRows(rows, l.editW, l.h)
-	} else if m.scr != nil {
+	} else if m.scr != nil && m.file != "" {
 		rows = m.scr.rows(l.editW, l.h)
 	} else {
 		body := lipgloss.Place(l.editW, l.h, lipgloss.Center, lipgloss.Center, st.Header.Render("no file"))

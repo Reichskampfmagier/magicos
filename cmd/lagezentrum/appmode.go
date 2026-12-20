@@ -79,6 +79,11 @@ func (m model) toggleMode() (model, tea.Cmd) {
 	m.set.Write = !m.set.Write
 	if m.scr != nil {
 		m.scr.clearMessages()
+		// Не дожидаясь ответа Neovim: буквы, набранные сразу после
+		// Ctrl+I, — уже в новом режиме (keymap.go).
+		if _, ok := m.scr.cmdActive(); !ok && m.file != "" {
+			m.scr.guessMode(map[bool]string{true: "insert", false: "normal"}[m.set.Write])
+		}
 	}
 	m.setMode()
 	return m, m.save()

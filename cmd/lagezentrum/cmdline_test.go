@@ -134,6 +134,7 @@ func TestCmdLineView(t *testing.T) {
 func frameWith(t *testing.T, w, h int, events ...[]any) (model, string) {
 	t.Helper()
 	m := sized(settings{}, w, h)
+	m.file = "n.md"
 	l := m.layout()
 	mm, _ := m.Update(redrawMsg{append([][]any{ev("grid_resize", []any{1, l.editW, l.h})}, append(events, ev("flush", []any{}))...)})
 	m = mm.(model)
@@ -176,7 +177,7 @@ func TestMessageViews(t *testing.T) {
 // Клавиша в Neovim убирает прежние сообщения.
 func TestKeyClearsMessages(t *testing.T) {
 	m, _ := frameWith(t, 100, 14, ev("msg_show", []any{"echo", ch("hi"), false, false, false, 1, ""}))
-	m.ed = newEditor()
+	m.ed, m.file = newEditor(), "n.md"
 	mm, _ := m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	if len(mm.(model).scr.msgs) != 0 {
 		t.Error("сообщение осталось после клавиши")

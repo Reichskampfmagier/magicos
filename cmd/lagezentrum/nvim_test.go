@@ -42,7 +42,7 @@ func newLive(t *testing.T, text string, w, h int) *live {
 	lv := &live{t: t, msgs: make(chan tea.Msg, 4096)}
 	e := newEditor()
 	e.send = func(msg tea.Msg) { lv.msgs <- msg }
-	t.Cleanup(e.stop)
+	t.Cleanup(func() { lv.m.ed.stop() }) // после перезапуска — уже другой
 	lv.m = sized(settings{}, w, h)
 	lv.m.ed, lv.m.dir, lv.m.file = e, dir, "n.md"
 	l := lv.m.layout()
@@ -51,8 +51,29 @@ func newLive(t *testing.T, text string, w, h int) *live {
 }
 
 func (lv *live) update(msg tea.Msg) {
-	mm, _ := lv.m.Update(msg)
+	mm, cmd := lv.m.Update(msg)
 	lv.m = mm.(model)
+	lv.run(cmd)
+}
+
+// run — выполнить команду модели в фоне, ответ — в очередь сообщений
+// (так запускается Neovim заново после выхода).
+func (lv *live) run(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	go func() {
+		msg := cmd()
+		if b, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range b {
+				lv.run(c)
+			}
+			return
+		}
+		if msg != nil {
+			lv.msgs <- msg
+		}
+	}()
 }
 
 // pump — отдавать модели сообщения Neovim, пока не выполнится ok (не
@@ -417,4 +438,66 @@ func TestNvimMarks(t *testing.T) {
 func hexInt(c color.Color) int {
 	r, g, b, _ := c.RGBA()
 	return int(r>>8)<<16 | int(g>>8)<<8 | int(b>>8)
+}
+
+// :q, :wq, ZZ закрывают файл, а не Neovim; без ! правки не теряются.
+func TestNvimQuit(t *testing.T) {
+	lv := newLive(t, "первая\nвторая\n", 90, 12)
+	lv.pump("текст", screenHas("вторая"))
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	ed := lv.m.ed
+
+	// Правка, потом :q — E37, файл открыт.
+	lv.typ(ctrlI)
+	lv.typ(txt("новое ")...)
+	lv.typ(ctrlI)
+	lv.pump("правка", func(m model) bool { return screenHas("новое первая")(m) && m.scr.mode == "normal" })
+	lv.typ(txt(":q")...)
+	lv.typ(enter)
+	lv.pump("E37", frameHas("E37"))
+	if lv.m.file == "" {
+		t.Fatal("файл с правками закрылся без !")
+	}
+
+	// :wq — записал и закрыл; Neovim тот же.
+	lv.typ(txt(":wq")...)
+	lv.typ(enter)
+	lv.pump("закрыт", func(m model) bool { return m.file == "" && frameHas("no file")(m) })
+	if lv.m.ed != ed || lv.m.nvimDown {
+		t.Fatal("Neovim завершился")
+	}
+	data, _ := os.ReadFile(filepath.Join(lv.m.dir, "n.md"))
+	if !strings.HasPrefix(string(data), "новое первая") {
+		t.Errorf("правка не записана: %q", data)
+	}
+	// Без файла клавиши никуда не идут.
+	lv.typ(txt(":q")...)
+	lv.settle()
+	if _, ok := lv.m.scr.cmdActive(); ok {
+		t.Error("клавиши ушли в Neovim без файла")
+	}
+}
+
+// Neovim завершился (:qa! через сокращение не подменить — :quitall!
+// целиком) — Lagezentrum запускает его заново с тем же файлом и режимом.
+func TestNvimRestart(t *testing.T) {
+	lv := newLive(t, "первая\nвторая\n", 90, 12)
+	lv.pump("текст", screenHas("вторая"))
+	lv.typ(ctrlI)
+	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" })
+	old := lv.m.ed
+	lv.m.ed.lua("vim.cmd('qall!')") // выход мимо своих команд
+	lv.pump("новый Neovim", func(m model) bool { return m.ed != old && screenHas("вторая")(m) })
+	lv.pump("снова write", func(m model) bool { return m.scr.mode == "insert" && bottomHas("n.md")(m) })
+	if lv.m.nvimDown {
+		t.Error("nvimDown после перезапуска")
+	}
+
+	// Падает раз за разом — больше не пробует.
+	for i := 0; i < RestartMax; i++ {
+		cur := lv.m.ed
+		cur.lua("vim.cmd('qall!')")
+		lv.pump("выход", func(m model) bool { return m.ed != cur || m.nvimDown })
+	}
+	lv.pump("сдался", func(m model) bool { return m.nvimDown && strings.Contains(m.err, "keeps exiting") })
 }

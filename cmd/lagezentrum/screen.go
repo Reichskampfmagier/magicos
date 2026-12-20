@@ -242,6 +242,17 @@ func (s *screen) scroll(top, bot, left, right, rows int) {
 
 // cursorShape — вид курсора в текущем режиме: block, horizontal или
 // vertical; "" — Neovim вид не задаёт.
+// guessMode — режим, о котором Neovim ещё не сообщил, но который точно
+// будет (Ctrl+I, «:»): слово и форма курсора — сразу.
+func (s *screen) guessMode(name string) {
+	s.mode, s.selecting = name, false
+	for i, mi := range s.modes {
+		if mi.name == name {
+			s.modeIdx = i
+		}
+	}
+}
+
 func (s *screen) cursorShape() string {
 	if !s.cursorStyled || s.modeIdx < 0 || s.modeIdx >= len(s.modes) {
 		return ""

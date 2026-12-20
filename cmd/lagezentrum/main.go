@@ -52,6 +52,7 @@ func main() {
 	final, err := p.Run()
 
 	if fm, ok := final.(model); ok {
+		ed = fm.ed   // после перезапуска Neovim — уже другой
 		if fm.drag { // вышли, не отпустив границу: ширина всё равно запоминается
 			if err := fm.set.save(); err != nil {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: settings: "+err.Error()))
