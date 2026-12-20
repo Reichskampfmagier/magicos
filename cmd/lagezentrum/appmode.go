@@ -77,6 +77,7 @@ func (m model) setMode() {
 // toggleMode — Ctrl+I: другой режим; выбор запоминается.
 func (m model) toggleMode() (model, tea.Cmd) {
 	m.set.Write = !m.set.Write
+	m.ed.save() // смена режима — автосохранение
 	if m.scr != nil {
 		m.scr.clearMessages()
 		// Не дожидаясь ответа Neovim: буквы, набранные сразу после

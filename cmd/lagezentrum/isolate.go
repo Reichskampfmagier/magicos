@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Изоляция встроенного Neovim (план, «Архив и безопасность»): свой
@@ -15,6 +16,9 @@ import (
 
 //go:embed init.lua
 var initLua string
+
+// AutosaveDelay — пауза в наборе, после которой текст сохраняется (init.lua).
+const AutosaveDelay = time.Second
 
 // NvimDir — служебная папка Neovim в базе.
 const NvimDir = MarkerDir + "/nvim"

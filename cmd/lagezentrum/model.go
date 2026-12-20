@@ -121,7 +121,11 @@ func (m model) save() tea.Cmd {
 // Update — после любого сообщения сетка Neovim подгоняется под место
 // редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	was := m.focus
 	m, cmd := m.update(msg)
+	if was == focusEditor && m.focus != focusEditor {
+		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
+	}
 	return m.syncSize(), tea.Batch(cmd, m.syncLogo())
 }
 
@@ -136,6 +140,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 
 	case bgTimeoutMsg:
 		m.bgKnown = true // терминал не ответил: логотип — с запасными цветами
+
+	case tea.BlurMsg:
+		m.ed.save() // окно терминала потеряло фокус — автосохранение
 
 	case tea.RawMsg:
 		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)

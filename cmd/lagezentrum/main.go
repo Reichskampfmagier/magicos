@@ -52,6 +52,7 @@ func main() {
 		}
 		fmt.Print(fm.logoPics.Forget()) // картинки логотипа больше не нужны терминалу
 		if fm.ed != nil {
+			fm.ed.save() // до остановки: запросы выполняются по очереди
 			fm.ed.stop()
 		}
 	}

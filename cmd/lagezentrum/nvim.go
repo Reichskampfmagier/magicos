@@ -120,7 +120,7 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 			e.send(nvimExitedMsg{e})
 		}()
 		for _, step := range []func() error{
-			func() error { return v.ExecLua(initLua, nil, real) }, // isolate.go
+			func() error { return v.ExecLua(initLua, nil, real, AutosaveDelay.Milliseconds()) }, // isolate.go
 			func() error { return v.ExecLua(modeLua+marksLua+quitLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
@@ -211,6 +211,13 @@ func (e *editor) resize(w, h int) bool {
 }
 
 // lua — выполнить код Lua с аргументами (их код получает через «...»).
+// save — сохранить файлы с правками (init.lua, lagezentrum_save).
+func (e *editor) save() {
+	if e != nil {
+		e.lua("lagezentrum_save()")
+	}
+}
+
 func (e *editor) lua(code string, args ...any) bool {
 	return e.request(func(v *nvim.Nvim) error { return v.ExecLua(code, nil, args...) })
 }

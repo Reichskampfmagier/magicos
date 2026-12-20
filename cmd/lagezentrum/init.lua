@@ -1,8 +1,8 @@
 -- init.lua — настройки встроенного Neovim (Lagezentrum, isolate.go).
 -- Neovim запускается с --clean: конфиг и плагины пользователя не
--- загружаются, вместо них — этот файл. Аргумент — папка базы: полный
--- путь без ссылок, с «/» в конце.
-local base = ...
+-- загружаются, вместо них — этот файл. Аргументы — папка базы (полный
+-- путь без ссылок, с «/» в конце) и пауза автосохранения в миллисекундах.
+local base, autosave = ...
 local lz = base .. '.lagezentrum/nvim/'
 local o = vim.o
 
@@ -76,13 +76,21 @@ vim.api.nvim_create_autocmd('ModeChanged', {callback = function()
 	vim.rpcnotify(0, 'lagezentrum', 'select', vim.fn.mode():match('^[sS\19]') ~= nil)
 end})
 
--- Запись только внутри базы. Ошибка в BufWritePre запись не отменяет
--- (проверено), поэтому запись перехватывается целиком (*WriteCmd):
--- внутри базы она идёт как обычно, снаружи — отказ словом. Путь — без
--- ссылок: ссылка в базе на файл снаружи — тоже снаружи.
+-- Запись — только внутри базы и только целиком. Neovim пишет файл
+-- поверх старого: обрыв посреди записи оставляет обрезанный файл, без
+-- резервной копии (проверено). Поэтому запись перехватывается целиком
+-- (*WriteCmd; ошибка в BufWritePre запись не отменяет — тоже проверено):
+--   - снаружи базы — отказ словом;
+--   - буфер целиком (:w, автосохранение) — во временный файл рядом, на
+--     диск (fsync), потом переименованием на место: на месте всегда либо
+--     старый файл, либо новый целиком;
+--   - часть буфера и дописывание (:1w файл, :w >> файл) — как обычно.
+-- Путь — без ссылок: ссылка в базе на файл снаружи — тоже снаружи.
+local uv = vim.uv
+o.fsync = true
 local function real(f)
 	local p = vim.fn.fnamemodify(f, ':p')
-	if vim.uv.fs_lstat(p) then
+	if uv.fs_lstat(p) then
 		return vim.fn.resolve(p)
 	end
 	local dir = vim.fn.fnamemodify(p, ':h')
@@ -91,21 +99,110 @@ end
 function _G.lagezentrum_inside(f)
 	return real(f):sub(1, #base) == base
 end
+local function fail(msg)
+	msg = tostring(msg):gsub('^Vim%(%a+%):', '')
+	vim.api.nvim_echo({{msg}}, true, {err = true})
+end
+
+-- own — буферы, чей файл Neovim сейчас заменил сам: проверка времени
+-- файла (checktime) молчит и запоминает новое время. Чужие изменения —
+-- как без Lagezentrum: без правок файл перечитывается, с правками — вопрос.
+local own = {}
+vim.api.nvim_create_autocmd('FileChangedShell', {callback = function(ev)
+	if own[ev.buf] then
+		vim.v.fcs_choice = ''
+		return
+	end
+	vim.v.fcs_choice = vim.bo[ev.buf].modified and 'ask' or 'reload'
+end})
+
+-- replace — записать буфер buf целиком в file: временный файл рядом,
+-- fsync, права прежнего файла, переименование, fsync папки.
+local function replace(buf, file, bang)
+	local target = real(file)
+	local name = vim.api.nvim_buf_get_name(buf)
+	local mine = name ~= '' and real(name) == target
+	local st = uv.fs_stat(target)
+	if st and not mine and not bang then
+		fail('E13: File exists (add ! to override)')
+		return
+	end
+	local dir = vim.fn.fnamemodify(target, ':h')
+	local tmp = dir .. '/.' .. vim.fn.fnamemodify(target, ':t') .. '.' .. vim.fn.getpid() .. '.lagezentrum~'
+	local ok, err = pcall(vim.cmd, 'silent keepalt noautocmd write! ' .. vim.fn.fnameescape(tmp))
+	if ok and st then
+		ok, err = uv.fs_chmod(tmp, st.mode % 4096)
+	end
+	if ok then
+		ok, err = uv.fs_rename(tmp, target)
+	end
+	if not ok then
+		uv.fs_unlink(tmp)
+		fail(tostring(err))
+		return
+	end
+	local fd = uv.fs_open(dir, 'r', 0)
+	if fd then
+		uv.fs_fsync(fd)
+		uv.fs_close(fd)
+	end
+	if mine then
+		vim.bo[buf].modified = false
+		own[buf] = true
+		pcall(vim.cmd, 'checktime ' .. buf)
+		own[buf] = nil
+	end
+end
+
 local function guard(cmd)
 	return function(ev)
 		if not lagezentrum_inside(ev.file) then
-			vim.api.nvim_echo({{'write outside base'}}, true, {err = true})
+			fail('write outside base')
 			return
 		end
-		local bang = vim.v.cmdbang == 1 and '!' or ''
+		local bang = vim.v.cmdbang == 1
 		vim.api.nvim_buf_call(ev.buf, function()
-			vim.cmd(cmd:format(bang, vim.fn.fnameescape(ev.file)))
+			if cmd then
+				vim.cmd(cmd:format(bang and '!' or '', vim.fn.fnameescape(ev.file)))
+			else
+				replace(ev.buf, ev.file, bang)
+			end
 		end)
 	end
 end
-vim.api.nvim_create_autocmd('BufWriteCmd', {callback = guard('keepalt noautocmd write%s %s')})
+vim.api.nvim_create_autocmd('BufWriteCmd', {callback = guard(nil)})
 vim.api.nvim_create_autocmd('FileWriteCmd', {callback = guard("keepalt noautocmd '[,']write%s %s")})
 vim.api.nvim_create_autocmd('FileAppendCmd', {callback = guard("keepalt noautocmd '[,']write%s >> %s")})
+
+-- Автосохранение: после паузы в наборе (autosave мс), при уходе из
+-- буфера, по просьбе Lagezentrum (lagezentrum_save: уход фокуса, смена
+-- режима, выход) и перед завершением Neovim. Сохраняются файлы с
+-- правками; ошибка — словом, как у :w.
+-- Пишет напрямую, а не через :update: ошибка, выведенная внутри
+-- перехваченной команды, стала бы исключением с трассировкой.
+function _G.lagezentrum_save()
+	for _, b in ipairs(vim.api.nvim_list_bufs()) do
+		local bo = vim.bo[b]
+		local name = vim.api.nvim_buf_get_name(b)
+		if vim.api.nvim_buf_is_loaded(b) and bo.modified and bo.buftype == '' and name ~= '' then
+			if not lagezentrum_inside(name) then
+				fail('write outside base')
+			else
+				vim.api.nvim_buf_call(b, function()
+					replace(b, name, false)
+				end)
+			end
+		end
+	end
+end
+local pause = uv.new_timer()
+vim.api.nvim_create_autocmd({'TextChanged', 'TextChangedI', 'TextChangedP'}, {callback = function()
+	pause:stop()
+	pause:start(autosave, 0, vim.schedule_wrap(lagezentrum_save))
+end})
+vim.api.nvim_create_autocmd({'BufLeave', 'FocusLost', 'VimLeavePre'}, {callback = function()
+	lagezentrum_save()
+end})
 
 -- Оболочки нет: через :!, :w !, :r !, :terminal, system() текст ушёл бы
 -- внешней программе, а она записала бы его куда угодно. Опция shell

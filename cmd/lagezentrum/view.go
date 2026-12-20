@@ -27,6 +27,7 @@ func (m model) View() tea.View {
 	v.KeyboardEnhancements = theme.Keyboard // протокол kitty: Ctrl+H — не Backspace, клавиши на любой раскладке
 	v.MouseMode = tea.MouseModeAllMotion    // и движение без кнопки: фокус идёт за мышью
 	v.WindowTitle = WindowTitle
+	v.ReportFocus = true // уход фокуса из окна — автосохранение (BlurMsg)
 	v.Cursor = m.cursor()
 	return v
 }

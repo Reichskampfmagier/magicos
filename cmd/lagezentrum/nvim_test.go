@@ -455,28 +455,21 @@ func TestNvimQuit(t *testing.T) {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	ed := lv.m.ed
 
-	// Правка, потом :q — E37, файл открыт.
+	// Правка, потом read: смена режима сохраняет — файл записан, и :q
+	// закрывает его без E37; Neovim тот же.
 	lv.typ(ctrlI)
 	lv.typ(txt("новое ")...)
 	lv.typ(ctrlI)
 	lv.pump("правка", func(m model) bool { return screenHas("новое первая")(m) && m.scr.mode == "normal" })
+	lv.pump("записано при смене режима", func(m model) bool {
+		data, _ := os.ReadFile(filepath.Join(m.base, "n.md"))
+		return strings.HasPrefix(string(data), "новое первая")
+	})
 	lv.typ(txt(":q")...)
-	lv.typ(enter)
-	lv.pump("E37", frameHas("E37"))
-	if lv.m.file == "" {
-		t.Fatal("файл с правками закрылся без !")
-	}
-
-	// :wq — записал и закрыл; Neovim тот же.
-	lv.typ(txt(":wq")...)
 	lv.typ(enter)
 	lv.pump("закрыт", func(m model) bool { return m.file == "" && frameHas("no file")(m) })
 	if lv.m.ed != ed || lv.m.nvimDown {
 		t.Fatal("Neovim завершился")
-	}
-	data, _ := os.ReadFile(filepath.Join(lv.m.base, "n.md"))
-	if !strings.HasPrefix(string(data), "новое первая") {
-		t.Errorf("правка не записана: %q", data)
 	}
 	// Без файла клавиши никуда не идут.
 	lv.typ(txt(":q")...)
