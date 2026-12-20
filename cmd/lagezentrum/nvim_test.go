@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"github.com/neovim/go-client/nvim"
+	"image/color"
+	"magicos/internal/theme"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,8 +71,11 @@ func (lv *live) pump(what string, ok func(m model) bool) {
 }
 
 // settle — отдавать модели сообщения Neovim десятую долю секунды.
-func (lv *live) settle() {
-	end := time.After(100 * time.Millisecond)
+func (lv *live) settle() { lv.wait(100 * time.Millisecond) }
+
+// wait — отдавать модели сообщения Neovim d.
+func (lv *live) wait(d time.Duration) {
+	end := time.After(d)
 	for {
 		select {
 		case msg := <-lv.msgs:
@@ -290,8 +296,12 @@ func TestNvimMouse(t *testing.T) {
 	lv.pump("клик", func(m model) bool { return m.pos == [2]int{2, 4} })
 
 	// Перетаскивание в read — обычное выделение.
+	// Между событиями — паузы, как у руки: мышь не двигается быстрее
+	// кадра терминала.
 	lv.update(tea.MouseClickMsg(at(0, 0)))
+	lv.wait(15 * time.Millisecond)
 	lv.update(tea.MouseMotionMsg(at(0, 6)))
+	lv.wait(15 * time.Millisecond)
 	lv.update(tea.MouseReleaseMsg(at(0, 6)))
 	lv.pump("выделение", func(m model) bool { return m.scr.mode == "visual" && bottomHas("visual")(m) })
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -316,9 +326,95 @@ func TestNvimMouse(t *testing.T) {
 	lv.typ(ctrlI)
 	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" && screenHas("первая строка")(m) })
 	lv.update(tea.MouseClickMsg(at(0, 7)))
+	lv.wait(15 * time.Millisecond)
 	lv.update(tea.MouseMotionMsg(at(0, 12)))
+	lv.wait(15 * time.Millisecond)
 	lv.update(tea.MouseReleaseMsg(at(0, 12)))
 	lv.pump("select", func(m model) bool { return m.scr.word() == "select" && bottomHas("select")(m) })
 	lv.typ(txt("линия")...)
 	lv.pump("замена", func(m model) bool { return screenHas("первая линия")(m) && m.scr.mode == "insert" })
+}
+
+// luaResult — выполнить Lua в живом Neovim и дождаться ответа.
+func (lv *live) luaResult(code string, args ...any) any {
+	lv.t.Helper()
+	done := make(chan any, 1)
+	lv.m.ed.request(func(v *nvim.Nvim) error {
+		var r any
+		err := v.ExecLua(code, &r, args...)
+		done <- r
+		return err
+	})
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(3 * time.Second):
+		lv.t.Fatal("Neovim не ответил")
+		return nil
+	}
+}
+
+// rowText — строка row сетки Neovim обычным текстом.
+func rowText(s *screen, row int) string {
+	var b strings.Builder
+	for _, c := range s.cells[row] {
+		b.WriteString(c.text)
+	}
+	return b.String()
+}
+
+// cellAt — клетка сетки Neovim в строке row, где начинается s.
+func cellAt(s *screen, row int, sub string) (cell, bool) {
+	line := ""
+	starts := []int{}
+	for _, c := range s.cells[row] {
+		starts = append(starts, len(line))
+		line += c.text
+	}
+	i := strings.Index(line, sub)
+	for col, st := range starts {
+		if st == i {
+			return s.cells[row][col], true
+		}
+	}
+	return cell{}, false
+}
+
+// Метка на полях и подсветка — extmark: едут вместе с текстом.
+func TestNvimMarks(t *testing.T) {
+	lv := newLive(t, "первая\nвторая с подсветка внутри\nтретья\n", 90, 12)
+	lv.pump("текст", screenHas("третья"))
+	lv.m.ed.lua(highlightLua, hlGroups(lv.m.st)) // цвета, как при запуске (Init)
+	if got := lv.luaResult("return lagezentrum_demo(...)", DemoWord, theme.GlyphActive); toInt(got) != 2 {
+		t.Fatalf("метка не у второй строки: %v", got)
+	}
+	marked := func(row int) func(model) bool {
+		return func(m model) bool {
+			if row >= m.scr.h || !strings.HasPrefix(rowText(m.scr, row), theme.GlyphActive) {
+				return false
+			}
+			c, ok := cellAt(m.scr, row, DemoWord)
+			return ok && m.scr.attrs[c.hl].bg == hexInt(m.st.Tint[theme.Active])
+		}
+	}
+	lv.pump("метка и подсветка на второй строке", marked(1))
+	if strings.HasPrefix(rowText(lv.m.scr, 0), theme.GlyphActive) {
+		t.Error("метка не только у своей строки")
+	}
+
+	// Выше вставили две строки — метка и подсветка уехали с текстом.
+	lv.typ(ctrlI)
+	lv.pump("write", func(m model) bool { return m.scr.mode == "insert" })
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyHome, Mod: tea.ModCtrl})
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter}, tea.KeyPressMsg{Code: tea.KeyEnter})
+	lv.pump("метка на четвёртой строке", marked(3))
+	if rows, _ := lv.luaResult("return lagezentrum_marks()").([]any); len(rows) != 2 || toInt(rows[0]) != 4 {
+		t.Errorf("extmark: %v", rows)
+	}
+}
+
+// hexInt — цвет числом, как его присылает Neovim.
+func hexInt(c color.Color) int {
+	r, g, b, _ := c.RGBA()
+	return int(r>>8)<<16 | int(g>>8)<<8 | int(b>>8)
 }

@@ -54,6 +54,11 @@ func hlGroups(st theme.Styles) map[string]map[string]any {
 		"ModeMsg":     fg(g[3]),
 		"MoreMsg":     fg(g[3]),
 		"Question":    fg(g[3]),
+		"SignColumn":  {},
+
+		// Метки Lagezentrum (marks.go). Проба: цвет состояния «активно».
+		"LagezentrumMark":     fg(st.Palette.Active),
+		"LagezentrumFragment": {"bg": hex(st.Tint[theme.Active]), "fg": hex(g[3])},
 	}
 }
 

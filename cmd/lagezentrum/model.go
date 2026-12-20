@@ -64,7 +64,9 @@ func (m model) Init() tea.Cmd {
 	// настоящий — заново.
 	m.ed.lua(highlightLua, hlGroups(m.st))
 	m.setMode() // режим, выбранный в прошлый раз
-	return tea.Batch(tea.RequestBackgroundColor, m.ed.start(m.dir, m.file, 80, 24))
+	cmd := m.ed.start(m.dir, m.file, 80, 24)
+	m.demoMarks() // после открытия файла: запросы идут по очереди
+	return tea.Batch(tea.RequestBackgroundColor, cmd)
 }
 
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.

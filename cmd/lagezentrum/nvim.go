@@ -49,6 +49,7 @@ o.breakindent = true
 o.clipboard = ''
 o.swapfile = false
 o.undofile = false
+o.signcolumn = 'auto' -- поле для меток (marks.go) — только когда они есть
 o.mouse = 'a'          -- мышь передаёт Lagezentrum (mouse.go)
 o.mousemodel = 'extend' -- правая кнопка — без меню Neovim
 local function cursor()
@@ -141,7 +142,7 @@ func (e *editor) start(dir, file string, w, h int) tea.Cmd {
 			e.send(nvimExitedMsg{})
 		}()
 		for _, step := range []func() error{
-			func() error { return v.ExecLua(setupLua+modeLua, nil) },
+			func() error { return v.ExecLua(setupLua+modeLua+marksLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error { return v.Command("edit " + escapePath(file)) },
 		} {
