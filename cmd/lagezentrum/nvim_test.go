@@ -66,6 +66,19 @@ func (lv *live) pump(what string, ok func(m model) bool) {
 	}
 }
 
+// settle — отдавать модели сообщения Neovim десятую долю секунды.
+func (lv *live) settle() {
+	end := time.After(100 * time.Millisecond)
+	for {
+		select {
+		case msg := <-lv.msgs:
+			lv.update(msg)
+		case <-end:
+			return
+		}
+	}
+}
+
 func (lv *live) typ(keys ...tea.KeyPressMsg) {
 	for _, k := range keys {
 		lv.update(k)
@@ -90,7 +103,7 @@ func TestNvimLive(t *testing.T) {
 		return screenHas("первая")(m) && m.pos == [2]int{1, 1} && m.scr.mode == "normal"
 	})
 	frame := ansi.Strip(lv.m.render())
-	for _, want := range []string{"первая", "вторая", "n.md", "normal", "1:1"} {
+	for _, want := range []string{"первая", "вторая", "n.md", "read", "1:1"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("в кадре нет %q:\n%s", want, frame)
 		}
@@ -103,33 +116,132 @@ func TestNvimLive(t *testing.T) {
 	lv.typ(txt("j")...)
 	lv.pump("j — вторая строка", func(m model) bool { return m.pos == [2]int{2, 1} })
 
-	lv.typ(txt("A")...)
-	lv.pump("A — вставка", func(m model) bool { return m.scr.mode == "insert" })
+	// read: файл не меняется — ни вставкой, ни командами.
+	lv.typ(txt("ix")...)
+	lv.pump("правка отклонена", func(m model) bool { return frameHas("E21")(m) && m.scr.mode == "normal" })
+	if !screenHas("вторая")(lv.m) || screenHas("xвторая")(lv.m) {
+		t.Error("в read файл изменился")
+	}
+
+	// Ctrl+I — write: сразу вставка, курсор — черта.
+	lv.typ(ctrlI)
+	lv.pump("write — вставка", func(m model) bool { return m.scr.mode == "insert" && bottomHas("write")(m) })
 	if c := lv.m.cursor(); c == nil || c.Shape != tea.CursorBar {
 		t.Errorf("курсор во вставке: %+v", c)
 	}
-	lv.typ(txt(" ок")...)
-	// Столбец — в знаках, не в байтах: «вторая ок» — 9 знаков, курсор за ними.
-	lv.pump("набранный текст", func(m model) bool { return screenHas("вторая ок")(m) && m.pos == [2]int{2, 10} })
-	if !strings.Contains(ansi.Strip(lv.m.render()), "insert") {
-		t.Error("в нижней линии не insert")
-	}
+	lv.typ(txt("ок ")...)
+	// Столбец — в знаках, не в байтах: «ок » — 3 знака, курсор за ними.
+	lv.pump("набранный текст", func(m model) bool { return screenHas("ок вторая")(m) && m.pos == [2]int{2, 4} })
 
+	// Esc не выходит из вставки, Ctrl+C выходит в Neovim — сторож
+	// возвращает вставку туда же: текст продолжается с того же места.
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyEscape})
-	lv.pump("Esc — normal", func(m model) bool { return m.scr.mode == "normal" })
+	lv.typ(txt("а")...)
+	lv.pump("после Esc — вставка", screenHas("ок авторая"))
+	lv.typ(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	lv.settle() // Ctrl+C в Neovim сбрасывает ещё не прочитанный ввод
+	lv.typ(txt("б")...)
+	lv.pump("после Ctrl+C — вставка на месте", func(m model) bool { return screenHas("ок абвторая")(m) && m.scr.mode == "insert" })
+	// И в конце строки — тоже (там Esc сдвигает курсор сильнее всего).
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnd})
+	lv.typ(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	lv.settle()
+	lv.typ(txt("!")...)
+	lv.pump("конец строки", screenHas("ок абвторая!"))
+	// Команда через Ctrl+O — и снова вставка.
+	lv.typ(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	lv.typ(txt(":echo 1")...)
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnter})
+	lv.pump("после команды — вставка", func(m model) bool { return m.scr.mode == "insert" && len(m.scr.cmd) == 0 })
+
+	// Ctrl+I — обратно read: обычный режим, правки снова нельзя.
+	lv.typ(ctrlI)
+	lv.pump("read — normal", func(m model) bool { return m.scr.mode == "normal" && bottomHas("read")(m) })
+	lv.typ(txt("dd")...)
+	lv.pump("dd отклонён", frameHas("E21"))
+	if !screenHas("ок абвторая!")(lv.m) {
+		t.Error("dd в read удалил строку")
+	}
 
 	// Окно уже — сетка Neovim тоже.
 	lv.update(tea.WindowSizeMsg{Width: 60, Height: 10})
 	l = lv.m.layout()
 	lv.pump("новый размер сетки", func(m model) bool { return m.scr.w == l.editW && m.scr.h == l.h })
 
-	// Фокус в дереве — буквы в Neovim не уходят.
+	// Фокус в дереве — клавиши в Neovim не уходят: k не двигает курсор.
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
-	lv.typ(txt("dd")...)
+	lv.typ(txt("k")...)
+	lv.settle()
+	if lv.m.pos[0] != 2 {
+		t.Error("k в дереве дошло до Neovim")
+	}
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModAlt})
-	lv.typ(txt("x")...) // x в редакторе — удалить знак под курсором («к» в конце)
-	lv.pump("x удалил знак", screenHas("вторая о"))
-	if !screenHas("первая")(lv.m) {
-		t.Error("dd в дереве дошло до Neovim")
+	lv.typ(txt("k")...)
+	lv.pump("k в редакторе", func(m model) bool { return m.pos[0] == 1 })
+}
+
+var ctrlI = tea.KeyPressMsg{Code: 'i', Mod: tea.ModCtrl}
+
+// frameHas — в кадре (обычным текстом) есть s.
+func frameHas(s string) func(model) bool {
+	return func(m model) bool { return strings.Contains(ansi.Strip(m.render()), s) }
+}
+
+// bottomHas — в нижней линии рамки есть s.
+func bottomHas(s string) func(model) bool {
+	return func(m model) bool {
+		lines := strings.Split(ansi.Strip(m.render()), "\n")
+		return len(lines) >= 2 && strings.Contains(lines[len(lines)-2], s)
 	}
 }
+
+func TestNvimCmdline(t *testing.T) {
+	lv := newLive(t, "alpha\nalphabet\nalpine\n", 130, 16) // ошибка влезает в нижнюю линию
+	lv.pump("текст", screenHas("alphabet"))
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+	tab := tea.KeyPressMsg{Code: tea.KeyTab}
+
+	// Командная строка — в нижней линии, курсор — в ней.
+	lv.typ(txt(":nosuch")...)
+	lv.pump("командная строка", bottomHas(":nosuch"))
+	if c := lv.m.cursor(); c == nil || c.Y != lv.m.layout().h+1 {
+		t.Errorf("курсор не в командной строке: %+v", c)
+	}
+	// Ошибка — там же, словом и глифом; следующая клавиша её убирает.
+	lv.typ(enter)
+	lv.pump("ошибка", bottomHas("! E492"))
+	lv.typ(txt("j")...)
+	lv.pump("ошибка ушла", func(m model) bool { return !bottomHas("E492")(m) && m.pos[0] == 2 })
+
+	// Дополнение команды — меню над нижней линией.
+	lv.typ(txt(":echo")...) // echo, echoerr, echohl…
+	lv.typ(tab)
+	lv.pump("меню дополнения", func(m model) bool { return m.scr.pum != nil && frameHas("│ echoerr")(m) })
+	lv.typ(esc)
+	lv.pump("меню закрылось", func(m model) bool { return m.scr.pum == nil && len(m.scr.cmd) == 0 })
+
+	// Многострочное сообщение — окошком.
+	lv.typ(txt(`:echo "one\ntwo"`)...)
+	lv.typ(enter)
+	lv.pump("окошко сообщения", func(m model) bool { return frameHas("│ one")(m) && frameHas("│ two")(m) })
+
+	// Дополнение при вводе — меню под словом.
+	lv.typ(txt("G")...)
+	lv.typ(ctrlI) // write
+	lv.typ(tea.KeyPressMsg{Code: tea.KeyEnd}, tea.KeyPressMsg{Code: tea.KeyEnter})
+	lv.typ(txt("al")...)
+	lv.typ(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
+	lv.pump("меню слов", func(m model) bool { return m.scr.pum != nil && frameHas("│ alphabet")(m) })
+	if frameHas("│ one")(lv.m) {
+		t.Error("старое сообщение не ушло")
+	}
+	// Esc в write закрывает меню, а вставка остаётся.
+	lv.typ(esc)
+	lv.pump("меню закрылось, вставка", func(m model) bool { return m.scr.mode == "insert" && m.scr.pum == nil })
+	if !m(lv).set.Write {
+		t.Error("режим сбился")
+	}
+}
+
+func m(lv *live) model { return lv.m }

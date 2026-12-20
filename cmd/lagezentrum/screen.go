@@ -55,6 +55,12 @@ type screen struct {
 	modes        []modeInfo // виды курсора по номеру режима
 	mode         string     // режим (mode_change): normal, insert, visual…
 	modeIdx      int
+
+	cmd          []cmdline // командная строка по уровням; пусто — закрыта (cmdline.go)
+	pum          *popup    // меню дополнения; nil — нет
+	msgs         []message // сообщения на экране
+	history      []message // :messages
+	historyShown bool
 }
 
 func newScreen() *screen {
@@ -82,6 +88,9 @@ func (s *screen) apply(events [][]any) error {
 
 // event — одно событие с аргументами args.
 func (s *screen) event(name string, args []any) error {
+	if ok, err := s.cmdEvent(name, args); ok {
+		return err
+	}
 	switch name {
 	case "grid_resize": // grid, width, height
 		if len(args) < 3 {

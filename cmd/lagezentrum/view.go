@@ -38,11 +38,19 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy ||
-		s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.editW {
+	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy {
 		return nil
 	}
-	c := tea.NewCursor(l.editX+s.col, 1+s.row)
+	var c *tea.Cursor
+	if cl, ok := s.cmdActive(); ok { // в командной строке — в нижней линии
+		_, x := s.cmdLine(m.st, cl, l.editW)
+		c = tea.NewCursor(l.editX+x, l.h+1)
+	} else {
+		if s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.editW {
+			return nil
+		}
+		c = tea.NewCursor(l.editX+s.col, 1+s.row)
+	}
 	c.Blink = false
 	switch s.cursorShape() {
 	case "vertical":
@@ -115,29 +123,66 @@ func (m model) tabsLine(st theme.Styles, w int) string {
 }
 
 // bottomLine — нутро нижней линии: под деревом — линия, под редактором —
-// открытый файл, режим Neovim, строка и столбец курсора; справа — ошибка.
-// Неизвестное — прочерк.
+// открытый файл, режим Neovim, строка и столбец курсора; справа —
+// короткое сообщение Neovim или ошибка. Неизвестное — прочерк. Открыта
+// командная строка — она на всю ширину под редактором (cmdview.go).
 func (m model) bottomLine(st theme.Styles, l layout) string {
+	var tree string
+	if l.tree {
+		tree = st.FrameLine(l.treeW) + joint(st, "┴")
+	}
+	if m.scr != nil {
+		if c, ok := m.scr.cmdActive(); ok {
+			line, _ := m.scr.cmdLine(st, c, l.editW)
+			return tree + line
+		}
+	}
+	left, right := m.statusItems(st)
+	return tree + items(st, left, right, l.editW)
+}
+
+// statusItems — подписи нижней линии: слева — файл, режим, позиция;
+// справа — сообщение (если влезает в строку) или ошибка.
+func (m model) statusItems(st theme.Styles) (left, right []string) {
 	item := func(s string) string { return " " + st.Row.Render(s) + " " }
 	file, mode, pos := "—", "—", "—"
 	if m.scr != nil {
 		if m.file != "" {
 			file = m.file
 		}
-		mode = modeWord(m.scr.mode)
+		mode = m.modeLabel()
 		if m.pos[0] > 0 {
 			pos = posText(m.pos[0], m.pos[1])
 		}
 	}
-	var right []string
+	if mode != "—" {
+		mode = fmt.Sprintf("%-*s", ModeW, mode) // соседние подписи не прыгают
+	}
+	left = []string{item(file), item(mode), item(pos)}
+	if msg, ok := m.msgInLine(st, left); ok {
+		return left, []string{msg}
+	}
 	if m.err != "" {
 		right = []string{" " + st.Error.Render(theme.GlyphError+" "+m.err) + " "}
 	}
-	ed := items(st, []string{item(file), item(fmt.Sprintf("%-*s", ModeW, mode)), item(pos)}, right, l.editW)
-	if !l.tree {
-		return ed
+	return left, right
+}
+
+// msgInLine — сообщение Neovim для нижней линии, если оно одно, в одну
+// строку и влезает справа от подписей left; иначе оно — окошком.
+func (m model) msgInLine(st theme.Styles, left []string) (string, bool) {
+	if m.scr == nil {
+		return "", false
 	}
-	return st.FrameLine(l.treeW) + joint(st, "┴") + ed
+	msg, ok := m.scr.msgItem(st)
+	if !ok {
+		return "", false
+	}
+	used := 1 + len(left) - 1 // линия слева и «─» между подписями
+	for _, s := range left {
+		used += lipgloss.Width(s)
+	}
+	return msg, used+1+lipgloss.Width(msg)+1 <= m.layout().editW
 }
 
 // ModeW — ширина слова режима: соседние подписи не прыгают.
@@ -191,6 +236,11 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 	} else {
 		body := lipgloss.Place(l.editW, l.h, lipgloss.Center, lipgloss.Center, st.Header.Render("no file"))
 		rows = fitRows(strings.Split(body, "\n"), l.editW, l.h)
+	}
+	if !m.help {
+		left, _ := m.statusItems(st)
+		_, inLine := m.msgInLine(st, left)
+		rows = m.cmdOverlays(st, l, rows, inLine)
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)

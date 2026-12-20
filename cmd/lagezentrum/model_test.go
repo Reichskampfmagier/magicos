@@ -286,3 +286,33 @@ func TestMouse(t *testing.T) {
 		t.Error("отпустили границу — ширина не запоминается")
 	}
 }
+
+// Ctrl+I переключает read и write; выбор запоминается; Tab — не Ctrl+I.
+func TestAppMode(t *testing.T) {
+	m := sized(settings{}, 120, 40)
+	if m.set.Write || m.modeLabel() != "read" {
+		t.Fatal("при первом запуске не read")
+	}
+	if k := theme.Key(tea.KeyPressMsg{Code: tea.KeyTab}); k == "ctrl+i" {
+		t.Fatal("Tab читается как Ctrl+I")
+	}
+	mm, cmd := m.Update(tea.KeyPressMsg{Code: 'i', Mod: tea.ModCtrl})
+	m = mm.(model)
+	if !m.set.Write || cmd == nil {
+		t.Error("Ctrl+I не включил write или не запомнил")
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "ctrl+i read") {
+		t.Error("подсказка не зовёт обратно в read")
+	}
+	// Ничто, кроме Ctrl+I, режим не меняет.
+	for _, k := range []tea.KeyPressMsg{esc, {Code: tea.KeyTab}, altV, esc, {Code: 'c', Mod: tea.ModCtrl}} {
+		m = press(t, m, k)
+	}
+	if !m.set.Write {
+		t.Error("режим сбился")
+	}
+	m = press(t, m, tea.KeyPressMsg{Code: 'ш', BaseCode: 'i', Mod: tea.ModCtrl}) // русская раскладка
+	if m.set.Write {
+		t.Error("Ctrl+ш не вернул read")
+	}
+}

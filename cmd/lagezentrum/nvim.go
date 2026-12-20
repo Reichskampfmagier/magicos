@@ -19,13 +19,16 @@ import (
 // Neovim задумался.
 
 // uiOptions — что Neovim рисует сам, а что отдаёт нам. Сетка одна, цвета
-// rgb. Вкладки Neovim не рисует (ext_tabline): вкладки наши. Командную
-// строку, меню дополнения и сообщения пока рисует Neovim в последней
-// строке; свои будут на шаге 3.
+// rgb. Вкладки (ext_tabline), командную строку, меню дополнения и
+// сообщения Neovim не рисует: их рисует Lagezentrum (cmdview.go). Вся
+// сетка — под текст, строки команд в ней нет.
 var uiOptions = map[string]any{
-	"rgb":          true,
-	"ext_linegrid": true,
-	"ext_tabline":  true,
+	"rgb":           true,
+	"ext_linegrid":  true,
+	"ext_tabline":   true,
+	"ext_cmdline":   true,
+	"ext_popupmenu": true,
+	"ext_messages":  true,
 }
 
 // setupLua — настройки Neovim после запуска: без строки состояния и
@@ -129,7 +132,7 @@ func (e *editor) start(dir, file string, w, h int) tea.Cmd {
 			e.send(nvimExitedMsg{})
 		}()
 		for _, step := range []func() error{
-			func() error { return v.ExecLua(setupLua, nil) },
+			func() error { return v.ExecLua(setupLua+modeLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error { return v.Command("edit " + escapePath(file)) },
 		} {

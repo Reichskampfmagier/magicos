@@ -61,6 +61,7 @@ func (m model) Init() tea.Cmd {
 	// подгоняется (syncSize). Цвета — пока по запасному фону, придёт
 	// настоящий — заново.
 	m.ed.lua(highlightLua, hlGroups(m.st))
+	m.setMode() // режим, выбранный в прошлый раз
 	return tea.Batch(tea.RequestBackgroundColor, m.ed.start(m.dir, m.file, 80, 24))
 }
 
@@ -186,7 +187,14 @@ func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.ed == nil || m.nvimDown {
 		return m, nil
 	}
-	if keys := nvimKey(tea.Key(msg)); keys != "" && !m.ed.input(keys) {
+	keys := nvimKey(tea.Key(msg))
+	if keys == "" {
+		return m, nil
+	}
+	if m.scr != nil {
+		m.scr.clearMessages() // их место займут ответы на эту клавишу
+	}
+	if !m.ed.input(keys) {
 		m.err = "nvim: " + errLost.Error()
 	}
 	return m, nil
@@ -205,6 +213,8 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 			m.help = !m.help || m.releases
 		}
 		return m, nil
+	case "ctrl+i":
+		return m.toggleMode()
 	}
 	if m.menu {
 		return m.menuKey(k)
@@ -220,6 +230,11 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if m.help { // подсказки, когда терминал не сообщает об отпускании
 			m.help = false
 			break
+		}
+		if m.focus == focusEditor {
+			if mm, ok := m.escKey(); ok {
+				return mm, nil
+			}
 		}
 		fallthrough
 	default:
@@ -241,5 +256,6 @@ func (m model) hints() []theme.KeyHint {
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
 	}
-	return append(h, theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
+	return append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)},
+		theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
 }

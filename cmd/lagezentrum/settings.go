@@ -21,6 +21,7 @@ const ConfFile = ".config/magicos/lagezentrum.json"
 type settings struct {
 	TreeW    int  `json:"treeWidth,omitempty"` // ширина дерева; 0 — TreeWDef
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
+	Write    bool `json:"write,omitempty"`     // режим write; false — read (Ctrl+I, appmode.go)
 }
 
 func confPath() (string, error) {
