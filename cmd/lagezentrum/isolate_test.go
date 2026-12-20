@@ -126,3 +126,48 @@ func TestNvimWriteGuard(t *testing.T) {
 		t.Errorf("part.md: %q", data)
 	}
 }
+
+// Оболочки нет: команды оболочки в командной строке — «shell disabled»,
+// и ничего не выполняется; в обход командной строки (system()) — тоже
+// нет. Обычные команды и :w! работают.
+func TestNvimNoShell(t *testing.T) {
+	lv := newLive(t, "первая\nвторая\n", 90, 12)
+	lv.pump("текст", screenHas("вторая"))
+	out := filepath.Join(t.TempDir(), "out")
+	for _, c := range []string{
+		"!touch " + out,
+		"silent !touch " + out,
+		"%!sort",
+		"w !tee " + out,
+		"r !echo x",
+		"r!echo x",
+		"terminal",
+		"make",
+	} {
+		lv.command(c)
+		lv.pump(c, frameHas("shell disabled"))
+		lv.typ(esc)
+		lv.settle()
+	}
+	// В обход командной строки: строка для оболочки — оболочки нет.
+	// (Программа списком — system({...}) — запускается без оболочки: это
+	// уже код на Lua, его не закрыть.)
+	lv.luaResult("vim.fn.system('touch ' .. ...)", out)
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal("system() выполнил команду")
+	}
+	lv.command(`exe "!touch ` + out + `"`)
+	lv.settle()
+	if _, err := os.Stat(out); err == nil {
+		t.Fatal(":execute выполнил команду")
+	}
+	if got := rowText(lv.m.scr, 0); !strings.HasPrefix(got, "первая") {
+		t.Errorf("текст изменился: %q", got)
+	}
+	// :w! — не оболочка: запись на месте.
+	lv.command("w! " + filepath.Join(lv.m.base, "copy.md"))
+	lv.settle()
+	if data, _ := os.ReadFile(filepath.Join(lv.m.base, "copy.md")); string(data) != "первая\nвторая\n" {
+		t.Errorf("copy.md: %q", data)
+	}
+}

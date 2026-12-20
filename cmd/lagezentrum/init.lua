@@ -106,3 +106,42 @@ end
 vim.api.nvim_create_autocmd('BufWriteCmd', {callback = guard('keepalt noautocmd write%s %s')})
 vim.api.nvim_create_autocmd('FileWriteCmd', {callback = guard("keepalt noautocmd '[,']write%s %s")})
 vim.api.nvim_create_autocmd('FileAppendCmd', {callback = guard("keepalt noautocmd '[,']write%s >> %s")})
+
+-- Оболочки нет: через :!, :w !, :r !, :terminal, system() текст ушёл бы
+-- внешней программе, а она записала бы его куда угодно. Опция shell
+-- указывает в никуда — любой путь к оболочке кончается ошибкой. Команды
+-- оболочки, набранные в командной строке, не выполняются вовсе: вместо
+-- них — «shell disabled» словом.
+o.shell = '/nonexistent/lagezentrum-no-shell'
+local shellCmds = {
+	['!'] = true, terminal = true, make = true, lmake = true,
+	grep = true, lgrep = true, grepadd = true, lgrepadd = true,
+}
+local function usesShell(line)
+	local ok, r = pcall(vim.api.nvim_parse_cmd, line, {})
+	if not ok then
+		return false
+	end
+	if shellCmds[r.cmd] then
+		return true
+	end
+	local arg = r.args[1] or ''
+	if r.cmd == 'write' and arg:sub(1, 1) == '!' then -- :w !cmd (но не :w! файл)
+		return true
+	end
+	return r.cmd == 'read' and line:find('!', 1, true) ~= nil -- :r !cmd и :r!cmd
+end
+function _G.lagezentrum_noshell()
+	vim.api.nvim_echo({{'shell disabled'}}, true, {err = true})
+end
+local function enter(key)
+	return function()
+		if vim.fn.getcmdtype() == ':' and usesShell(vim.fn.getcmdline()) then
+			return '<C-u>lua lagezentrum_noshell()<CR>'
+		end
+		return '<C-]>' .. key -- <C-]> — раскрыть сокращение (quit.go), как сделал бы сам Enter
+	end
+end
+for _, key in ipairs({'<CR>', '<NL>', '<kEnter>'}) do
+	vim.keymap.set('c', key, enter(key), {expr = true})
+end
