@@ -32,7 +32,10 @@ func newLive(t *testing.T, text string, w, h int) *live {
 		t.Skip("nvim не установлен")
 	}
 	tmp := t.TempDir()
-	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+	// Свой HOME: модель сохраняет настройки (Ctrl+I и т. п.), и они не
+	// должны попасть в настоящие ~/.config/magicos.
+	t.Setenv("HOME", filepath.Join(tmp, "home"))
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"} {
 		t.Setenv(k, filepath.Join(tmp, k))
 	}
 	dir := t.TempDir()
@@ -42,11 +45,16 @@ func newLive(t *testing.T, text string, w, h int) *live {
 	lv := &live{t: t, msgs: make(chan tea.Msg, 4096)}
 	e := newEditor()
 	e.send = func(msg tea.Msg) { lv.msgs <- msg }
-	t.Cleanup(func() { lv.m.ed.stop() }) // после перезапуска — уже другой
+	t.Cleanup(func() { // после перезапуска — уже другой
+		if lv.m.ed != nil {
+			lv.m.ed.stop()
+		}
+	})
 	lv.m = sized(settings{}, w, h)
-	lv.m.ed, lv.m.dir, lv.m.file = e, dir, "n.md"
+	lv.m.ed, lv.m.base, lv.m.file, lv.m.cwd = e, dir, "n.md", t.TempDir()
+	lv.m.out = &sender{send: e.send}
 	l := lv.m.layout()
-	lv.update(e.start(dir, "n.md", l.editW, l.h)())
+	lv.update(e.start(lv.m.cwd, filepath.Join(dir, "n.md"), l.editW, l.h)())
 	return lv
 }
 
@@ -466,7 +474,7 @@ func TestNvimQuit(t *testing.T) {
 	if lv.m.ed != ed || lv.m.nvimDown {
 		t.Fatal("Neovim завершился")
 	}
-	data, _ := os.ReadFile(filepath.Join(lv.m.dir, "n.md"))
+	data, _ := os.ReadFile(filepath.Join(lv.m.base, "n.md"))
 	if !strings.HasPrefix(string(data), "новое первая") {
 		t.Errorf("правка не записана: %q", data)
 	}

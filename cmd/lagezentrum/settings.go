@@ -22,6 +22,12 @@ type settings struct {
 	TreeW    int  `json:"treeWidth,omitempty"` // ширина дерева; 0 — TreeWDef
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
 	Write    bool `json:"write,omitempty"`     // режим write; false — read (Ctrl+I, appmode.go)
+
+	// Где база (экран первого входа, setup.go): StoreArkan — в архиве
+	// arkancrypt, StoreFolder — в папке Folder (полный путь); "" — базу
+	// ещё не создавали.
+	Store  string `json:"store,omitempty"`
+	Folder string `json:"folder,omitempty"`
 }
 
 func confPath() (string, error) {

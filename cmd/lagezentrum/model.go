@@ -2,6 +2,7 @@ package main
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"os"
 	"time"
 
 	"magicos/internal/theme"
@@ -35,8 +36,21 @@ type model struct {
 	drag          bool  // мышь тянет границу между деревом и редактором
 	err           string
 
+	base     string      // путь к базе (base.go); "" — без неё (тесты)
+	envBase  string      // тестовая папка вместо места из настроек (BaseEnv)
+	open     bool        // база на месте: можно работать
+	locked   bool        // база в архиве arkancrypt, а он недоступен
+	arkanOK  bool        // папка базы в архиве доступна (архив открыт)
+	setup    setupForm   // экран первого входа (setup.go)
+	logoPics *theme.Pics // картинка логотипа у терминала (logo.go)
+	bgKnown  bool        // цвет фона известен (или ждать его больше нечего): можно слать логотип
+	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — словом)
+	now      time.Time   // время последнего тика: мигание каретки
+	checked  bool        // базу уже проверяли: до этого экран пуст, а не «sealed»
+	mounts   *os.File    // таблица монтирования: по ней видно, что архив открыли или закрыли
+	cwd      string      // рабочая папка Neovim — вне архива
+	out      *sender     // куда шлёт сообщения новый Neovim
 	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
-	dir      string      // папка базы: в ней Neovim открывает файлы
 	file     string      // открытый файл, от корня базы
 	scr      *screen     // экран Neovim (screen.go); nil — ещё не нарисован
 	nvimDown bool        // Neovim не запустился или завершился
@@ -50,7 +64,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID)}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -58,13 +72,12 @@ func newModel(set settings, err error) model {
 }
 
 func (m model) Init() tea.Cmd {
-	if m.ed == nil {
+	if m.out == nil { // тесты: без программы и без базы
 		return tea.RequestBackgroundColor
 	}
-	// Размер окна ещё неизвестен: Neovim начинает с 80×24, потом
-	// подгоняется (syncSize). Цвета — пока по запасному фону, придёт
-	// настоящий — заново.
-	return tea.Batch(tea.RequestBackgroundColor, m.startEditor())
+	// База на месте — Neovim запускается (baseCheck). Цвета — пока по
+	// запасному фону, придёт настоящий — заново.
+	return tea.Batch(tea.RequestBackgroundColor, m.watchBase(), bgTimeout())
 }
 
 // layout — раскладка под текущий размер окна и выбор в меню Alt+V.
@@ -109,19 +122,29 @@ func (m model) save() tea.Cmd {
 // редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.update(msg)
-	return m.syncSize(), cmd
+	return m.syncSize(), tea.Batch(cmd, m.syncLogo())
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.st = theme.ForBackground(msg.Color)
+		m.bgKnown = true
 		if m.ed != nil {
 			m.ed.lua(highlightLua, hlGroups(m.st)) // оттенки — от настоящего фона
 		}
 
+	case bgTimeoutMsg:
+		m.bgKnown = true // терминал не ответил: логотип — с запасными цветами
+
+	case tea.RawMsg:
+		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)
+
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if theme.GraphicsOK() {
+			m.cw, m.ch = theme.CellSize() // шрифт могли сменить вместе с размером
+		}
 		m.fixFocus()
 
 	case tea.KeyboardEnhancementsMsg:
@@ -136,16 +159,23 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.key(msg)
 
-	case tea.MouseClickMsg:
-		return m.click(msg.Mouse())
-	case tea.MouseMotionMsg:
-		return m.motion(msg.Mouse())
-	case tea.MouseReleaseMsg:
-		return m.release(msg.Mouse())
-	case tea.MouseWheelMsg:
-		return m.wheel(msg.Mouse())
+	case mountsMsg:
+		return m.mountsChanged(msg) // base.go
+	case baseCheckMsg:
+		return m.baseCheck()
+	case blinkMsg:
+		return m.blink(time.Time(msg))
+	case foundMsg:
+		return m.foundDone() // setup.go
+
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg:
+		if !m.open {
+			return m, nil // закрытый архив: мыши делать нечего
+		}
+		return m.mouse(msg)
 
 	case savedMsg:
+
 		if msg.err != nil {
 			m.err = "settings: " + msg.err.Error()
 		}
@@ -217,6 +247,14 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	switch k {
 	case "ctrl+q":
 		return m, tea.Quit
+	}
+	if !m.open { // базы нет: экран первого входа или нет доступа к архиву
+		if m.setup.shown && !m.locked {
+			return m.setupKey(msg)
+		}
+		return m, nil
+	}
+	switch k {
 	case "ctrl+h":
 		// Подсказки видны, пока Ctrl+H зажата. Если терминал не сообщает
 		// об отпускании, Ctrl+H включает и выключает их.
@@ -260,6 +298,12 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 // hints — подсказки клавиш: при открытом меню — его, иначе — панели с
 // фокусом и общие.
 func (m model) hints() []theme.KeyHint {
+	if !m.open {
+		if m.setup.shown && !m.locked {
+			return m.setupHints()
+		}
+		return []theme.KeyHint{{Key: "ctrl+q", Do: "quit"}}
+	}
 	if m.menu {
 		return m.menuHints()
 	}

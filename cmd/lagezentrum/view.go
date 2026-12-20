@@ -74,6 +74,15 @@ func (m model) render() string {
 				st.Row.Render("window too small"),
 				st.Dim.Render(fmt.Sprintf("needs %d×%d", MinW, MinH))))
 	}
+	if !m.open {
+		switch {
+		case m.locked:
+			return m.lockedView(st) // нет доступа к архиву (closed.go)
+		case m.setup.shown:
+			return m.setupView(st) // экран первого входа (setup.go)
+		}
+		return "" // база ещё не проверена: экран пуст, ничего не мелькает
+	}
 	return m.frame(st, l) + "\n" + m.hintRow(st)
 }
 

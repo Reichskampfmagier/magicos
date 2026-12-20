@@ -14,6 +14,7 @@ import (
 // sized — модель окна w×h с настройками set.
 func sized(set settings, w, h int) model {
 	m := newModel(set, nil)
+	m.open = true // база на месте; закрытый архив — base_test.go
 	mm, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return mm.(model)
 }

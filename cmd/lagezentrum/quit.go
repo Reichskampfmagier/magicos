@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,7 +22,7 @@ import (
 // quitLua — свои команды закрытия и подмена ими набранных.
 const quitLua = `
 local function notify_closed(buf)
-	vim.rpcnotify(0, 'lagezentrum', 'closed', vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ':.'))
+	vim.rpcnotify(0, 'lagezentrum', 'closed', vim.api.nvim_buf_get_name(buf))
 end
 -- close — закрыть файл buf. write: 'always' (:wq), 'changed' (:x) или nil.
 local function close(buf, bang, write)
@@ -87,7 +88,7 @@ vim.keymap.set('n', 'ZZ', '<Cmd>LagezentrumXit<CR>')
 vim.keymap.set('n', 'ZQ', '<Cmd>LagezentrumQuit!<CR>')
 `
 
-// nvimClosedMsg — файл закрыли (:q): путь относительно папки базы.
+// nvimClosedMsg — файл закрыли (:q): полный путь.
 type nvimClosedMsg struct{ file string }
 
 // Перезапуск: не больше RestartMax раз за RestartWindow — дальше Neovim,
@@ -99,7 +100,7 @@ const (
 
 // closed — файл закрыт командой: вкладки больше нет.
 func (m model) closed(msg nvimClosedMsg) model {
-	if msg.file == m.file {
+	if rel, err := filepath.Rel(m.base, msg.file); err == nil && rel == m.file {
 		m.file, m.pos = "", [2]int{}
 		if m.scr != nil {
 			m.scr.clearMessages()
@@ -144,7 +145,11 @@ func (m model) startEditor() tea.Cmd {
 	if l := m.layout(); m.width > 0 && !l.small {
 		w, h = l.editW, l.h
 	}
-	cmd := m.ed.start(m.dir, m.file, w, h)
+	file := ""
+	if m.file != "" {
+		file = filepath.Join(m.base, m.file)
+	}
+	cmd := m.ed.start(m.cwd, file, w, h)
 	m.demoMarks() // после открытия файла
 	return cmd
 }

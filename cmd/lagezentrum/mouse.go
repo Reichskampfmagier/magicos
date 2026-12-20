@@ -35,6 +35,21 @@ func (m model) panelAt(x, y int) (f focus, ok bool) {
 	return focusEditor, true
 }
 
+// mouse — событие мыши.
+func (m model) mouse(msg tea.Msg) (model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		return m.click(msg.Mouse())
+	case tea.MouseMotionMsg:
+		return m.motion(msg.Mouse())
+	case tea.MouseReleaseMsg:
+		return m.release(msg.Mouse())
+	case tea.MouseWheelMsg:
+		return m.wheel(msg.Mouse())
+	}
+	return m, nil
+}
+
 // click — нажата кнопка мыши.
 func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if ms.Button != tea.MouseLeft {
