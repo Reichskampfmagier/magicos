@@ -336,11 +336,14 @@ func exists(p string) bool {
 // IsTextFile — текст (для F: $EDITOR против xdg-open): первые 512 байт
 // без NUL. Не читается или бинарный — false.
 func IsTextFile(path string) bool {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0) // канал не подвесит
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return false
+	}
 	buf := make([]byte, 512)
 	n, _ := f.Read(buf)
 	for _, c := range buf[:n] {

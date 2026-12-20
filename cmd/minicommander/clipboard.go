@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // MIME-типы буфера: text/uri-list — копирование (стандарт freedesktop),
@@ -18,33 +21,62 @@ const (
 	mimeText  = "text/plain"
 )
 
-// wlCopyFn / wlPasteFn — Seam для тестов: по умолчанию вызывают внешние
-// wl-copy и wl-paste; тесты подменяют памятью.
+// clipTimeout — дольше wl-copy/wl-paste не ждём: композитор, который не
+// отвечает, не должен вешать проводник.
+const clipTimeout = 3 * time.Second
+
+// errNoWayland — буфера Wayland нет (консоль, SSH).
+var errNoWayland = errors.New("no Wayland clipboard")
+
+// wlCommand — wl-copy или wl-paste с таймаутом; Wayland нет — errNoWayland.
+func wlCommand(name string, args ...string) (*exec.Cmd, context.CancelFunc, error) {
+	if os.Getenv("WAYLAND_DISPLAY") == "" {
+		return nil, nil, errNoWayland
+	}
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("no %s: %w", name, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clipTimeout)
+	return exec.CommandContext(ctx, bin, args...), cancel, nil
+}
+
+// wlCopyFn / wlPasteFn / wlClearFn — Seam для тестов: по умолчанию
+// вызывают внешние wl-copy и wl-paste; тесты подменяют памятью.
 var (
 	wlCopyFn = func(mime string, data []byte) error {
-		bin, err := exec.LookPath("wl-copy")
+		cmd, cancel, err := wlCommand("wl-copy", "--type", mime)
 		if err != nil {
-			return fmt.Errorf("no wl-copy: %w", err)
+			return err
 		}
-		cmd := exec.Command(bin, "--type", mime)
+		defer cancel()
 		cmd.Stdin = bytes.NewReader(data)
 		// wl-copy форкается в фон и отдаёт буфер композитору; нас
-		// интересует только то, что он принял данные.
-		return cmd.Run()
+		// интересует только то, что он принял данные. Его вывод не
+		// читаем: фоновая половина держала бы трубу, и Run ждал бы её.
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("wl-copy: %w", err)
+		}
+		return nil
 	}
 	wlPasteFn = func(mime string) ([]byte, error) {
-		bin, err := exec.LookPath("wl-paste")
+		cmd, cancel, err := wlCommand("wl-paste", "--no-newline", "--type", mime)
 		if err != nil {
-			return nil, fmt.Errorf("no wl-paste: %w", err)
+			return nil, err
 		}
-		return exec.Command(bin, "--type", mime).Output()
+		defer cancel()
+		return cmd.Output()
 	}
 	wlClearFn = func() error {
-		bin, err := exec.LookPath("wl-copy")
+		cmd, cancel, err := wlCommand("wl-copy", "--clear")
 		if err != nil {
-			return fmt.Errorf("no wl-copy: %w", err)
+			return err
 		}
-		return exec.Command(bin, "--clear").Run()
+		defer cancel()
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("wl-copy: %w", err)
+		}
+		return nil
 	}
 )
 
@@ -69,13 +101,22 @@ func ParseURIs(text []byte) []string {
 		if err != nil || u.Scheme != "file" {
 			continue
 		}
-		p := u.Path
-		if u.Host != "" && u.Host != "localhost" {
-			p = filepath.Join("/", u.Host, u.Path)
+		if !localHost(u.Host) {
+			continue // файл на другом компьютере — здесь его нет
 		}
-		out = append(out, p)
+		out = append(out, u.Path)
 	}
 	return out
+}
+
+// localHost — хост из file:// — этот компьютер: пусто, localhost или
+// своё имя.
+func localHost(h string) bool {
+	if h == "" || h == "localhost" {
+		return true
+	}
+	name, err := os.Hostname()
+	return err == nil && strings.EqualFold(h, name)
 }
 
 // FormatURIs — собрать text/uri-list из путей (одна строка file://… на путь,
@@ -127,27 +168,28 @@ func CopyBuffer(paths []string, cut bool) error {
 	return wlCopyFn(mime, data)
 }
 
-// PasteBuffer — прочитать буфер: сперва uri-list (копирование), потом
-// gnome-copied-files (вырезание). Пусто → «clipboard empty»; wl-paste
-// отсутствует → «no wl-copy».
+// PasteBuffer — прочитать буфер: сперва gnome-copied-files (там видно,
+// вырезано или скопировано: Nautilus, вырезая, кладёт и его, и uri-list),
+// потом uri-list (копирование). Пусто → errClipEmpty; нет Wayland или
+// wl-paste — эта ошибка.
 func PasteBuffer() (paths []string, cut bool, err error) {
-	var missing bool
-	if data, perr := wlPasteFn(mimeURIs); perr == nil {
-		if paths = ParseURIs(data); len(paths) > 0 {
-			return paths, false, nil
-		}
-	} else if errors.Is(perr, exec.ErrNotFound) {
-		missing = true
-	}
+	var hard error
 	if data, perr := wlPasteFn(mimeGnome); perr == nil {
 		if paths, cut = ParseGnome(data); len(paths) > 0 {
 			return paths, cut, nil
 		}
-	} else if errors.Is(perr, exec.ErrNotFound) {
-		missing = true
+	} else if errors.Is(perr, exec.ErrNotFound) || errors.Is(perr, errNoWayland) {
+		hard = perr
 	}
-	if missing {
-		return nil, false, errors.New("no wl-copy")
+	if data, perr := wlPasteFn(mimeURIs); perr == nil {
+		if paths = ParseURIs(data); len(paths) > 0 {
+			return paths, false, nil
+		}
+	} else if errors.Is(perr, exec.ErrNotFound) || errors.Is(perr, errNoWayland) {
+		hard = perr
+	}
+	if hard != nil {
+		return nil, false, hard
 	}
 	return nil, false, errClipEmpty
 }

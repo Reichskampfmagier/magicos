@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -120,11 +121,57 @@ func TestPasteNoWlCopy(t *testing.T) {
 	wlCopyFn = func(string, []byte) error { return notFound }
 	wlPasteFn = func(string) ([]byte, error) { return nil, notFound }
 	_, _, err := PasteBuffer()
-	if err == nil || !strings.Contains(err.Error(), "no wl-copy") {
-		t.Fatalf("want no wl-copy, got %v", err)
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("want not found, got %v", err)
 	}
 	// CopyBuffer тоже сообщает, что wl-copy нет
 	if err := CopyBuffer([]string{"/x"}, false); err == nil || !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("CopyBuffer should propagate not-found: %v", err)
+	}
+}
+
+// Nautilus, вырезая, кладёт и gnome-copied-files («cut»), и uri-list:
+// вставка — перенос, а не копия.
+func TestPasteNautilusCut(t *testing.T) {
+	origPaste := wlPasteFn
+	t.Cleanup(func() { wlPasteFn = origPaste })
+	wlPasteFn = func(mime string) ([]byte, error) {
+		switch mime {
+		case mimeGnome:
+			return []byte("cut\nfile:///a/b.txt"), nil
+		case mimeURIs:
+			return []byte("file:///a/b.txt\r\n"), nil
+		}
+		return nil, errors.New("no such type")
+	}
+	paths, cut, err := PasteBuffer()
+	if err != nil || !cut || len(paths) != 1 || paths[0] != "/a/b.txt" {
+		t.Fatalf("paths %v cut %v err %v", paths, cut, err)
+	}
+}
+
+// Без Wayland (консоль, SSH) — понятная ошибка, а не «exit status 1».
+func TestNoWayland(t *testing.T) {
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if _, err := wlPasteFn(mimeURIs); !errors.Is(err, errNoWayland) {
+		t.Fatalf("paste: %v", err)
+	}
+	if err := wlCopyFn(mimeURIs, nil); !errors.Is(err, errNoWayland) {
+		t.Fatalf("copy: %v", err)
+	}
+	origPaste := wlPasteFn
+	t.Cleanup(func() { wlPasteFn = origPaste })
+	if _, _, err := PasteBuffer(); !errors.Is(err, errNoWayland) {
+		t.Fatalf("PasteBuffer: %v", err)
+	}
+}
+
+// file://<другой компьютер>/… — не здешний файл, пропускается; свой хост
+// и localhost — путь как есть.
+func TestParseURIsHost(t *testing.T) {
+	name, _ := os.Hostname()
+	got := ParseURIs([]byte("file://elsewhere.example/x\r\nfile://localhost/y\r\nfile://" + name + "/z\r\n"))
+	if len(got) != 2 || got[0] != "/y" || got[1] != "/z" {
+		t.Fatalf("got %q", got)
 	}
 }

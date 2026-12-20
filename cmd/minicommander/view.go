@@ -219,6 +219,8 @@ func (m model) body(st theme.Styles, w int) []string {
 		rows = append(rows, moreLine(st, "↓", len(m.view)-hi))
 	}
 	switch {
+	case m.gone:
+		rows = append(rows, indent+st.Error.Render("folder gone"))
 	case m.noAccess:
 		rows = append(rows, indent+st.Error.Render("no access"))
 	case len(m.view) == 0:

@@ -1327,37 +1327,76 @@ func (c *msgCollector) wait(n int) []tea.Msg {
 	return c.msgs
 }
 
-// Фоновая операция: runOp считает операции, горутина шлёт прогресс и итог.
+// Фоновая операция: runOp считает операции, горутина шлёт итог; итог
+// применяется в Update. Пока идёт — новые файловые действия «busy».
 func TestBackgroundOp(t *testing.T) {
 	c := &msgCollector{}
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(prog func(done, total int64)) error {
-		prog(1, 2)
+	m.runOp("copying", func(prog progFn) func(*model) {
 		<-release
-		return errors.New("boom")
+		return func(m *model) { m.err = "boom" }
 	})
 	if m.opsRunning != 1 {
 		t.Fatalf("opsRunning %d", m.opsRunning)
 	}
+	m = press(m, keyPress(' '), keyPress('x'))
+	if m.confirm != "" || m.err != "busy" {
+		t.Fatalf("во время операции: confirm %q err %q", m.confirm, m.err)
+	}
 	close(release)
-	msgs := c.wait(2)
-	if len(msgs) < 2 {
-		t.Fatalf("сообщений %d, want 2", len(msgs))
+	var d opDoneMsg
+	for _, msg := range c.wait(1) {
+		if dm, ok := msg.(opDoneMsg); ok {
+			d = dm
+		}
 	}
-	if p, ok := msgs[0].(opProgressMsg); !ok || p.desc != "copying" || p.done != 1 || p.total != 2 {
-		t.Fatalf("первое сообщение %+v", msgs[0])
+	if d.apply == nil || d.desc != "copying" {
+		t.Fatalf("итог %+v", d)
 	}
-	d, ok := msgs[1].(opDoneMsg)
-	if !ok || d.err == nil || d.err.Error() != "boom" {
-		t.Fatalf("итог %+v", msgs[1])
-	}
-	// модель обработала итог: счётчик 0, ошибка словом
 	mm, _ := m.Update(d)
 	m = mm.(model)
-	if m.opsRunning != 0 || m.err != "boom" {
-		t.Fatalf("после opDone: opsRunning %d err %q", m.opsRunning, m.err)
+	if m.opsRunning != 0 || m.err != "boom" || m.prog.active {
+		t.Fatalf("после opDone: opsRunning %d err %q prog %v", m.opsRunning, m.err, m.prog.active)
+	}
+	// Опоздавший ход кончившейся операции строку не показывает.
+	mm, _ = m.Update(opProgressMsg{desc: "copying", done: 1, total: 2})
+	if mm.(model).prog.active {
+		t.Fatal("строка прогресса после конца операции")
+	}
+}
+
+// Ход операции: не раньше progDelay, потом — с процентами.
+func TestOpProgressDelay(t *testing.T) {
+	c := &msgCollector{}
+	m, _ := fixture(t)
+	m.send = c.send
+	m.runOp("paste", func(prog progFn) func(*model) {
+		prog(1, 4) // сразу — рано, не шлётся
+		time.Sleep(progDelay + 50*time.Millisecond)
+		prog(2, 4)
+		return nil
+	})
+	var progs []opProgressMsg
+	for _, msg := range c.wait(3) {
+		if p, ok := msg.(opProgressMsg); ok {
+			progs = append(progs, p)
+		}
+	}
+	for _, p := range progs {
+		if p.done == 1 {
+			t.Fatalf("ранний ход отправлен: %+v", progs)
+		}
+	}
+	if len(progs) == 0 || progs[len(progs)-1].done != 2 {
+		t.Fatalf("ход %+v", progs)
+	}
+	if got := (opProg{desc: "paste", done: 2, total: 4}).text(); got != "paste 50%" {
+		t.Fatalf("text %q", got)
+	}
+	if got := (opProg{desc: "delete"}).text(); got != "delete…" {
+		t.Fatalf("text %q", got)
 	}
 }
 
@@ -1367,7 +1406,7 @@ func TestWaitOnQuit(t *testing.T) {
 	m, _ := fixture(t)
 	m.send = c.send
 	release := make(chan struct{})
-	m.runOp("copying", func(prog func(done, total int64)) error {
+	m.runOp("copying", func(prog progFn) func(*model) {
 		<-release
 		return nil
 	})
@@ -1386,11 +1425,13 @@ func TestWaitOnQuit(t *testing.T) {
 		t.Fatal("pendingQuit не поставлен")
 	}
 	close(release)
-	msgs := c.wait(1)
-	if len(msgs) != 1 {
-		t.Fatalf("сообщений %d", len(msgs))
+	var done tea.Msg
+	for _, msg := range c.wait(1) {
+		if _, ok := msg.(opDoneMsg); ok {
+			done = msg
+		}
 	}
-	mm, _ := m.Update(msgs[0])
+	mm, _ := m.Update(done)
 	m = mm.(model)
 	if !m.quit {
 		t.Fatal("не вышел после последней операции")

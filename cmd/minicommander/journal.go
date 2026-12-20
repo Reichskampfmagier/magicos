@@ -35,10 +35,35 @@ func (j *journal) push(e opEntry) { j.entries = append(j.entries, e) }
 // Многофайловая операция отменяется целиком: она пишется в журнал одной
 // записью, и её undo отменяет все части сразу.
 func (j *journal) undoLast() error {
-	if len(j.entries) == 0 {
+	e, ok := j.peek()
+	if !ok {
 		return errNothingToUndo
 	}
-	e := j.entries[len(j.entries)-1]
+	if err := undoEntry(e); err != nil {
+		return err
+	}
+	j.pop()
+	return nil
+}
+
+// peek — последняя запись (не снимая).
+func (j *journal) peek() (opEntry, bool) {
+	if len(j.entries) == 0 {
+		return opEntry{}, false
+	}
+	return j.entries[len(j.entries)-1], true
+}
+
+// pop — снять последнюю запись.
+func (j *journal) pop() {
+	if len(j.entries) > 0 {
+		j.entries = j.entries[:len(j.entries)-1]
+	}
+}
+
+// undoEntry — проверить и отменить запись (журнал не трогает: так это
+// можно делать в фоне, а снять запись — потом, в модели).
+func undoEntry(e opEntry) error {
 	if e.check != nil {
 		if err := e.check(); err != nil {
 			return fmt.Errorf("cannot undo %q: %w", e.desc, err)
@@ -47,7 +72,6 @@ func (j *journal) undoLast() error {
 	if err := e.undo(); err != nil {
 		return fmt.Errorf("undo %q: %w", e.desc, err)
 	}
-	j.entries = j.entries[:len(j.entries)-1]
 	return nil
 }
 

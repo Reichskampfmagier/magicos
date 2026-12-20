@@ -338,8 +338,13 @@ func TestViewBufferMark(t *testing.T) {
 	if !strings.Contains(content, "1 cut") {
 		t.Fatalf("view without «1 cut»:\n%s", content)
 	}
-	// вставка вырезанного опустошает буфер — метка исчезает
+	// вставка в ту же папку ничего не переносит — вырезанное остаётся в буфере
 	m = press(m, ctrl('v'))
+	if content = viewAt(t, m, 80, 18); !strings.Contains(content, "1 cut") {
+		t.Fatalf("метка пропала после вставки на место:\n%s", content)
+	}
+	// вставка в другую папку переносит — буфер пуст, метка исчезает
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyRight), ctrl('v')) // в sub
 	content = viewAt(t, m, 80, 18)
 	if strings.Contains(content, "cut") || strings.Contains(content, "copied") {
 		t.Fatalf("метка после вырезания:\n%s", content)

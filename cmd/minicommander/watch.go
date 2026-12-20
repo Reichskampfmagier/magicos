@@ -1,117 +1,113 @@
 package main
 
 import (
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
+// coalesce — события чаще этого склеиваются в одно: вставка 500 файлов
+// даёт тысячи событий, а перечитать папку хватит нескольких раз.
+const coalesce = 150 * time.Millisecond
+
+// watchMask — что сообщает inotify: появилось, пропало, переименовано,
+// изменено, атрибуты; сама папка удалена или переименована.
+const watchMask = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO |
+	unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF
+
 // watcher — inotify-наблюдение за папкой: события -> callback.
 type watcher struct {
 	fd     int
-	done   chan struct{}
 	closed chan struct{}
 }
 
-// newWatcher — следить за папкой dir; на каждое событие звать cb(name).
-// События: создание, удаление, переименование, изменение, атрибуты.
-// Переполнение очереди (IN_Q_OVERFLOW) — cb("overflow").
+// newWatcher — следить за папкой dir и звать cb, когда в ней что-то
+// изменилось (или изменилась она сама). Сразу за первым событием — cb,
+// дальше не чаще раза в coalesce: последнее событие пачки тоже дойдёт.
+// Переполнение очереди (IN_Q_OVERFLOW) — тоже изменение.
 func newWatcher(dir string, cb func(string)) (*watcher, error) {
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 	if err != nil {
 		return nil, err
 	}
-	mask := uint32(unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM |
-		unix.IN_MOVED_TO | unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_ONLYDIR)
-	if _, err := unix.InotifyAddWatch(fd, dir, mask); err != nil {
+	if _, err := unix.InotifyAddWatch(fd, dir, watchMask|unix.IN_ONLYDIR); err != nil {
 		unix.Close(fd)
 		return nil, err
 	}
-	w := &watcher{fd: fd, done: make(chan struct{}), closed: make(chan struct{})}
+	w := &watcher{fd: fd, closed: make(chan struct{})}
 	go w.loop(cb)
 	return w, nil
 }
 
-// loop — читать события inotify и звать cb, пока не Close.
+// loop — читать события и звать cb, пока не Close. fd закрывает сама
+// горутина, когда выходит: Close только просит её выйти. Так номер fd не
+// достанется новому наблюдению, пока эта горутина ещё может его читать.
 func (w *watcher) loop(cb func(string)) {
+	defer unix.Close(w.fd)
 	buf := make([]byte, 4096*8)
+	var last time.Time // когда звали cb
+	pending := false   // было событие, о котором cb ещё не знает
+	fire := func() {
+		pending, last = false, time.Now()
+		cb("")
+	}
 	for {
-		// Уже закрыто — выходим (Close мог закрыться во время Poll).
 		select {
 		case <-w.closed:
 			return
 		default:
 		}
-		// Ждём события с конечным таймаутом: так Close разбудит горутину
-		// даже если fd ещё открыт (иначе Poll(-1) спит до первого события,
-		// а fd к тому moment может быть закрыт и переиспользован).
+		// Ждём с конечным таймаутом: Close разбудит горутину, и отложенный
+		// cb не опоздает больше чем на этот срок.
 		pfd := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}}
-		_, err := unix.Poll(pfd, 100)
-		if err != nil && err != unix.EINTR {
-			return // fd закрыт (Close) или ошибка — выходим
-		}
-		if err == unix.EINTR {
-			continue
+		if _, err := unix.Poll(pfd, 50); err != nil && err != unix.EINTR {
+			return
 		}
 		for {
 			n, err := unix.Read(w.fd, buf)
+			if err == unix.EINTR {
+				continue
+			}
+			if err == unix.EAGAIN || n <= 0 {
+				break // событий пока нет — снова ждём через Poll
+			}
 			if err != nil {
-				if err == unix.EINTR {
-					continue // прервано сигналом — повторяем
-				}
-				if err == unix.EAGAIN {
-					break // событий пока нет — снова ждём через Poll
-				}
-				return // EBADF и прочие — fd закрыт (Close)
+				return
 			}
-			if n <= 0 {
-				break
+			if changed(buf[:n]) {
+				pending = true
 			}
-			w.dispatch(buf[:n], cb)
+		}
+		if pending && time.Since(last) >= coalesce {
+			fire()
 		}
 	}
 }
 
-// dispatch — разобрать буфер событий inotify и позвать cb.
-func (w *watcher) dispatch(buf []byte, cb func(string)) {
+// changed — в буфере событий inotify есть изменение папки.
+func changed(buf []byte) bool {
+	hit := false
 	for off := 0; off+unix.SizeofInotifyEvent <= len(buf); {
 		hdr := (*unix.InotifyEvent)(unsafe.Pointer(unsafe.SliceData(buf[off:])))
-		// Len — длина имени с завершающим NUL; за границами буфера быть не
-		// может. Если прочитался мусор (гонка с закрытием fd) — разбор стоп.
-		if int(hdr.Len) < 0 || off+unix.SizeofInotifyEvent+int(hdr.Len) > len(buf) {
-			return
+		next := off + unix.SizeofInotifyEvent + int(hdr.Len)
+		if next > len(buf) {
+			break // обрезанное событие — разбор стоп
 		}
-		name := ""
-		if hdr.Len > 0 {
-			name = inotifyName(buf[off+unix.SizeofInotifyEvent : off+int(hdr.Len)])
+		if hdr.Mask&(watchMask|unix.IN_Q_OVERFLOW) != 0 {
+			hit = true
 		}
-		if hdr.Mask&unix.IN_Q_OVERFLOW != 0 {
-			cb("overflow")
-		} else if hdr.Mask&(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_FROM|
-			unix.IN_MOVED_TO|unix.IN_MODIFY|unix.IN_ATTRIB|unix.IN_ONLYDIR) != 0 {
-			cb(name)
-		}
-		off += unix.SizeofInotifyEvent + int(hdr.Len)
+		off = next
 	}
+	return hit
 }
 
-// inotifyName — имя события из буфера (inotify fname — NUL-terminated).
-func inotifyName(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
-	}
-	return string(b)
-}
-
-// Close — остановить наблюдение и закрыть fd. Идемпотентно.
+// Close — остановить наблюдение (fd закроет горутина, см. loop).
+// Идемпотентно.
 func (w *watcher) Close() {
 	select {
 	case <-w.closed:
-		return
 	default:
+		close(w.closed)
 	}
-	close(w.closed)
-	unix.Close(w.fd)
 }

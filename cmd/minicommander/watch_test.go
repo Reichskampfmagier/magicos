@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -78,4 +79,36 @@ func TestInotifyClose(t *testing.T) {
 	}
 	w.Close()
 	w.Close() // идемпотентно
+}
+
+// Шторм событий склеивается: 300 файлов — считанные вызовы, и последний
+// — уже после конца шторма (итог не теряется).
+func TestInotifyCoalesce(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var calls []time.Time
+	w, err := newWatcher(dir, func(string) {
+		mu.Lock()
+		calls = append(calls, time.Now())
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for i := range 300 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%03d", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.Now()
+	time.Sleep(3 * coalesce)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) == 0 || len(calls) > 30 {
+		t.Fatalf("вызовов %d", len(calls))
+	}
+	if calls[len(calls)-1].Before(end) {
+		t.Fatal("после конца шторма вызова не было — итог потерян")
+	}
 }

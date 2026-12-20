@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,6 +70,7 @@ type model struct {
 	help         bool // h зажата — сетка подсказок вместо содержимого
 	quit         bool
 	noAccess     bool   // папка не читается — «no access» вместо списка
+	gone         bool   // папки больше нет (удалили или переименовали) — «folder gone»
 	err          string // ошибка последнего действия; снимается следующей клавишей или кликом
 
 	// Картинки kitty: стрелка сортировки (sortpic.go). cw, ch — размер
@@ -106,6 +108,8 @@ type model struct {
 	pendingCollide []string     // источники, ждущие решения о совпадении имён
 	pendingCut     bool         // эта вставка — вырезанная
 	pendingDone    []pastedFile // уже вставленное этой вставкой (до решения о совпадениях)
+	pendingDir     string       // папка этой вставки (куда нажали Ctrl+V)
+	pendingSrcs    []string     // всё, что было в буфере этой вставки
 
 	// Операции и отмена (этап 3).
 	jr          journal   // журнал операций для Ctrl+Z (только в памяти)
@@ -145,10 +149,22 @@ type opProgressMsg struct {
 	done, total int64
 }
 
+// opDoneMsg — итог фоновой операции: apply применяет его к модели (в
+// Update — модель меняется только там, не из горутины).
 type opDoneMsg struct {
-	desc string
-	err  error
+	desc  string
+	apply func(*model)
 }
+
+// progFn — ход операции: (готово, всего) байт.
+type progFn = func(done, total int64)
+
+// progDelay — раньше этого строка прогресса не появляется: короткая
+// операция не дёргает высоту окна. progEvery — чаще не перерисовываем.
+const (
+	progDelay = 300 * time.Millisecond
+	progEvery = 100 * time.Millisecond
+)
 
 // opProg — состояние прогресс-строки (нижняя линия, пока идёт операция).
 type opProg struct {
@@ -157,12 +173,16 @@ type opProg struct {
 	done, total int64
 }
 
-// text — подпись прогресс-строки: проценты, если total известен, иначе байты.
+// text — подпись прогресс-строки: проценты, если total известен, иначе
+// байты; хода нет вовсе — просто «идёт».
 func (p opProg) text() string {
-	if p.total > 0 {
+	switch {
+	case p.total > 0:
 		return fmt.Sprintf("%s %d%%", p.desc, p.done*100/p.total)
+	case p.done > 0:
+		return fmt.Sprintf("%s %s", p.desc, formatBytes(p.done))
 	}
-	return fmt.Sprintf("%s %s", p.desc, formatBytes(p.done))
+	return p.desc + "…"
 }
 
 // formatBytes — число байт по-человечески: B/KiB/MiB/GiB, один знак после запятой.
@@ -180,23 +200,45 @@ func formatBytes(n int64) string {
 	}
 }
 
-// runOp запускает фоновую операцию: считает её в opsRunning и отдаёт
-// результат через send (opProgressMsg — ход, opDoneMsg — итог). send —
-// Program.Send в программе; в тестах его подменяют коллектором.
-func (m *model) runOp(desc string, fn func(prog func(done, total int64)) error) {
+// runOp — файловая операция в фоне: fn работает в горутине и возвращает
+// функцию, которая применит итог к модели (opDoneMsg → Update). Окно
+// тем временем отвечает. Строка прогресса — не раньше progDelay и не
+// чаще progEvery. Без программы (тесты, send nil) — сразу, на месте.
+func (m *model) runOp(desc string, fn func(prog progFn) func(*model)) {
+	if m.send == nil {
+		if apply := fn(func(int64, int64) {}); apply != nil {
+			apply(m)
+		}
+		return
+	}
 	m.opsRunning++
 	send := m.send
-	prog := func(done, total int64) {
-		if send != nil {
-			send(opProgressMsg{desc: desc, done: done, total: total})
+	start := time.Now()
+	var last time.Time
+	prog := func(done, total int64) { // зовётся только из горутины операции
+		now := time.Now()
+		if now.Sub(start) < progDelay || now.Sub(last) < progEvery {
+			return
 		}
+		last = now
+		send(opProgressMsg{desc: desc, done: done, total: total})
 	}
+	// Операция без хода (удаление, отмена) тоже покажет, что идёт.
+	shown := time.AfterFunc(progDelay, func() { send(opProgressMsg{desc: desc}) })
 	go func() {
-		err := fn(prog)
-		if send != nil {
-			send(opDoneMsg{desc: desc, err: err})
-		}
+		apply := fn(prog)
+		shown.Stop()
+		send(opDoneMsg{desc: desc, apply: apply})
 	}()
+}
+
+// busy — идёт файловая операция: новую не начинаем (словами — почему).
+func (m *model) busy() bool {
+	if m.opsRunning > 0 {
+		m.err = "busy"
+		return true
+	}
+	return false
 }
 
 func newModel(st theme.Styles, dir, outPath string) model {
@@ -252,8 +294,9 @@ func (m *model) applyFilter() {
 // которых в папке больше нет.
 func (m *model) load() {
 	entries, err := readEntries(m.dir)
+	m.gone = errors.Is(err, fs.ErrNotExist)
 	if err != nil {
-		m.noAccess, m.entries, m.view, m.cursor, m.start = true, nil, nil, -1, 0
+		m.noAccess, m.entries, m.view, m.cursor, m.start = !m.gone, nil, nil, -1, 0
 		m.sel, m.anchor = map[string]bool{}, ""
 		return
 	}
@@ -425,9 +468,14 @@ func (m model) quitCmd() tea.Cmd {
 }
 
 // finish — Enter: записать текущую папку в файл результата и выйти.
+// Папки больше нет — ближайшую существующую выше: cd в пустоту бесполезен.
 func (m *model) finish() {
 	m.quit = true
-	_ = os.WriteFile(m.outPath, []byte(m.dir+"\n"), 0o644)
+	dir := m.dir
+	for !exists(dir) && filepath.Dir(dir) != dir {
+		dir = filepath.Dir(dir)
+	}
+	_ = os.WriteFile(m.outPath, []byte(dir+"\n"), 0o644)
 }
 
 func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
@@ -465,35 +513,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, pulse()
 
 	case dirChangedMsg: // inotify: папка изменилась — перечитать список
-		// Курсор остаётся на том же имени: load() ставит его на первую
-		// строку, здесь возвращаем на прежнюю запись (если она цела).
-		keep := ""
-		if m.cursor >= 0 && m.cursor < len(m.view) {
-			keep = m.view[m.cursor].name
-		}
-		m.load()
-		if keep != "" {
-			for i, e := range m.view {
-				if e.name == keep {
-					m.cursor = i
-					break
-				}
-			}
-		}
-		m.scroll()
+		m.reload() // курсор на той же записи, окно не прыгает
 
 	case opProgressMsg: // ход фоновой операции — прогресс-строка
-		m.prog = opProg{active: true, desc: msg.desc, done: msg.done, total: msg.total}
+		if m.opsRunning > 0 { // опоздавший ход уже кончившейся — не показывать
+			m.prog = opProg{active: true, desc: msg.desc, done: msg.done, total: msg.total}
+		}
 
-	case opDoneMsg: // итог фоновой операции: счётчик, ошибка, выход по pendingQuit
+	case opDoneMsg: // итог фоновой операции: счётчик, итог, выход по pendingQuit
 		if m.opsRunning > 0 {
 			m.opsRunning--
 		}
-		if msg.err != nil {
-			m.err = msg.err.Error()
-		}
-		if m.prog.active && m.prog.desc == msg.desc {
+		if m.opsRunning == 0 {
 			m.prog = opProg{}
+		}
+		if msg.apply != nil {
+			msg.apply(&m)
 		}
 		if m.pendingQuit && m.opsRunning <= 0 {
 			m.quit = true
@@ -797,7 +832,7 @@ func (m *model) clearSearch() {
 // (предзаполнено старым именем); каретка мигает (m.picked). Курсора
 // нет — ничего.
 func (m *model) startRename() bool {
-	if m.cursor < 0 || m.cursor >= len(m.view) {
+	if m.busy() || m.cursor < 0 || m.cursor >= len(m.view) {
 		return false
 	}
 	m.renameInput = true
@@ -953,6 +988,15 @@ func (m *model) openTarget() {
 		return
 	}
 	path := filepath.Join(m.dir, e.name)
+	// Канал, сокет, устройство: открыть их нечем, а чтение канала ждало
+	// бы писателя вечно.
+	if st, err := os.Stat(path); err != nil {
+		m.err = err.Error()
+		return
+	} else if !st.Mode().IsRegular() {
+		m.err = e.name + ": not a regular file"
+		return
+	}
 	if IsTextFile(path) && os.Getenv("EDITOR") != "" {
 		if err := m.runEditor(os.Getenv("EDITOR"), path); err != nil {
 			m.err = err.Error()
@@ -1085,42 +1129,55 @@ func (m *model) copyToBuffer(cut bool) {
 	m.bufCount, m.bufCut = len(paths), cut
 }
 
-// pasteBuffer — вставить буфер в текущую папку. Копия внутри той же
-// папки — сразу keep both (нумерация); цель занята — меню совпадения
-// (решение r/s/k действует на все совпадения этой вставки); вырезание —
-// перемещение (на другой диск — копия, потом удаление). Вся вставка —
-// одна запись журнала «pasted», вместе с решениями меню совпадения:
-// Ctrl+Z отменяет её целиком.
+// pasteBuffer — Ctrl+V: вставить буфер в текущую папку (в фоне). Копия
+// внутри той же папки — сразу keep both (нумерация); цель занята — меню
+// совпадения (решение r/s/k действует на все совпадения этой вставки);
+// вырезание — перемещение (на другой диск — копия, потом удаление). Вся
+// вставка — одна запись журнала «pasted», вместе с решениями меню
+// совпадения: Ctrl+Z отменяет её целиком. Папка вставки — та, где нажали
+// Ctrl+V, даже если пока шла вставка, ушли в другую.
 //
-// Вырезанное вставляется один раз: сразу после чтения буфер обмена
-// опустошается, и вторая вставка не находит в нём ничего — тихо, без
-// ошибки.
+// Вырезанное после вставки остаётся в буфере, только пока не переехало:
+// переехало всё — буфер пуст, и вторая вставка тихо ничего не делает.
 func (m *model) pasteBuffer() {
-	srcs, cut, err := PasteBuffer()
-	if errors.Is(err, errClipEmpty) {
-		m.bufCount, m.bufCut = 0, false
-		return // вставлять нечего — не ошибка
-	}
-	if err != nil {
-		m.err = err.Error()
+	if m.busy() {
 		return
 	}
-	if cut {
-		if cerr := ClearBuffer(); cerr != nil {
-			m.err = cerr.Error()
-			return // не опустошить — не вставляем: иначе вставка повторится
-		}
+	dir := m.dir
+	m.runOp("paste", func(prog progFn) func(*model) {
+		r := pasteFirst(dir, prog)
+		return func(m *model) { m.pasteApplied(dir, r) }
+	})
+}
+
+// pasteRes — итог первой части вставки (до меню совпадения).
+type pasteRes struct {
+	empty   bool         // в буфере нечего вставлять
+	srcs    []string     // что было в буфере
+	cut     bool         // вырезано
+	done    []pastedFile // вставлено
+	collide []string     // ждут решения о совпадении имён
+	left    int          // вырезанного осталось в буфере (решать нечего)
+	err     error        // первая ошибка
+}
+
+// pasteFirst — первая часть вставки (в горутине): прочитать буфер,
+// вставить всё, что не совпадает по имени; совпавшее ждёт решения.
+func pasteFirst(dir string, prog progFn) pasteRes {
+	srcs, cut, err := PasteBuffer()
+	if errors.Is(err, errClipEmpty) {
+		return pasteRes{empty: true}
 	}
-	m.bufCount, m.bufCut = len(srcs), cut
-	here := realPath(m.dir)
-	var collide []string
-	var done []pastedFile
-	var fail error
+	if err != nil {
+		return pasteRes{err: err}
+	}
+	r := pasteRes{srcs: srcs, cut: cut}
 	note := func(err error) {
-		if err != nil && fail == nil {
-			fail = err
+		if err != nil && r.err == nil {
+			r.err = err
 		}
 	}
+	here := realPath(dir)
 	for _, src := range srcs {
 		if err := selfPaste(src, here); err != nil {
 			note(err)
@@ -1131,35 +1188,79 @@ func (m *model) pasteBuffer() {
 			if cut {
 				continue // перемещение на себя — ничего
 			}
-			dst := filepath.Join(m.dir, UniqueName(m.dir, base))
-			if err := CopyAny(src, dst, nil); err != nil {
+			dst := filepath.Join(dir, UniqueName(dir, base))
+			if err := CopyAny(src, dst, prog); err != nil {
 				note(err)
 				continue
 			}
-			done = append(done, pastedOf(src, dst, false, ""))
+			r.done = append(r.done, pastedOf(src, dst, false, ""))
 			continue
 		}
-		dst := filepath.Join(m.dir, base)
+		dst := filepath.Join(dir, base)
 		if exists(dst) {
-			collide = append(collide, src)
+			r.collide = append(r.collide, src)
 			continue
 		}
-		if err := pasteOne(src, dst, cut); err != nil {
+		if err := pasteOne(src, dst, cut, prog); err != nil {
 			note(err)
 			continue
 		}
-		done = append(done, pastedOf(src, dst, cut, ""))
+		r.done = append(r.done, pastedOf(src, dst, cut, ""))
 	}
-	m.afterPaste()
-	if fail != nil {
-		m.err = fail.Error()
+	if cut && len(r.collide) == 0 {
+		left, err := syncCut(srcs)
+		r.left = left
+		note(err)
 	}
-	if len(collide) > 0 {
-		m.pendingCollide, m.pendingCut, m.pendingDone = collide, cut, done
+	return r
+}
+
+// pasteApplied — итог первой части вставки в модели: метка буфера,
+// список, ошибка; есть совпадения — меню, иначе запись журнала.
+func (m *model) pasteApplied(dir string, r pasteRes) {
+	if r.empty {
+		m.bufCount, m.bufCut = 0, false
+		return // вставлять нечего — не ошибка
+	}
+	if r.srcs == nil {
+		m.err = r.err.Error() // буфер не прочитался
+		return
+	}
+	m.bufCount, m.bufCut = len(r.srcs), r.cut
+	if r.cut && len(r.collide) == 0 {
+		m.bufCount, m.bufCut = r.left, r.left > 0
+	}
+	m.reload()
+	if r.err != nil {
+		m.err = r.err.Error()
+	}
+	if len(r.collide) > 0 {
+		m.pendingCollide, m.pendingCut, m.pendingDone = r.collide, r.cut, r.done
+		m.pendingDir, m.pendingSrcs = dir, r.srcs
 		m.openMenu(menuCollide)
 		return
 	}
-	m.pushPasted(done)
+	m.pushPasted(r.done)
+}
+
+// syncCut — после вставки вырезанного в буфере остаётся то, что ещё на
+// старом месте (не переехало: совпало и пропущено, ошибка). Не
+// изменилось — буфер не трогаем; переехало всё — буфер пуст. Ответ —
+// сколько осталось.
+func syncCut(srcs []string) (int, error) {
+	var left []string
+	for _, s := range srcs {
+		if exists(s) {
+			left = append(left, s)
+		}
+	}
+	switch {
+	case len(left) == len(srcs):
+		return len(left), nil
+	case len(left) == 0:
+		return 0, ClearBuffer()
+	}
+	return len(left), CopyBuffer(left, true)
 }
 
 // errIntoItself — папку вставляют в неё саму или в её подпапку.
@@ -1212,71 +1313,103 @@ func replaceCheck(src, dst string) error {
 
 // pasteOne — вставка одного источника: вырезанное перемещается, копия —
 // CopyAny (файл, ссылка или папка целиком).
-func pasteOne(src, dst string, cut bool) error {
+func pasteOne(src, dst string, cut bool, prog progFn) error {
 	if cut {
-		return Move(src, dst, nil)
+		return Move(src, dst, prog)
 	}
-	return CopyAny(src, dst, nil)
+	return CopyAny(src, dst, prog)
 }
 
-// resolveCollide — решение о совпадениях имён этой вставки: r — заменить
-// (существующее уходит в корзину), s — пропустить, k — оставить оба
-// (вставка получает номер). Вставка не вышла — заменённое возвращается
-// из корзины на место. Журнал — одна запись на всю вставку.
+// resolveCollide — решение о совпадениях имён этой вставки (в фоне): r —
+// заменить (существующее уходит в корзину), s — пропустить, k — оставить
+// оба (вставка получает номер). Вставка не вышла — заменённое
+// возвращается из корзины на место. Журнал — одна запись на всю вставку.
 func (m *model) resolveCollide(dec string) {
-	srcs, cut, done := m.pendingCollide, m.pendingCut, m.pendingDone
-	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
-	var fail error
-	note := func(err error) {
-		if err != nil && fail == nil {
-			fail = err
-		}
-	}
-	for _, src := range srcs {
-		base := filepath.Base(src)
-		dst := filepath.Join(m.dir, base)
-		oldName := ""
-		switch dec {
-		case "s":
-			continue // пропустить: не вставлять
-		case "r":
-			if err := replaceCheck(src, dst); err != nil {
-				note(err)
-				continue
+	srcs, cut, done, dir, all := m.pendingCollide, m.pendingCut, m.pendingDone, m.pendingDir, m.pendingSrcs
+	m.clearPending()
+	m.runOp("paste", func(prog progFn) func(*model) {
+		var fail error
+		note := func(err error) {
+			if err != nil && fail == nil {
+				fail = err
 			}
-			name, err := trashOne(dst)
-			if err != nil {
-				note(err)
-				continue
-			}
-			oldName = name
-		case "k":
-			dst = filepath.Join(m.dir, UniqueName(m.dir, base))
 		}
-		if err := pasteOne(src, dst, cut); err != nil {
-			note(err)
-			if oldName != "" { // старое — обратно на место
-				if tdir, terr := TrashDir(dst); terr == nil {
-					note(RestoreFromTrash(tdir, oldName))
+		for _, src := range srcs {
+			base := filepath.Base(src)
+			dst := filepath.Join(dir, base)
+			oldName := ""
+			switch dec {
+			case "s":
+				continue // пропустить: не вставлять
+			case "r":
+				if err := replaceCheck(src, dst); err != nil {
+					note(err)
+					continue
 				}
+				name, err := trashOne(dst)
+				if err != nil {
+					note(err)
+					continue
+				}
+				oldName = name
+			case "k":
+				dst = filepath.Join(dir, UniqueName(dir, base))
 			}
-			continue
+			if err := pasteOne(src, dst, cut, prog); err != nil {
+				note(err)
+				if oldName != "" { // старое — обратно на место
+					if tdir, terr := TrashDir(dst); terr == nil {
+						note(RestoreFromTrash(tdir, oldName))
+					}
+				}
+				continue
+			}
+			done = append(done, pastedOf(src, dst, cut, oldName))
 		}
-		done = append(done, pastedOf(src, dst, cut, oldName))
-	}
-	m.pushPasted(done)
-	m.afterPaste()
-	if fail != nil {
-		m.err = fail.Error()
-	}
+		left := 0
+		if cut {
+			n, err := syncCut(all)
+			left = n
+			note(err)
+		}
+		return func(m *model) {
+			m.pushPasted(done)
+			if cut {
+				m.bufCount, m.bufCut = left, left > 0
+			}
+			m.reload()
+			if fail != nil {
+				m.err = fail.Error()
+			}
+		}
+	})
 }
 
 // cancelCollide — Esc в меню совпадения: совпавшие не вставляются, то,
-// что уже вставлено этой вставкой, остаётся (и отменяется Ctrl+Z).
+// что уже вставлено этой вставкой, остаётся (и отменяется Ctrl+Z);
+// невставленное вырезанное остаётся в буфере.
 func (m *model) cancelCollide() {
-	done := m.pendingDone
-	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
+	done, cut, all := m.pendingDone, m.pendingCut, m.pendingSrcs
+	m.clearPending()
 	m.pushPasted(done)
+	if !cut {
+		return
+	}
+	m.runOp("paste", func(progFn) func(*model) {
+		left, err := syncCut(all)
+		return func(m *model) {
+			m.bufCount, m.bufCut = left, left > 0
+			if err != nil {
+				m.err = err.Error()
+			}
+		}
+	})
+}
+
+// clearPending — вставка больше не ждёт решения о совпадениях.
+func (m *model) clearPending() {
+	m.pendingCollide, m.pendingCut, m.pendingDone = nil, false, nil
+	m.pendingDir, m.pendingSrcs = "", nil
 }
 
 // pastedFile — одна вставленная вещь: откуда (src), куда (dst), вырезана
@@ -1425,6 +1558,9 @@ func trashQuestion(n int) string {
 // после Enter. Без выделения ничего не происходит: строка под курсором не
 // удаляется.
 func (m *model) askTrash() {
+	if m.busy() {
+		return
+	}
 	paths := m.selPaths()
 	if len(paths) == 0 {
 		return
@@ -1432,89 +1568,122 @@ func (m *model) askTrash() {
 	m.confirm, m.pendTrash = trashQuestion(len(paths)), paths
 }
 
-// trashConfirmed — Enter на «trash?»: каждый путь — в корзину отдельно.
-// Ушедшее в корзину — в журнал (Ctrl+Z вернёт), даже если с другими
-// путями не вышло. Не вышло — причина видна, и только для тех путей,
-// что ещё на месте и не держат смонтированный диск, — отдельный вопрос
-// «delete forever?» (удаление насовсем).
+// trashConfirmed — Enter на «trash?»: каждый путь — в корзину отдельно
+// (в фоне). Ушедшее в корзину — в журнал (Ctrl+Z вернёт), даже если с
+// другими путями не вышло. Не вышло — причина видна, и только для тех
+// путей, что ещё на месте и не держат смонтированный диск, — отдельный
+// вопрос «delete forever?» (удаление насовсем).
 func (m *model) trashConfirmed() {
 	paths := m.pendTrash
 	m.confirm, m.pendTrash = "", nil
-	var done, names, left []string
-	var fail error
-	failed := 0
-	for _, p := range paths {
-		name, err := trashOne(p)
-		if err != nil {
-			failed++
-			if fail == nil {
-				fail = err
+	m.runOp("trash", func(progFn) func(*model) {
+		var done, names, left []string
+		var fail error
+		failed := 0
+		for _, p := range paths {
+			name, err := trashOne(p)
+			if err != nil {
+				failed++
+				if fail == nil {
+					fail = err
+				}
+				if _, serr := os.Lstat(p); serr == nil && !hasMount(p) {
+					left = append(left, p)
+				}
+				continue
 			}
-			if _, serr := os.Lstat(p); serr == nil && !hasMount(p) {
-				left = append(left, p)
-			}
-			continue
+			done, names = append(done, p), append(names, name)
 		}
-		done, names = append(done, p), append(names, name)
-	}
-	if len(done) > 0 {
-		m.jr.push(deletedEntry(done, names))
-	}
-	m.load() // ушедшее из папки уходит и из выделения
-	m.scroll()
-	if fail == nil {
-		return
-	}
-	m.err = "not trashed: " + fail.Error()
-	if failed > 1 {
-		m.err = fmt.Sprintf("%d not trashed: %s", failed, fail)
-	}
-	if len(left) > 0 {
-		m.confirm, m.pendRemove, m.askedAt = "delete forever?", left, time.Now()
-	}
+		return func(m *model) {
+			if len(done) > 0 {
+				m.jr.push(deletedEntry(done, names))
+			}
+			m.reload() // ушедшее из папки уходит и из выделения
+			if fail == nil {
+				return
+			}
+			m.err = "not trashed: " + fail.Error()
+			if failed > 1 {
+				m.err = fmt.Sprintf("%d not trashed: %s", failed, fail)
+			}
+			if len(left) > 0 {
+				m.confirm, m.pendRemove, m.askedAt = "delete forever?", left, time.Now()
+			}
+		}
+	})
 }
 
 // confirmRemove — Enter на вопросе «delete forever?»: удалить насовсем
-// (RemoveAll; необратимо, в журнал не попадает).
+// (в фоне; RemoveAll необратим, в журнал не попадает).
 func (m *model) confirmRemove() {
 	paths := m.pendRemove
 	m.confirm, m.pendRemove = "", nil
-	var fail error
-	for _, p := range paths {
-		var err error
-		if hasMount(p) { // диск могли смонтировать, пока висел вопрос
-			err = fmt.Errorf("%s: %w", filepath.Base(p), errMount)
-		} else {
-			err = RemoveAll(p)
+	m.runOp("delete", func(progFn) func(*model) {
+		var fail error
+		for _, p := range paths {
+			var err error
+			if hasMount(p) { // диск могли смонтировать, пока висел вопрос
+				err = fmt.Errorf("%s: %w", filepath.Base(p), errMount)
+			} else {
+				err = RemoveAll(p)
+			}
+			if err != nil && fail == nil {
+				fail = err
+			}
 		}
-		if err != nil && fail == nil {
-			fail = err
+		return func(m *model) {
+			m.reload() // удалённое уходит и из выделения
+			if fail != nil {
+				m.err = fail.Error()
+			}
 		}
-	}
-	m.load() // удалённое уходит и из выделения
-	m.scroll()
-	if fail != nil {
-		m.err = fail.Error()
-	}
+	})
 }
 
-// undoOp — Ctrl+Z: отменить последнюю операцию журнала. Отказ — причина
-// словами (m.err, запись остаётся); успех — тихо, список перечитан.
+// undoOp — Ctrl+Z: отменить последнюю операцию журнала (в фоне). Отказ —
+// причина словами, запись остаётся; успех — запись снята, список
+// перечитан. Пока отмена идёт, другие операции не начинаются, поэтому
+// последняя запись к её концу та же.
 func (m *model) undoOp() {
-	if err := m.jr.undoLast(); err != nil {
-		m.err = err.Error()
+	if m.busy() {
 		return
 	}
-	m.load()
-	m.scroll()
+	e, ok := m.jr.peek()
+	if !ok {
+		m.err = errNothingToUndo.Error()
+		return
+	}
+	m.runOp("undo", func(progFn) func(*model) {
+		err := undoEntry(e)
+		return func(m *model) {
+			if err != nil {
+				m.err = err.Error()
+				return
+			}
+			m.jr.pop()
+			m.reload()
+		}
+	})
 }
 
-// afterPaste — успешная вставка: вырезанный буфер опустошён (файлы
-// переехали), список перечитан.
-func (m *model) afterPaste() {
-	if m.bufCut {
-		m.bufCount, m.bufCut = 0, false
+// reload — перечитать папку, сохранив курсор на той же записи и окно на
+// том же месте (если записи больше нет — курсор на той же строке).
+func (m *model) reload() {
+	keep, row, start := "", m.cursor, m.start
+	if m.cursor >= 0 && m.cursor < len(m.view) {
+		keep = m.view[m.cursor].name
 	}
 	m.load()
+	if len(m.view) == 0 {
+		return
+	}
+	m.cursor = clamp(row, 0, len(m.view)-1)
+	for i, e := range m.view {
+		if e.name == keep {
+			m.cursor = i
+			break
+		}
+	}
+	m.start = start
 	m.scroll()
 }

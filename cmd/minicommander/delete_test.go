@@ -238,3 +238,27 @@ func TestErrorSurvivesReload(t *testing.T) {
 		t.Fatalf("клавиша не сняла ошибку: %q", m.err)
 	}
 }
+
+// Текущую папку удалили: «folder gone», а не «no access»; Enter пишет
+// ближайшую существующую папку выше.
+func TestDirGone(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	m := newModel(theme.New(), dir, out)
+	if err := os.RemoveAll(filepath.Join(root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	mm, _ := m.Update(dirChangedMsg{})
+	m = mm.(model)
+	if !m.gone || m.noAccess || !strings.Contains(viewAt(t, m, 80, 18), "folder gone") {
+		t.Fatalf("gone %v noAccess %v", m.gone, m.noAccess)
+	}
+	m = press(m, keyPress(tea.KeyEnter))
+	if data, _ := os.ReadFile(out); string(data) != root+"\n" {
+		t.Fatalf("out %q, want %q", data, root)
+	}
+}

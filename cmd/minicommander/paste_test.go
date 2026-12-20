@@ -318,3 +318,56 @@ func TestRenameBadNames(t *testing.T) {
 		}
 	}
 }
+
+// F на канале: не виснет, отказ словами; IsTextFile на канале — сразу false.
+func TestOpenFifo(t *testing.T) {
+	dir := t.TempDir()
+	if err := unix.Mkfifo(filepath.Join(dir, "pipe"), 0o644); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	done := make(chan bool, 1)
+	go func() { done <- IsTextFile(filepath.Join(dir, "pipe")) }()
+	select {
+	case text := <-done:
+		if text {
+			t.Fatal("канал — текст?")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("IsTextFile повис на канале")
+	}
+	m := at(t, dir, false)
+	m = press(m, keyPress('f'))
+	if !strings.Contains(m.err, "not a regular file") {
+		t.Fatalf("err %q", m.err)
+	}
+}
+
+// Вставка в фоне: Ctrl+V сразу возвращает управление; пока идёт, ушли в
+// другую папку — вставленное всё равно в той, где нажали Ctrl+V.
+func TestPasteInBackground(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	tree(t, dir, map[string]string{"a/f.txt": "f", "b/keep": "k"})
+	m := at(t, filepath.Join(dir, "b"), false, filepath.Join(dir, "a", "f.txt"))
+	c := &msgCollector{}
+	m.send = c.send
+	m = press(m, ctrl('v'))
+	if m.opsRunning != 1 {
+		t.Fatalf("opsRunning %d", m.opsRunning)
+	}
+	m = press(m, keyPress(tea.KeyLeft)) // ушли вверх, пока идёт вставка
+	var done tea.Msg
+	for _, msg := range c.wait(1) {
+		if _, ok := msg.(opDoneMsg); ok {
+			done = msg
+		}
+	}
+	if done == nil {
+		t.Fatal("итога нет")
+	}
+	mm, _ := m.Update(done)
+	m = mm.(model)
+	if readStr(filepath.Join(dir, "b", "f.txt")) != "f" || m.opsRunning != 0 || len(m.jr.entries) != 1 {
+		t.Fatalf("после итога: ops %d журнал %d", m.opsRunning, len(m.jr.entries))
+	}
+}
