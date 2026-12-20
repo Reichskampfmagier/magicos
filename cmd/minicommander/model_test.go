@@ -289,8 +289,12 @@ func TestSortMenu(t *testing.T) {
 		t.Fatalf("s: sortKey %q asc %v", m.sortKey, m.sortAsc)
 	}
 	m = press(m, keyPress('s'), tea.KeyPressMsg{Code: 'c', Mod: tea.ModShift})
-	if m.sortKey != "mtime" || !m.sortAsc {
+	if m.sortKey != "btime" || !m.sortAsc {
 		t.Fatalf("shift+c: sortKey %q asc %v", m.sortKey, m.sortAsc)
+	}
+	m = press(m, keyPress('s'), keyPress('m'))
+	if m.sortKey != "mtime" || m.sortAsc {
+		t.Fatalf("m: sortKey %q asc %v", m.sortKey, m.sortAsc)
 	}
 	// пробел выбирает подсвеченный вариант, как Enter
 	m = press(m, keyPress('s'), keyPress(tea.KeyDown), keyPress(' '))

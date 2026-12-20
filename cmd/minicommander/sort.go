@@ -25,6 +25,8 @@ func sortEntries(in []entry, key string, asc bool) []entry {
 			c = cmpInt64(a.size, b.size)
 		case "mtime":
 			c = a.mtime.Compare(b.mtime)
+		case "btime":
+			c = a.btime.Compare(b.btime)
 		default: // name
 			c = cmpString(a.name, b.name)
 		}
@@ -67,6 +69,8 @@ func fmtDate(t, now time.Time) string {
 	}
 	d := now.Sub(t)
 	switch {
+	case d < 0: // из будущего (часы, архив) — просто дата
+		return t.Format("02.01.2006")
 	case d < time.Hour:
 		return fmt.Sprintf("%d m ago", int(d.Minutes()))
 	case d < 24*time.Hour:

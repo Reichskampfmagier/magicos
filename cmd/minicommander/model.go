@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -44,6 +45,8 @@ func (m model) shownCols() cols {
 		c.size = true
 	case "mtime":
 		c.modified = true
+	case "btime":
+		c.created = true
 	}
 	return c
 }
@@ -86,7 +89,7 @@ type model struct {
 	// Вид (этап 2).
 	menu        menuKind        // открытое меню (S/V), иначе menuNone
 	menuSel     int             // выбранная строка меню
-	sortKey     string          // сортировка внутри групп: name, size, mtime
+	sortKey     string          // сортировка внутри групп: name, size, btime (создан), mtime (изменён)
 	sortAsc     bool            // порядок: возрастание
 	cols        cols            // видимые колонки (V)
 	filterText  []rune          // текст поиска (Ctrl+F); остаётся, пока поиск не снят
@@ -469,13 +472,20 @@ func (m model) quitCmd() tea.Cmd {
 
 // finish — Enter: записать текущую папку в файл результата и выйти.
 // Папки больше нет — ближайшую существующую выше: cd в пустоту бесполезен.
+// Не записалось — окно остаётся и говорит почему: иначе терминал молча
+// остался бы на месте.
 func (m *model) finish() {
-	m.quit = true
 	dir := m.dir
 	for !exists(dir) && filepath.Dir(dir) != dir {
 		dir = filepath.Dir(dir)
 	}
-	_ = os.WriteFile(m.outPath, []byte(dir+"\n"), 0o644)
+	if m.outPath != "" {
+		if err := os.WriteFile(m.outPath, []byte(dir+"\n"), 0o644); err != nil {
+			m.err = "can't pass folder: " + err.Error()
+			return
+		}
+	}
+	m.quit = true
 }
 
 func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
@@ -538,6 +548,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.mouse(msg)
 
+	case tea.PasteMsg: // вставка текста из терминала — в поле ввода, как набранная
+		switch {
+		case m.filterInput:
+			m.filterText, m.filterPos = insertText(m.filterText, m.filterPos, msg.Content)
+			if f := strings.ToLower(string(m.filterText)); f != m.filter {
+				m.filter = f
+				m.applyFilter()
+				m.scroll()
+			}
+		case m.renameInput:
+			m.renameText, m.renamePos = insertText(m.renameText, m.renamePos, msg.Content)
+		}
+
 	case tea.KeyReleaseMsg: // отпустили h — сетка подсказок снята
 		if m.help && theme.Key(tea.KeyPressMsg(msg)) == "h" {
 			m.help = false
@@ -557,6 +580,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		k := theme.Key(msg)
 		if k == "backspace" {
 			k = "esc" // Backspace вне текстовых полей — то же, что Esc
+		}
+		// Сетка подсказок снимается любой другой клавишей: если терминал
+		// потерял отпускание h, она не остаётся навсегда.
+		if m.help && k != "h" {
+			m.help = false
 		}
 		// Вопрос у строки («trash?», «delete forever?», «wait?»): Enter
 		// подтверждает, повторное нажатие клавиши действия ничего не
@@ -628,8 +656,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "right":
 			m.enterDir()
 		case "enter":
-			m.finish()
-			return m, m.quitCmd()
+			if m.finish(); m.quit {
+				return m, m.quitCmd()
+			}
 		case "h":
 			m.help = !m.help || m.releases // без сообщений об отпускании — переключатель
 		case "s":
@@ -665,6 +694,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// fieldLimit — длиннее поле ввода не бывает (знаков).
+const fieldLimit = 256
+
+// insertText — вставить текст в поле на место каретки: переводы строк и
+// прочие управляющие знаки выпадают (имя и поиск — одна строка), длина —
+// не больше fieldLimit.
+func insertText(text []rune, pos int, add string) ([]rune, int) {
+	pos = clamp(pos, 0, len(text))
+	var in []rune
+	for _, r := range add {
+		if r == utf8.RuneError || r < 0x20 || (r >= 0x7f && r < 0xa0) {
+			continue
+		}
+		in = append(in, r)
+	}
+	in = in[:min(len(in), max(fieldLimit-len(text), 0))]
+	out := make([]rune, 0, len(text)+len(in))
+	out = append(append(append(out, text[:pos]...), in...), text[pos:]...)
+	return out, pos + len(in)
 }
 
 // openMenu — открыть меню S/V; курсор — на первом варианте.
@@ -726,7 +776,9 @@ func (m model) menuKey(k string) (tea.Model, tea.Cmd) {
 		case "s":
 			key = "size"
 		case "c":
-			key = "mtime" // created пока как mtime (этап 2: одна дата)
+			key = "btime"
+		case "m":
+			key = "mtime"
 		default:
 			return m, nil
 		}
@@ -757,7 +809,8 @@ func (m *model) applyMenuSel(rev bool) {
 	}
 	switch m.menu {
 	case menuSort:
-		m.setSort(items[m.menuSel].name, sortDefaultAsc(items[m.menuSel].name) != rev)
+		key := sortKeyOf(items[m.menuSel].key)
+		m.setSort(key, sortDefaultAsc(key) != rev)
 	case menuColumns:
 		switch items[m.menuSel].key {
 		case "s":
@@ -768,6 +821,19 @@ func (m *model) applyMenuSel(rev bool) {
 			m.cols.modified = !m.cols.modified
 		}
 	}
+}
+
+// sortKeyOf — ключ сортировки по букве пункта меню S.
+func sortKeyOf(letter string) string {
+	switch letter {
+	case "s":
+		return "size"
+	case "c":
+		return "btime"
+	case "m":
+		return "mtime"
+	}
+	return "name"
 }
 
 // sortDefaultAsc — порядок сортировки по умолчанию: имя — по алфавиту,
@@ -971,7 +1037,12 @@ var (
 		if err != nil {
 			return fmt.Errorf("no xdg-open: %w", err)
 		}
-		return exec.Command(bin, path).Start()
+		cmd := exec.Command(bin, path)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		go cmd.Wait() // xdg-open кончится сам — забрать его, не оставить зомби
+		return nil
 	}
 )
 
@@ -997,8 +1068,9 @@ func (m *model) openTarget() {
 		m.err = e.name + ": not a regular file"
 		return
 	}
-	if IsTextFile(path) && os.Getenv("EDITOR") != "" {
-		if err := m.runEditor(os.Getenv("EDITOR"), path); err != nil {
+	if ed := strings.Fields(os.Getenv("EDITOR")); IsTextFile(path) && len(ed) > 0 {
+		// $EDITOR бывает с аргументами: «code --wait», «nvim -p».
+		if err := m.runEditor(ed, path); err != nil {
 			m.err = err.Error()
 		}
 		return
@@ -1010,13 +1082,13 @@ func (m *model) openTarget() {
 
 // runEditor — запустить $EDITOR над файлом: снять интерфейс (терминал
 // принадлежит редактору), дождаться конца, вернуть интерфейс.
-func (m *model) runEditor(ed, path string) error {
+func (m *model) runEditor(ed []string, path string) error {
 	if m.release != nil {
 		if err := m.release(); err != nil {
 			return err
 		}
 	}
-	err := editorFn(ed, path)
+	err := editorFn(ed[0], append(ed[1:len(ed):len(ed)], path)...)
 	if m.restore != nil {
 		m.restore()
 	}

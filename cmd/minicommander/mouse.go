@@ -20,7 +20,13 @@ const wheelRows = 1
 
 // mouse — событие мыши.
 func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.menu != menuNone || m.confirm != "" || m.filterInput || m.renameInput || m.help {
+	if m.help { // сетка подсказок — клик её снимает (и только)
+		if _, ok := msg.(tea.MouseClickMsg); ok {
+			m.help = false
+		}
+		return m, nil
+	}
+	if m.menu != menuNone || m.confirm != "" || m.filterInput || m.renameInput {
 		return m, nil
 	}
 	ms := msg.Mouse()

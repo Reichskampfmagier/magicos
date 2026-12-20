@@ -17,6 +17,7 @@ type entry struct {
 	dir   bool
 	size  int64
 	mtime time.Time
+	btime time.Time // создан; нуль — файловая система не знает
 }
 
 // readEntries — список папки: папки всегда первыми, файлы после; внутри
@@ -57,7 +58,7 @@ func readEntries(dir string) ([]entry, error) {
 // Папке размер не ставится (e.dir → size остаётся -1): папки не обходим.
 func statEntry(path string, e *entry) error {
 	var st unix.Statx_t
-	mask := unix.STATX_MTIME
+	mask := unix.STATX_MTIME | unix.STATX_BTIME
 	if !e.dir {
 		mask |= unix.STATX_SIZE
 	}
@@ -70,5 +71,8 @@ func statEntry(path string, e *entry) error {
 		e.size = int64(st.Size)
 	}
 	e.mtime = time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec))
+	if st.Mask&unix.STATX_BTIME != 0 {
+		e.btime = time.Unix(st.Btime.Sec, int64(st.Btime.Nsec))
+	}
 	return nil
 }

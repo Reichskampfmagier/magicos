@@ -33,12 +33,15 @@ func hints() []theme.KeyHint {
 		{Key: "v", Do: "columns"},
 		{Key: "ctrl+f", Do: "find"},
 		{Key: "space", Do: "select"},
+		{Key: "ctrl+space", Do: "add"},
+		{Key: "shift+space", Do: "range"},
 		{Key: "x", Do: "trash"},
 		{Key: "n", Do: "rename"},
 		{Key: "f", Do: "open"},
 		{Key: "ctrl+c", Do: "copy"},
 		{Key: "ctrl+x", Do: "cut"},
 		{Key: "ctrl+v", Do: "paste"},
+		{Key: "alt+c", Do: "copy name"},
 		{Key: "ctrl+z", Do: "undo"},
 	}
 }
@@ -48,7 +51,7 @@ func (m model) menuHints() []theme.KeyHint {
 	var keys, names []string
 	switch m.menu {
 	case menuSort:
-		keys, names = []string{"n", "s", "c"}, []string{"name", "size", "mtime"}
+		keys, names = []string{"n", "s", "c", "m"}, []string{"name", "size", "created", "modified"}
 	case menuColumns:
 		keys, names = []string{"s", "c", "m"}, []string{"size", "created", "modified"}
 	case menuCollide:
@@ -170,14 +173,18 @@ func (m model) topLine(st theme.Styles, w int) string {
 	switch {
 	case m.filterInput:
 		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
-		left = st.Dim.Render("find") + " " + string(m.filterText[:m.filterPos]) + caret + string(m.filterText[m.filterPos:])
+		left = st.Dim.Render("find") + " " + safeRunes(m.filterText[:m.filterPos]) + caret + safeRunes(m.filterText[m.filterPos:])
 	case m.filter != "":
-		left = st.Dim.Render("find") + " " + string(m.filterText)
+		left = st.Dim.Render("find") + " " + safeRunes(m.filterText)
 	default:
-		left = displayPath(m.dir)
+		left = safe(displayPath(m.dir))
 	}
-	// Справа — индикатор сортировки и, через черту, позиция.
+	// Справа — индикатор сортировки и, через черту, позиция. В очень узком
+	// терминале индикатор уступает место пути: позиция важнее.
 	right := m.sortIndicator(st) + " " + st.FrameLine(1) + " " + pos
+	if w-7-ansi.StringWidth(right) < 6 {
+		right = pos
+	}
 	rw := ansi.StringWidth(right)
 	maxPath := max(w-7-rw, 1) // две крайние черты, пробелы, путь и средняя «─»
 	if n := ansi.StringWidth(left) - maxPath + 1; n > 0 {
@@ -189,11 +196,11 @@ func (m model) topLine(st theme.Styles, w int) string {
 
 // sortIndicator — индикатор сортировки в верхней линии: ключ и стрелка
 // направления (sortArrow: в kitty — картинкой). Ключ имени — «A-z», размера и
-// даты — как в меню S (size, mtime). Оранжевый — роль SortKey.
+// дат — как в меню S (size, created, modified). Оранжевый — роль SortKey.
 func (m model) sortIndicator(st theme.Styles) string {
-	key := m.sortKey
-	if key == "name" {
-		key = "A-z"
+	key := map[string]string{"name": "A-z", "btime": "created", "mtime": "modified"}[m.sortKey]
+	if key == "" {
+		key = m.sortKey
 	}
 	return st.SortKey.Render(key+" ") + m.sortArrow(st)
 }
@@ -226,8 +233,8 @@ func (m model) body(st theme.Styles, w int) []string {
 	case len(m.view) == 0:
 		rows = append(rows, indent+st.Dim.Render("empty"))
 	}
-	if m.err != "" {
-		rows = append(rows, indent+st.Error.Render(m.err))
+	if m.err != "" { // причина — целиком в ширину окна, конец не уходит за край
+		rows = append(rows, indent+st.Error.Render(ansi.Truncate(safe(m.err), max(w-len(indent), 1), "…")))
 	}
 	return rows
 }
@@ -241,7 +248,7 @@ func (m model) menuBody(st theme.Styles, w int) []string {
 	if m.menu == menuCollide {
 		head := fmt.Sprintf("%d exist", len(m.pendingCollide))
 		if len(m.pendingCollide) == 1 {
-			head = filepath.Base(m.pendingCollide[0]) + " exists"
+			head = safe(filepath.Base(m.pendingCollide[0])) + " exists"
 		}
 		rows = append(rows, "  "+st.Header.Render(ansi.Truncate(head, max(w-2, 1), "…")))
 	}
@@ -264,7 +271,8 @@ func (m model) menuItems() []menuOption {
 		return []menuOption{
 			{key: "n", name: "name", on: m.sortKey == "name"},
 			{key: "s", name: "size", on: m.sortKey == "size"},
-			{key: "c", name: "mtime", on: m.sortKey == "mtime"},
+			{key: "c", name: "created", on: m.sortKey == "btime"},
+			{key: "m", name: "modified", on: m.sortKey == "mtime"},
 		}
 	case menuColumns:
 		shown := m.shownCols() // колонка сортировки видна всегда — и в меню включена
@@ -331,12 +339,8 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 		// Переименование: в строке только имя — поле ввода с кареткой
 		// на месте ввода (←/→ двигают её).
 		caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, m.picked)).Render(theme.GlyphCaret)
-		field := string(m.renameText[:m.renamePos]) + caret + string(m.renameText[m.renamePos:])
-		in := indent
-		if n := ansi.StringWidth(field) - (w - len(in)); n > 0 {
-			field = ansi.TruncateLeft(field, w-len(in), "…")
-		}
-		return in + field
+		before, after := fitField(safeRunes(m.renameText[:m.renamePos]), safeRunes(m.renameText[m.renamePos:]), w-len(indent)-1)
+		return indent + before + caret + after
 	}
 	in := indent
 	var name, cols string
@@ -424,26 +428,49 @@ const indent = " "
 // обрезается.
 func fitName(e entry, n int) string {
 	if !e.dir {
-		return ansi.Truncate(e.name, max(n, 1), "…")
+		return ansi.Truncate(safe(e.name), max(n, 1), "…")
 	}
-	return ansi.Truncate(e.name, max(n-1, 1), "…") + "/"
+	return ansi.Truncate(safe(e.name), max(n-1, 1), "…") + "/"
+}
+
+// fitField — текст поля до и после каретки в ширину n (без каретки):
+// каретка видна всегда. Не влезает — после каретки остаётся до половины
+// места, текст до неё обрезается слева, после — справа, обрезанное — «…».
+func fitField(before, after string, n int) (string, string) {
+	n = max(n, 2)
+	bw, aw := ansi.StringWidth(before), ansi.StringWidth(after)
+	if bw+aw <= n {
+		return before, after
+	}
+	if aw > n-min(bw, n/2) {
+		after = ansi.Truncate(after, max(n-min(bw, n/2), 1), "…")
+		aw = ansi.StringWidth(after)
+	}
+	if over := bw + aw - n; over > 0 {
+		before = ansi.TruncateLeft(before, over+1, "…")
+	}
+	return before, after
 }
 
 // colWidths — ширины видимых колонок: максимумы по всей view, чтобы
 // колонки стояли столбиком.
-type colWidths struct{ size, date int }
+type colWidths struct{ size, created, modified int }
 
 // colWidths — максимумы ширин видимых колонок (shownCols) по строкам
 // view. Не меньше знака «—», которым показано отсутствие значения.
 func (m model) colWidths() colWidths {
 	c := m.shownCols()
-	cw := colWidths{size: 1, date: 1}
+	cw := colWidths{size: 1, created: 1, modified: 1}
+	now := timeNow()
 	for _, e := range m.view {
 		if c.size && !e.dir && e.size >= 0 {
 			cw.size = max(cw.size, ansi.StringWidth(fmtSize(e.size)))
 		}
-		if c.created || c.modified {
-			cw.date = max(cw.date, ansi.StringWidth(fmtDate(e.mtime, timeNow())))
+		if c.created {
+			cw.created = max(cw.created, ansi.StringWidth(fmtDate(e.btime, now)))
+		}
+		if c.modified {
+			cw.modified = max(cw.modified, ansi.StringWidth(fmtDate(e.mtime, now)))
 		}
 	}
 	return cw
@@ -467,9 +494,14 @@ func (m model) columnLine(e entry, w int, cw colWidths) (name, cols string) {
 		}
 		b.WriteString(sep + strings.Repeat(" ", max(cw.size-ansi.StringWidth(size), 0)) + size)
 	}
-	if c.created || c.modified {
-		date := fmtDate(e.mtime, timeNow())
-		b.WriteString(sep + strings.Repeat(" ", max(cw.date-ansi.StringWidth(date), 0)) + date)
+	col := func(text string, width int) {
+		b.WriteString(sep + strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)) + text)
+	}
+	if c.created { // нет даты создания (файловая система не хранит) — «—»
+		col(fmtDate(e.btime, timeNow()), cw.created)
+	}
+	if c.modified {
+		col(fmtDate(e.mtime, timeNow()), cw.modified)
 	}
 	cols = b.String()
 	nameW := max(w-len(indent)-ansi.StringWidth(cols), 1)

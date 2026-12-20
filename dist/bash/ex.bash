@@ -10,7 +10,14 @@ ex() {
 	local tmp dir
 	tmp=$(mktemp) || return 1
 	minicommander "$tmp"
-	dir=$(cat "$tmp" 2>/dev/null)
-	rm -f "$tmp"
-	[ -n "$dir" ] && cd -- "$dir"
+	# Путь — как есть: $(…) срезал бы все переводы строки в конце, а имя
+	# папки может на них кончаться. Срезаем только тот, что дописал проводник.
+	dir=$(cat -- "$tmp" 2>/dev/null; printf x)
+	rm -f -- "$tmp"
+	dir=${dir%x}
+	dir=${dir%$'\n'}
+	if [ -n "$dir" ]; then
+		cd -- "$dir"
+	fi
+	# Esc — не ошибка: код 0, приглашение не краснеет.
 }
