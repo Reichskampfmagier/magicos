@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -100,12 +101,41 @@ const (
 
 // closed — файл закрыт командой: вкладки больше нет.
 func (m model) closed(msg nvimClosedMsg) model {
-	if rel, err := filepath.Rel(m.base, msg.file); err == nil && rel == m.file {
+	if m.relFile(msg.file) == m.file {
 		m.file, m.pos = "", [2]int{}
 		if m.scr != nil {
 			m.scr.clearMessages()
 		}
 	}
+	return m
+}
+
+// nvimFileMsg — в Neovim открыт другой файл (:e, :saveas, закрытие):
+// полный путь, "" — без файла.
+type nvimFileMsg struct{ path string }
+
+// relFile — путь файла для Lagezentrum: от корня базы; вне базы — полный.
+// База — ссылка (arkancrypt), а Neovim может назвать файл и через неё, и
+// настоящим путём.
+func (m model) relFile(path string) string {
+	if path == "" {
+		return ""
+	}
+	roots := []string{m.base}
+	if real, err := realBase(m.base); err == nil {
+		roots = append(roots, real)
+	}
+	for _, root := range roots {
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return rel
+		}
+	}
+	return path
+}
+
+// fileOpened — Neovim сообщил, какой файл открыт.
+func (m model) fileOpened(msg nvimFileMsg) model {
+	m.file = m.relFile(msg.path) // позицию Neovim сообщает сам (cursor)
 	return m
 }
 
@@ -147,7 +177,10 @@ func (m model) startEditor() tea.Cmd {
 	}
 	file := ""
 	if m.file != "" {
-		file = filepath.Join(m.base, m.file)
+		file = m.file
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(m.base, m.file)
+		}
 	}
 	cmd := m.ed.start(m.cwd, m.base, file, w, h)
 	m.demoMarks() // после открытия файла

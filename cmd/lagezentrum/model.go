@@ -3,6 +3,7 @@ package main
 import (
 	tea "charm.land/bubbletea/v2"
 	"os"
+	"strings"
 	"time"
 
 	"magicos/internal/theme"
@@ -200,6 +201,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case nvimExitedMsg:
 		return m.exited(msg) // quit.go
+	case nvimFileMsg:
+		return m.fileOpened(msg), nil // quit.go
 	case nvimClosedMsg:
 		m = m.closed(msg)
 	case nvimSelectMsg:
@@ -231,12 +234,23 @@ func (m model) syncSize() model {
 
 // toNvim — клавиша в Neovim.
 func (m model) toNvim(msg tea.KeyPressMsg) (model, tea.Cmd) {
-	if m.ed == nil || m.nvimDown || m.file == "" { // нет файла — нечего править
+	if m.ed == nil || m.nvimDown {
 		return m, nil
 	}
 	keys, arg := m.keysFor(msg) // раскладка — keymap.go
 	if keys == "" {
 		return m, nil
+	}
+	// Без файла (no file) править нечего: Neovim получает только «:» и
+	// то, что набирается в командной строке, — чтобы открыть или создать
+	// файл (:e заметка.md).
+	if m.file == "" {
+		// Командная строка открыта — или только что открыта «:» и Neovim
+		// ещё не ответил (guessMode, keymap.go).
+		cmd := m.scr != nil && (m.scr.cmdLineOn() || strings.HasPrefix(m.scr.mode, "cmdline"))
+		if !cmd && keys != ":" {
+			return m, nil
+		}
 	}
 	m.argNext = arg
 	if m.scr != nil {

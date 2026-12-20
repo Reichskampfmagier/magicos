@@ -223,6 +223,12 @@ func (s *screen) showMessage(args []any) {
 func (s *screen) clearMessages() { s.msgs, s.historyShown = nil, false }
 
 // cmdActive — открыта ли командная строка; её самый глубокий уровень.
+// cmdLineOn — командная строка открыта.
+func (s *screen) cmdLineOn() bool {
+	_, ok := s.cmdActive()
+	return ok
+}
+
 func (s *screen) cmdActive() (cmdline, bool) {
 	if len(s.cmd) == 0 {
 		return cmdline{}, false

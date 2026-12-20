@@ -128,3 +128,54 @@ func TestNvimSaveFails(t *testing.T) {
 		t.Errorf("в базе %d записей", len(entries))
 	}
 }
+
+// Архив закрыли во время набора: на месте базы — пустая точка
+// монтирования. Neovim туда ничего не пишет (ни по паузе, ни при
+// завершении), Lagezentrum замечает пропажу базы, завершает Neovim и
+// сбрасывает файл. Сохранённое до закрытия — в архиве.
+func TestNvimBaseClosed(t *testing.T) {
+	lv := newLive(t, "первая\n", 90, 12)
+	lv.pump("текст", screenHas("первая"))
+	base := lv.m.base
+	lv.typ(ctrlI)
+	lv.typ(txt("сохранено ")...)
+	lv.pump("сохранено", fileHas("сохранено первая"))
+
+	// «Отмонтировали»: архив — в сторону, на месте — пустая папка.
+	archive := base + ".archive"
+	if err := os.Rename(base, archive); err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(base, 0o700)
+	lv.typ(txt("после ")...)
+	lv.wait(AutosaveDelay + 300*time.Millisecond)
+	pid := lv.luaResult("return vim.fn.getpid()")
+
+	ed := lv.m.ed
+	lv.update(baseCheckMsg{})
+	if lv.m.open || lv.m.ed != nil || lv.m.file != "" {
+		t.Fatalf("база пропала, а редактор открыт: open=%v file=%q", lv.m.open, lv.m.file)
+	}
+	select {
+	case <-ed.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Neovim не завершился")
+	}
+	lv.settle()
+	if entries, _ := os.ReadDir(base); len(entries) != 0 {
+		t.Errorf("в пустую точку монтирования записано: %v", entries)
+	}
+	if data, _ := os.ReadFile(filepath.Join(archive, "n.md")); string(data) != "сохранено первая\n" {
+		t.Errorf("в архиве: %q", data)
+	}
+	var p int
+	switch v := pid.(type) {
+	case int64:
+		p = int(v)
+	case uint64:
+		p = int(v)
+	}
+	if p > 0 && syscall.Kill(p, 0) == nil {
+		t.Error("процесс Neovim жив")
+	}
+}

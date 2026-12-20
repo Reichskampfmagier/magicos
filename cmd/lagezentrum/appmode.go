@@ -23,9 +23,15 @@ import (
 // режим.
 const modeLua = `
 local mode = 'read'
+-- named — в буфере файл. Без файла (no file) — пустой безымянный буфер:
+-- его не правят и во вставку в нём не входят ни в каком режиме — работает
+-- только командная строка (:e заметка.md).
+local function named(buf)
+	return vim.api.nvim_buf_get_name(buf) ~= ''
+end
 local function apply(buf)
 	if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == '' then
-		vim.bo[buf].modifiable = mode == 'write'
+		vim.bo[buf].modifiable = mode == 'write' and named(buf)
 	end
 end
 function _G.lagezentrum_mode(m)
@@ -34,7 +40,7 @@ function _G.lagezentrum_mode(m)
 	-- обычное выделение, буквы — команды.
 	vim.o.selectmode = m == 'write' and 'mouse' or ''
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do apply(b) end
-	if m == 'write' then
+	if m == 'write' and named(0) then
 		if vim.fn.mode() == 'n' then vim.cmd('startinsert') end
 	else
 		vim.cmd('stopinsert')
@@ -43,19 +49,29 @@ end
 vim.api.nvim_create_autocmd({'BufNew', 'BufReadPost', 'BufEnter'}, {
 	callback = function(a) apply(a.buf) end,
 })
+-- write: открыли файл, когда его не было (:e из no file), — во вставку.
+-- Из командной строки Neovim выходит раньше, чем выполняет :e, — тогда
+-- буфер ещё без файла, и ModeChanged ниже вставку не включает.
+vim.api.nvim_create_autocmd('BufEnter', {callback = function()
+	vim.schedule(function()
+		if mode == 'write' and named(0) and vim.fn.mode() == 'n' then
+			vim.api.nvim_feedkeys('i', 'ni', false)
+		end
+	end)
+end})
 -- write: вышли в обычный режим — обратно во вставку. Из вставки — gi:
 -- туда, где она кончилась (Esc сдвигает курсор на знак влево), из
 -- выделения и прочего — i, где курсор. Клавишами в начало ввода, а не
 -- startinsert: тот сработал бы только после следующей клавиши, и она
 -- пропала бы как команда обычного режима.
 vim.api.nvim_create_autocmd('ModeChanged', {pattern = '*:n', callback = function()
-	if mode ~= 'write' then return end
+	if mode ~= 'write' or not named(0) then return end
 	local old = vim.v.event.old_mode or ''
 	vim.api.nvim_feedkeys(old:match('^[iR]') and 'gi' or 'i', 'ni', false)
 end})
 -- read: во вставку не входим.
 vim.api.nvim_create_autocmd('InsertEnter', {callback = function()
-	if mode == 'read' then vim.schedule(function() vim.cmd('stopinsert') end) end
+	if mode == 'read' or not named(0) then vim.schedule(function() vim.cmd('stopinsert') end) end
 end})
 `
 

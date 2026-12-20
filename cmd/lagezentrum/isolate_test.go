@@ -82,9 +82,9 @@ func TestNvimIsolation(t *testing.T) {
 	}
 }
 
-// Запись только внутри базы: по полному пути снаружи, по относительному
-// (рабочая папка — вне базы), через ссылку в базе на папку снаружи —
-// отказ словом, файла нет. Внутри — запись целиком, части и дописывание.
+// Запись только внутри базы: по полному пути снаружи, от «~», через
+// ссылку в базе на папку снаружи — отказ словом, файла нет.
+// Относительный путь — от корня базы. Внутри — запись целиком, части и дописывание.
 func TestNvimWriteGuard(t *testing.T) {
 	lv := newLive(t, "первая\nвторая\n", 90, 12)
 	lv.pump("текст", screenHas("вторая"))
@@ -95,7 +95,6 @@ func TestNvimWriteGuard(t *testing.T) {
 	denied := map[string]string{
 		"полный путь снаружи": filepath.Join(outDir, "x.md"),
 		"от «~»":              "~/x.md",
-		"относительный":       "rel.md",
 		"ссылка наружу":       filepath.Join(base, "link", "y.md"),
 	}
 	for what, path := range denied {
@@ -105,6 +104,13 @@ func TestNvimWriteGuard(t *testing.T) {
 		lv.settle()
 	}
 	home, _ := os.UserHomeDir()
+	// Относительный путь — от корня базы: файл в базе, а не в рабочей
+	// папке Neovim.
+	lv.command("w rel.md")
+	lv.pump("относительный — в базу", func(m model) bool {
+		_, err := os.Stat(filepath.Join(m.base, "rel.md"))
+		return err == nil
+	})
 	for _, p := range []string{filepath.Join(outDir, "x.md"), filepath.Join(home, "x.md"), filepath.Join(lv.m.cwd, "rel.md"), filepath.Join(outDir, "y.md")} {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("записано вне базы: %s", p)
@@ -170,4 +176,41 @@ func TestNvimNoShell(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(lv.m.base, "copy.md")); string(data) != "первая\nвторая\n" {
 		t.Errorf("copy.md: %q", data)
 	}
+}
+
+// Без файла — «:» и :e новая.md: файл создаётся в базе (относительный
+// путь — от корня базы, а не от рабочей папки Neovim), Lagezentrum
+// показывает его, в write — сразу вставка, текст сохраняется в базу.
+// Файл вне базы показывается полным путём.
+func TestNvimNewFile(t *testing.T) {
+	lv := newLive(t, "первая\n", 90, 12)
+	lv.pump("текст", screenHas("первая"))
+	lv.command("q")
+	lv.pump("без файла", func(m model) bool { return m.file == "" && frameHas("no file")(m) })
+
+	lv.typ(ctrlI) // write: без файла вставки нет
+	lv.settle()
+	if mode := lv.luaResult("return vim.fn.mode()"); mode != "n" {
+		t.Fatalf("без файла в write: режим %v", mode)
+	}
+	lv.command("e папка/новая.md")
+	lv.pump("новый файл открыт", func(m model) bool {
+		return m.file == "папка/новая.md" && frameHas("папка/новая.md")(m)
+	})
+	lv.pump("вставка в новом файле", func(m model) bool { return m.scr.mode == "insert" })
+	os.Mkdir(filepath.Join(lv.m.base, "папка"), 0o700)
+	lv.typ(txt("новый текст")...)
+	lv.pump("сохранено в базу", func(m model) bool {
+		data, _ := os.ReadFile(filepath.Join(m.base, "папка", "новая.md"))
+		return string(data) == "новый текст\n"
+	})
+	if _, err := os.Stat(filepath.Join(lv.m.cwd, "папка")); err == nil {
+		t.Error("файл создан в рабочей папке Neovim")
+	}
+
+	lv.typ(ctrlI)
+	outside := filepath.Join(t.TempDir(), "снаружи.md")
+	os.WriteFile(outside, []byte("x\n"), 0o600)
+	lv.command("e " + outside)
+	lv.pump("файл вне базы", func(m model) bool { return m.file == outside })
 }

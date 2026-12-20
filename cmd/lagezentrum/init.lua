@@ -70,6 +70,15 @@ local function cursor()
 	vim.rpcnotify(0, 'lagezentrum', 'cursor', vim.fn.line('.'), vim.fn.charcol('.'))
 end
 vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
+-- Какой файл сейчас открыт: полный путь, '' — без файла. Открыли
+-- командой (:e), переименовали (:saveas, :file), закрыли — Lagezentrum
+-- узнаёт сам.
+local function file()
+	local b = vim.api.nvim_get_current_buf()
+	local name = vim.bo[b].buftype == '' and vim.api.nvim_buf_get_name(b) or ''
+	vim.rpcnotify(0, 'lagezentrum', 'file', name)
+end
+vim.api.nvim_create_autocmd({'BufEnter', 'BufFilePost'}, {callback = file})
 -- Выделение для замены набранным (select) интерфейс называет так же, как
 -- обычное, — visual; какое оно, Neovim сообщает сам.
 vim.api.nvim_create_autocmd('ModeChanged', {callback = function()
@@ -98,6 +107,12 @@ local function real(f)
 end
 function _G.lagezentrum_inside(f)
 	return real(f):sub(1, #base) == base
+end
+-- open — база на месте: в ней служебная папка. Архив закрыли — на месте
+-- базы пустая точка монтирования (или ничего), и запись туда легла бы на
+-- диск без шифрования: пишем, только пока база на месте.
+local function open()
+	return uv.fs_stat(base .. '.lagezentrum') ~= nil
 end
 local function fail(msg)
 	msg = tostring(msg):gsub('^Vim%(%a+%):', '')
@@ -160,6 +175,10 @@ local function guard(cmd)
 			fail('write outside base')
 			return
 		end
+		if not open() then
+			fail('base closed')
+			return
+		end
 		local bang = vim.v.cmdbang == 1
 		vim.api.nvim_buf_call(ev.buf, function()
 			if cmd then
@@ -181,6 +200,9 @@ vim.api.nvim_create_autocmd('FileAppendCmd', {callback = guard("keepalt noautocm
 -- Пишет напрямую, а не через :update: ошибка, выведенная внутри
 -- перехваченной команды, стала бы исключением с трассировкой.
 function _G.lagezentrum_save()
+	if not open() then
+		return -- архив закрыли: писать некуда (Lagezentrum уже завершает Neovim)
+	end
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		local bo = vim.bo[b]
 		local name = vim.api.nvim_buf_get_name(b)
@@ -231,14 +253,47 @@ end
 function _G.lagezentrum_noshell()
 	vim.api.nvim_echo({{'shell disabled'}}, true, {err = true})
 end
-local function enter(key)
-	return function()
-		if vim.fn.getcmdtype() == ':' and usesShell(vim.fn.getcmdline()) then
-			return '<C-u>lua lagezentrum_noshell()<CR>'
-		end
-		return '<C-]>' .. key -- <C-]> — раскрыть сокращение (quit.go), как сделал бы сам Enter
+
+-- Относительный путь в командах с файлом (:e заметка.md, :w, :sp…) — от
+-- корня базы, а не от рабочей папки Neovim: она вне архива, и файл
+-- оказался бы снаружи.
+local fileCmds = {
+	edit = true, write = true, saveas = true, split = true, vsplit = true,
+	new = true, vnew = true, tabedit = true, tabnew = true, read = true,
+	badd = true, drop = true, sview = true, update = true, file = true,
+}
+local function inBase(line)
+	local ok, r = pcall(vim.api.nvim_parse_cmd, line, {})
+	if not ok or not fileCmds[r.cmd] or #r.args ~= 1 then
+		return nil
+	end
+	local arg = r.args[1]
+	if arg:match('^[/~%%#<$!+]') or arg:match('^%a+://') then
+		return nil -- полный путь, домашняя папка, особые имена
+	end
+	local esc = vim.fn.fnameescape(arg)
+	if line:sub(-#esc) ~= esc then
+		return nil
+	end
+	return line:sub(1, #line - #esc) .. vim.fn.fnameescape(base .. arg)
+end
+
+-- Enter в командной строке: сначала проверка (оболочка, пути), потом
+-- <C-]> — раскрыть сокращение (quit.go), как сделал бы сам Enter.
+function _G.lagezentrum_cmdline()
+	if vim.fn.getcmdtype() ~= ':' then
+		return
+	end
+	local line = vim.fn.getcmdline()
+	if usesShell(line) then
+		vim.fn.setcmdline('lua lagezentrum_noshell()')
+		return
+	end
+	local fixed = inBase(line)
+	if fixed then
+		vim.fn.setcmdline(fixed)
 	end
 end
 for _, key in ipairs({'<CR>', '<NL>', '<kEnter>'}) do
-	vim.keymap.set('c', key, enter(key), {expr = true})
+	vim.keymap.set('c', key, '<Cmd>lua lagezentrum_cmdline()<CR><C-]>' .. key)
 end

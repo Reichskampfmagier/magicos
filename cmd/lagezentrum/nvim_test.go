@@ -471,12 +471,16 @@ func TestNvimQuit(t *testing.T) {
 	if lv.m.ed != ed || lv.m.nvimDown {
 		t.Fatal("Neovim завершился")
 	}
-	// Без файла клавиши никуда не идут.
-	lv.typ(txt(":q")...)
+	// Без файла буквы никуда не идут, а «:» открывает командную строку.
+	lv.typ(txt("dd")...)
 	lv.settle()
-	if _, ok := lv.m.scr.cmdActive(); ok {
-		t.Error("клавиши ушли в Neovim без файла")
+	if lv.luaResult("return vim.fn.mode()") != "n" || lv.luaResult("return vim.bo.modified") != false {
+		t.Error("буквы ушли в Neovim без файла")
 	}
+	lv.typ(txt(":")...)
+	lv.pump("командная строка без файла", func(m model) bool { return m.scr.cmdLineOn() })
+	lv.typ(esc)
+
 }
 
 // Neovim завершился (:qa! через сокращение не подменить — :quitall!

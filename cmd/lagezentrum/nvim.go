@@ -182,6 +182,9 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "cursor" {
 		e.send(nvimCursorMsg{line: toInt(args[1]), col: toInt(args[2])})
 	}
+	if len(args) == 2 && args[0] == "file" {
+		e.send(nvimFileMsg{toStr(args[1])})
+	}
 	if len(args) == 2 && args[0] == "closed" {
 		e.send(nvimClosedMsg{toStr(args[1])})
 	}
