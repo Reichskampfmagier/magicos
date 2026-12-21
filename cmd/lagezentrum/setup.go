@@ -155,8 +155,11 @@ func blinkTick() tea.Cmd {
 
 // animated — на экране мигает что-то (тогда нужен тик).
 func (m model) animated() bool {
+	if m.open {
+		return m.tree.field != nil // поле имени в дереве (treeops.go)
+	}
 	f := m.setup
-	return !m.open && !m.locked && f.shown && (f.step == stepPath || f.opening())
+	return !m.locked && f.shown && (f.step == stepPath || f.opening())
 }
 
 // startTick — запустить тик мигания, если он нужен и ещё не идёт.

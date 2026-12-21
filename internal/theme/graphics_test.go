@@ -81,3 +81,29 @@ func TestSortArrow(t *testing.T) {
 		}
 	}
 }
+
+// Уголок папки: свёрнутая — остриё справа от середины, раскрытая — ниже
+// середины; внутри уголка пусто.
+func TestChevron(t *testing.T) {
+	alpha := func(img interface{ At(x, y int) color.Color }, x, y int) uint32 {
+		_, _, _, a := img.At(x, y).RGBA()
+		return a
+	}
+	for _, open := range []bool{false, true} {
+		img, err := png.Decode(bytes.NewReader(Chevron(10, 20, color.White, open)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 10 || b.Dy() != 20 {
+			t.Fatalf("размер %v", b)
+		}
+		mid := 20 * ChevronMid
+		cy := int(mid)
+		if !open && (alpha(img, 6, cy) == 0 || alpha(img, 6, cy-5) != 0) {
+			t.Errorf("вправо: остриё %d", alpha(img, 6, cy))
+		}
+		if open && (alpha(img, 5, cy+1) == 0 || alpha(img, 5, cy-4) != 0) {
+			t.Errorf("вниз: остриё %d", alpha(img, 5, cy+1))
+		}
+	}
+}

@@ -45,6 +45,7 @@ func treeModel(t *testing.T, base string) model {
 }
 
 // drive — сообщение в модель; её команды выполняются сразу, по порядку.
+// Тик мигания не выполняется: он перезапускает себя, пока поле открыто.
 func drive(t *testing.T, m model, msg tea.Msg) model {
 	t.Helper()
 	mm, cmd := m.Update(msg)
@@ -55,7 +56,7 @@ func drive(t *testing.T, m model, msg tea.Msg) model {
 			return
 		}
 		switch r := c().(type) {
-		case nil:
+		case nil, blinkMsg:
 		case tea.BatchMsg:
 			for _, c := range r {
 				run(c)
@@ -85,7 +86,7 @@ func treeText(m model) []string {
 // ссылка на папку — папка.
 func TestTreeView(t *testing.T) {
 	m := treeModel(t, treeBase(t))
-	want := []string{" Папка/", " ссылка/", " я/", " а", " Б", " журнал.brht", " фото.png"}
+	want := []string{" › Папка", " › ссылка", " › я", "   а", "   Б", "   журнал.brht", "   фото.png"}
 	if got := treeText(m); !slices.Equal(got, want) {
 		t.Fatalf("дерево:\n%q\nждали:\n%q", got, want)
 	}
@@ -125,7 +126,7 @@ func TestTreeKeys(t *testing.T) {
 	step(upKey, "Папка")
 	step(upKey, "Папка") // выше некуда
 	step(rightKey, "Папка")
-	if got := treeText(m); !slices.Equal(got[:4], []string{" Папка/", "   Вложенная/", "   внутри", " ссылка/"}) {
+	if got := treeText(m); !slices.Equal(got[:4], []string{" ⌄ Папка", "   › Вложенная", "     внутри", " › ссылка"}) {
 		t.Fatalf("раскрыта:\n%q", got)
 	}
 	step(rightKey, "Папка/Вложенная") // раскрытая — внутрь
@@ -185,7 +186,7 @@ func TestTreeMouse(t *testing.T) {
 	}
 	m = drive(t, m, tea.MouseReleaseMsg(click))
 	m = drive(t, m, click)
-	if !m.tree.open["ссылка"] || !slices.Contains(treeText(m), "   внутри") {
+	if !m.tree.open["ссылка"] || !slices.Contains(treeText(m), "     внутри") {
 		t.Fatalf("двойной клик не раскрыл:\n%q", treeText(m))
 	}
 	m.tree.click = time.Now().Add(-time.Second) // долго — не двойной
@@ -214,7 +215,7 @@ func TestTreeState(t *testing.T) {
 	if m2.tree.cur != "Папка/Вложенная/глубоко.md" || !m2.tree.open["Папка"] || !m2.tree.open["Папка/Вложенная"] {
 		t.Fatalf("не восстановилось: %q %v", m2.tree.cur, m2.tree.open)
 	}
-	if got := treeText(m2); !slices.Contains(got, "     глубоко") {
+	if got := treeText(m2); !slices.Contains(got, "       глубоко") {
 		t.Fatalf("строки:\n%q", got)
 	}
 
@@ -279,8 +280,11 @@ func TestTreeSort(t *testing.T) {
 	m = drive(t, m, downKey) // а
 	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 	m = drive(t, m, ctrlS)
-	if !m.tree.menu || !slices.Equal(treeText(m), []string{"  n name", "  s size", "  c created", "  m modified"}) {
-		t.Fatalf("меню:\n%q", treeText(m))
+	box := strings.Join(treeText(m), "\n")
+	for _, want := range []string{"┌─ sort ─", "│ › n ● name", "│   s ○ size", "│   m ○ modified", "└──"} {
+		if !m.tree.menu || !strings.Contains(box, want) {
+			t.Fatalf("окно сортировки: нет %q\n%s", want, box)
+		}
 	}
 	order := func(want ...string) {
 		t.Helper()
@@ -289,7 +293,7 @@ func TestTreeSort(t *testing.T) {
 		}
 	}
 	m = drive(t, m, tea.KeyPressMsg{Code: 's', Text: "s"})
-	order(" я-папка/", " в", " б", " а") // размер: больше — выше
+	order(" › я-папка", "   в", "   б", "   а") // размер: больше — выше
 	if m.tree.menu || m.tree.cur != "а.md" || m.set.TreeSort != "size" {
 		t.Fatalf("после выбора: меню %v, курсор %q, %q", m.tree.menu, m.tree.cur, m.set.TreeSort)
 	}
@@ -298,10 +302,10 @@ func TestTreeSort(t *testing.T) {
 	}
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
-	order(" я-папка/", " а", " б", " в")
+	order(" › я-папка", "   а", "   б", "   в")
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'm', Text: "m"})
-	order(" я-папка/", " в", " а", " б") // изменён: новее — выше
+	order(" › я-папка", "   в", "   а", "   б") // изменён: новее — выше
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, downKey)
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -309,8 +313,11 @@ func TestTreeSort(t *testing.T) {
 		t.Fatal("Esc выбрал")
 	}
 	m = drive(t, m, ctrlS)
+	m = drive(t, m, upKey) // курсор меню стоял на modified
+	m = drive(t, m, upKey)
+	m = drive(t, m, upKey)
 	m = drive(t, m, enterKey) // подсвечен первый — имя
-	order(" я-папка/", " а", " б", " в")
+	order(" › я-папка", "   а", "   б", "   в")
 	if m.set.TreeSort != "" || m.set.TreeRev {
 		t.Errorf("по имени: %+v", m.set)
 	}
@@ -347,5 +354,54 @@ func TestSortArrowPicture(t *testing.T) {
 	m.set.TreeRev = true
 	if m.treeTitle(m.st, w) == line {
 		t.Error("стрелка не сменилась")
+	}
+}
+
+// Окна меню на узком дереве обрезаются по нему: рамка цела.
+func TestTreeMenuNarrow(t *testing.T) {
+	m := treeModel(t, treeBase(t))
+	m.set.TreeW = TreeWMin
+	long := []rune(strings.Repeat("длинное-имя-", 10))
+	for _, open := range []func(*model){func(m *model) { m.tree.menu = true }, func(m *model) { m.tree.create = true },
+		func(m *model) { m.tree.field = &field{what: "folder", text: long, pos: len(long) / 2} },
+		func(m *model) { m.tree.field = &field{what: "note", text: long, pos: len(long)} }} {
+		mm := m
+		open(&mm)
+		lines := strings.Split(mm.render(), "\n")
+		for i, line := range lines[:len(lines)-1] { // последняя — подсказки
+
+			if w := ansi.StringWidth(line); w != mm.width {
+				t.Fatalf("строка %d шириной %d: %q", i, w, ansi.Strip(line))
+			}
+		}
+	}
+}
+
+// Окна меню — у строки курсора: под ней с отступом её имени; у нижнего
+// края — над ней; курсора нет — у открытого файла.
+func TestTreeMenuPlace(t *testing.T) {
+	m := treeModel(t, treeBase(t))
+	top := func(m model) (int, int) {
+		for y, r := range treeText(m) {
+			if x := strings.Index(r, "┌"); x >= 0 {
+				return len([]rune(r[:x])), y
+			}
+		}
+		t.Fatalf("нет окна: %q", treeText(m))
+		return 0, 0
+	}
+	m = at(t, m, "ссылка") // вторая строка
+	m.tree.menu = true
+	if x, y := top(m); y != 2 || x != 1 {
+		t.Errorf("под второй строкой: x %d y %d", x, y)
+	}
+	m = at(t, m, "фото.png") // последняя (седьмая) — снизу места нет
+	if _, y := top(m); y != 6-6 {
+		t.Errorf("над последней: y %d", y)
+	}
+	m.tree.cur, m.file = "", "а.md"
+	m.tree.menu, m.tree.create = false, true
+	if _, y := top(m); y != 4 {
+		t.Errorf("у открытого файла (четвёртая строка): y %d", y)
 	}
 }

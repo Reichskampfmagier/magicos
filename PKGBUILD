@@ -110,6 +110,8 @@ package() {
 	install -Dm644 -t "$pkgdir/etc/xdg/quickshell/magicos" dist/quickshell/magicos/*.qml
 	install -Dm644 dist/pam.d/magicos-guard "$pkgdir/etc/pam.d/magicos-guard" # пароль для neugier-guard
 
+	# kitty: сочетания, которые kitty перестаёт перехватывать и отдаёт утилитам (ctrl+shift+z — Lagezentrum).
+	install -Dm644 dist/kitty/kitty.conf "$pkgdir/etc/xdg/kitty/kitty.conf"
 	# Компактный терминал: настройки kitten quick-access-terminal по умолчанию (клавиши win+shift+enter и win+enter — в правилах sway ниже).
 	install -Dm644 dist/kitty/quick-access-terminal.conf "$pkgdir/etc/xdg/kitty/quick-access-terminal.conf"
 

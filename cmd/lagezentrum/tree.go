@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 
@@ -75,7 +77,16 @@ type treeState struct {
 	click time.Time // последний клик: двойной клик (DoubleClick)
 	crow  string    // по какой строке
 	menu  bool      // меню сортировки (Ctrl+S, sort.go) открыто
-	sel   int       // подсвеченный пункт меню
+	sel   int       // подсвеченный пункт меню (сортировки или создания)
+
+	// Операции (treeops.go).
+	create  bool   // меню создания (Ctrl+A) открыто
+	field   *field // поле имени; nil — его нет
+	confirm string // путь, у которого вопрос «delete?»
+	cut     string // вырезанный путь (Ctrl+X)
+	press   string // строка, на которой нажали кнопку мыши
+	drag    bool   // строку тащат мышью
+	drop    int    // над какой строкой её сейчас держат (-1 — ниже строк)
 }
 
 // treeSaved — то, что хранится в TreeFile.
@@ -277,19 +288,32 @@ func (t *treeState) scroll(h int) {
 }
 
 // treeKey — клавиша дерева.
-func (m model) treeKey(k string) (model, tea.Cmd) {
+func (m model) treeKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
+	k := theme.Key(msg)
 	t := &m.tree
-	i, h := t.index(), m.layout().h
-	if i < 0 && !t.menu && k != "ctrl+s" {
+	if t.kids == nil {
 		return m, nil
 	}
 	if t.menu {
 		return m.sortKey(k) // sort.go
 	}
+	if mm, cmd, ok := m.opsKey(msg, k); ok { // treeops.go
+		return mm, cmd
+	}
+	t = &m.tree
+	i, h := t.index(), m.layout().h
+	if i < 0 && k != "ctrl+s" {
+		return m, nil
+	}
 	var cmd tea.Cmd
 	switch k {
-	case "ctrl+s":
+	case "ctrl+s": // курсор меню — на текущей сортировке
 		t.menu, t.sel = true, 0
+		for i, it := range sortItems {
+			if it.key == m.set.TreeSort {
+				t.sel = i
+			}
+		}
 	case "up":
 		t.moveTo(i - 1)
 	case "down":
@@ -382,7 +406,7 @@ func (m model) inTree(x, y int) bool {
 
 // treeAt — строка дерева под мышью; ok — мышь над строкой.
 func (m model) treeAt(x, y int) (i int, ok bool) {
-	if !m.inTree(x, y) || m.tree.menu {
+	if !m.inTree(x, y) || m.tree.menu || m.tree.create {
 		return 0, false
 	}
 	i = m.tree.top + y - 1
@@ -393,8 +417,13 @@ func (m model) treeAt(x, y int) (i int, ok bool) {
 // открыть (как Enter).
 func (m model) treeClick(i int) (model, tea.Cmd) {
 	t := &m.tree
+	if t.field != nil || t.create || t.confirm != "" { // клик снимает поле, меню и вопрос
+		t.field, t.create, t.confirm = nil, false, ""
+		return m, nil
+	}
 	now := time.Now()
 	p := t.rows[i].path
+	t.press, t.drag = p, false
 	if t.crow == p && now.Sub(t.click) <= DoubleClick {
 		t.click = time.Time{} // третий клик — снова первый
 		return m.treeEnter(i)
@@ -418,15 +447,64 @@ func (m model) treeWheel(up bool) model {
 	return m
 }
 
-// treeRows — дерево: l.h строк по l.treeW знаков.
+// treeRows — дерево: l.h строк по l.treeW знаков. Меню сортировки и
+// создания — окном поверх, как в map.
 func (m model) treeRows(st theme.Styles, l layout) []string {
 	if !l.tree {
 		return nil
 	}
+	rows := m.treeBody(st, l)
+	var box []string
+	switch {
+	case m.tree.menu:
+		box = m.sortBox(st) // sort.go
+	case m.tree.create:
+		box = m.createBox(st) // treeops.go
+	case m.tree.field != nil:
+		box = m.fieldBox(st, l.treeW) // treeops.go
+	}
+	if box != nil {
+		x, y := m.menuAt(lipgloss.Width(box[0]), len(box), l)
+		rows = overlay(rows, box, x, y, l.treeW)
+	}
+	return rows
+}
+
+// menuAt — где окно меню или поля имени w×h в дереве: под строкой курсора (курсора нет —
+// под строкой открытого файла), с отступом её имени; снизу не влезает —
+// над строкой; ни одной из них не видно — сверху.
+func (m model) menuAt(w, h int, l layout) (x, y int) {
+	t := &m.tree
+	i := -1
+	if t.cur != "" {
+		i = t.index()
+	}
+	if i < 0 && m.file != "" {
+		for j, r := range t.rows {
+			if r.path == m.file {
+				i = j
+			}
+		}
+	}
+	sy := i - t.top // строка на экране
+	if i < 0 || sy < 0 || sy >= l.h {
+		return 1, 0
+	}
+	x = min(1+2*t.rows[i].depth, max(l.treeW-w, 0)) // как имя строки, но в пределах дерева
+	y = sy + 1
+	if y+h > l.h {
+		y = sy - h
+	}
+	if y < 0 {
+		y = max(l.h-h, 0)
+	}
+	return x, y
+}
+
+// treeBody — строки дерева.
+func (m model) treeBody(st theme.Styles, l layout) []string {
 	t := &m.tree
 	switch {
-	case t.menu:
-		return fitRows(m.sortRows(st, l.treeW), l.treeW, l.h)
 	case t.errs[""] != "":
 		return fitRows([]string{" " + st.Error.Render(ansi.Truncate(safeName(t.errs[""]), l.treeW-1, "…"))}, l.treeW, l.h)
 	case t.kids[""] == nil:
@@ -443,38 +521,94 @@ func (m model) treeRows(st theme.Styles, l layout) []string {
 	return fitRows(out, l.treeW, l.h)
 }
 
-// treeLine — строка дерева шириной w. Курсор — инверсией у дерева с
-// фокусом и тусклым фоном у дерева без него.
+// treeLine — строка дерева шириной w. Папка — того же цвета, что и
+// файлы, с уголком слева: › свёрнута, ⌄ раскрыта (картинкой, chevron);
+// у файлов на месте уголка пусто — имена на одной глубине стоят ровно.
+// Курсор — инверсией у дерева с фокусом и тусклым фоном у дерева без
+// него.
 func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	in := " " + strings.Repeat("  ", r.depth)
 	name := safeName(r.e.name)
 	if r.e.kind == kindNote {
 		name = name[:len(name)-len(".md")]
 	}
-	room := max(w-len(in), 1)
-	if r.e.dir {
-		name = ansi.Truncate(name, max(room-1, 1), "…")
-	} else {
-		name = ansi.Truncate(name, room, "…")
+	room := max(w-len(in)-2, 1) // 2 — уголок и пробел
+	chip := ""
+	if cursor && m.tree.confirm == r.path {
+		chip = " " + st.Chip(theme.Alert, "delete?") // как в ex
+		room = max(room-ansi.StringWidth(chip), 1)
 	}
-	pad := strings.Repeat(" ", max(room-ansi.StringWidth(name)-btoi(r.e.dir), 0))
-	if cursor {
-		s := st.List.Cursor
-		if m.focus != focusTree {
-			s = st.Highlight(theme.Inactive)
-		}
-		if r.e.dir {
-			return s.Render(in+name) + s.Inherit(st.List.Dir).Render("/") + s.Render(pad)
-		}
-		return s.Render(in + name + pad)
+	name = ansi.Truncate(name, room, "…")
+	pad := strings.Repeat(" ", max(room-ansi.StringWidth(name), 0))
+	if m.tree.drag && m.tree.dropRow() == r.path {
+		cursor = true // сюда отпустят перетаскиваемое
 	}
+	s := st.List.File
 	switch {
-	case r.e.dir:
-		return in + st.List.DirName.Render(name) + st.List.DirName.Inherit(st.List.Dir).Render("/") + pad
+	case cursor && m.focus == focusTree:
+		s = st.List.Cursor
+	case cursor:
+		s = st.Highlight(theme.Inactive)
+	case m.tree.cut == r.path: // вырезано — подложка, как в ex
+		s = s.Background(st.MarkBg[theme.Seen])
 	case r.e.kind == kindOther:
-		return in + st.Dim.Render(name) + pad
+		s = st.Dim
 	}
-	return in + st.List.File.Render(name) + pad
+	mark := s.Render("  ")
+	if r.e.dir {
+		mark = m.chevron(s, m.tree.open[r.path]) + s.Render(" ")
+	}
+	return s.Render(in) + mark + s.Render(name+pad) + chip
+}
+
+// ChevPicID — первый номер картинок уголков папок у терминала.
+const ChevPicID = 0x1A6200
+
+// chevKey — ключ картинки уголка: размер клетки, цвет, раскрыт ли.
+func (m model) chevKey(fg any, open bool) string { return fmt.Sprint("chev", m.cw, m.ch, fg, open) }
+
+// chevColors — цвета уголков: обычной строки и строки курсора (у дерева с
+// фокусом и без).
+func (m model) chevColors() []lipgloss.Style {
+	return []lipgloss.Style{m.st.List.File, m.st.List.Cursor, m.st.Highlight(theme.Inactive)}
+}
+
+// syncChevPics — передать терминалу картинки уголков (как стрелки
+// сортировки, sort.go).
+func (m model) syncChevPics() tea.Cmd {
+	if !m.open || !m.bgKnown || m.cw <= 0 || m.ch <= 0 || m.chevPics == nil {
+		return nil
+	}
+	cw, ch := m.cw, m.ch
+	var specs []theme.PicSpec
+	for _, s := range m.chevColors() {
+		fg := s.GetForeground()
+		for _, open := range []bool{false, true} {
+			specs = append(specs, theme.PicSpec{Key: m.chevKey(fg, open), Cols: 1, Rows: 1,
+				Draw: func() []byte { return theme.Chevron(cw, ch, fg, open) }})
+		}
+	}
+	return m.chevPics.Sync(specs)
+}
+
+// chevron — уголок папки в стиле строки s: картинкой, если она уже у
+// терминала (фон строки — под ней), иначе знаком.
+func (m model) chevron(s lipgloss.Style, open bool) string {
+	key := m.chevKey(s.GetForeground(), open)
+	if m.cw > 0 && m.chevPics != nil && m.chevPics.Sent(key) {
+		ph := theme.PlaceholderRow(m.chevPics.ID(key), 0, 1)
+		if bg := s.GetBackground(); bg != nil {
+			if _, none := bg.(lipgloss.NoColor); !none {
+				return ansi.Style{}.BackgroundColor(bg).Styled(ph)
+			}
+		}
+		return ph
+	}
+	g := theme.GlyphFolder
+	if open {
+		g = theme.GlyphFolderOpen
+	}
+	return s.Render(g)
 }
 
 func btoi(b bool) int {
@@ -499,4 +633,49 @@ func safeName(s string) string {
 		i += n
 	}
 	return b.String()
+}
+
+// dropRow — путь строки, над которой держат перетаскиваемое ("" — ниже
+// строк: в корень).
+func (t *treeState) dropRow() string {
+	if t.drop < 0 || t.drop >= len(t.rows) {
+		return ""
+	}
+	return t.rows[t.drop].path
+}
+
+// treeDrag — мышь с нажатой кнопкой над деревом: ушла с нажатой строки —
+// её тащат.
+func (m model) treeDrag(x, y int) model {
+	t := &m.tree
+	if !m.inTree(x, y) {
+		t.drop = -2 // вне дерева: отпустят — ничего
+		return m
+	}
+	i := t.top + y - 1
+	if i >= len(t.rows) {
+		i = -1
+	}
+	if i < 0 || t.rows[i].path != t.press {
+		t.drag = true
+	}
+	t.drop = i
+	return m
+}
+
+// treeDrop — кнопку отпустили: перетаскиваемое — в папку под мышью (над
+// файлом — в его папку, ниже строк — в корень).
+func (m model) treeDrop() (model, tea.Cmd) {
+	t := &m.tree
+	from, drag, drop := t.press, t.drag, t.drop
+	t.press, t.drag = "", false
+	if !drag || drop == -2 {
+		return m, nil
+	}
+	dir := ""
+	if drop >= 0 {
+		dir = m.targetDir(drop)
+	}
+	t.click = time.Time{} // перетаскивание — не половина двойного клика
+	return m.moveOp(from, dir)
 }

@@ -97,3 +97,40 @@ const (
 	SortArrowHalf   = 0.46
 	SortArrowShaft  = 0.15
 )
+
+// Chevron — знак папки «›» картинкой на одну клетку w×h пикселей (PNG):
+// уголок остриём вправо у свёрнутой папки и вниз (open) у раскрытой.
+// Картинкой — как SortArrow: уголки из шрифта мелкие или садятся не туда.
+// Без картинок — знак GlyphFolder/GlyphFolderOpen.
+func Chevron(w, h int, c color.Color, open bool) []byte {
+	fw, fh := float64(w), float64(h)
+	cx, cy := fw/2, fh*ChevronMid
+	a := math.Min(fw*ChevronSize, fh*ChevronSize/2) // половина размаха уголка
+	t := math.Max(fw*ChevronStroke, 1.2) / 2        // половина толщины линии
+	// Уголок вправо: (cx-a/2, cy-a) → (cx+a/2, cy) → (cx-a/2, cy+a).
+	ax, ay, bx, by, ex, ey := cx-a/2, cy-a, cx+a/2, cy, cx-a/2, cy+a
+	if open { // вниз: (cx-a, cy-a/2) → (cx, cy+a/2) → (cx+a, cy-a/2)
+		ax, ay, bx, by, ex, ey = cx-a, cy-a/2, cx, cy+a/2, cx+a, cy-a/2
+	}
+	inside := func(x, y float64) bool {
+		return segDist(x, y, ax, ay, bx, by) <= t || segDist(x, y, bx, by, ex, ey) <= t
+	}
+	return triangle(w, h, c, 0, 0, fw, fh, inside)
+}
+
+// segDist — расстояние от точки до отрезка.
+func segDist(x, y, x0, y0, x1, y1 float64) float64 {
+	dx, dy := x1-x0, y1-y0
+	k := ((x-x0)*dx + (y-y0)*dy) / (dx*dx + dy*dy)
+	k = math.Max(0, math.Min(1, k))
+	return math.Hypot(x-(x0+k*dx), y-(y0+k*dy))
+}
+
+// Размер уголка папки: ChevronSize — половина размаха в долях ширины
+// клетки, ChevronStroke — толщина линии, ChevronMid — середина по высоте
+// (как у строчных букв). Пробные.
+const (
+	ChevronSize   = 0.32
+	ChevronStroke = 0.16
+	ChevronMid    = 0.52
+)

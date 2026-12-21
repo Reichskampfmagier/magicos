@@ -16,6 +16,9 @@ import (
 // идёт по ним с конца. Перед отменой шага проверяется, что всё на месте:
 // иначе отмена отказывает словом, а запись остаётся.
 //
+// Отменённое можно вернуть (Ctrl+Shift+Z): отменённая запись уходит в
+// список повтора; новое действие этот список очищает.
+//
 // Корзина хранит только то, что есть в журнале: запись старше JournalMax
 // забывается — и её файлы стираются из корзины насовсем (sweepTrash).
 // Удалить пять файлов одним действием — одна запись: они уйдут из корзины
@@ -39,6 +42,7 @@ const (
 // step — шаг действия. Пути — от корня базы.
 type step struct {
 	Op    string `json:"op"`
+	Dir   bool   `json:"dir,omitempty"` // создана папка (opCreate)
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
 	Trash string `json:"trash,omitempty"`
@@ -52,6 +56,7 @@ type record struct {
 
 type journalData struct {
 	Records []record `json:"records"`
+	Redo    []record `json:"redo,omitempty"` // отменённое, что можно вернуть (последнее — в конце)
 }
 
 func loadJournal(base string) (journalData, error) {
@@ -82,10 +87,8 @@ func journalPush(base string, steps ...step) error {
 		j = journalData{} // битый журнал не мешает работать
 	}
 	broken := err != nil
-	j.Records = append(j.Records, record{Steps: steps, Time: time.Now()})
-	if n := len(j.Records); n > JournalMax {
-		j.Records = j.Records[n-JournalMax:]
-	}
+	j.Redo = nil // новое действие: отменённое уже не вернуть
+	j.add(record{Steps: steps, Time: time.Now()})
 	if err := j.save(base); err != nil {
 		return err
 	}
@@ -93,6 +96,34 @@ func journalPush(base string, steps ...step) error {
 		return nil // прежний журнал не прочитался: корзину не трогаем, вдруг он нужен
 	}
 	return sweepTrash(base, j)
+}
+
+// add — запись в конец журнала; старше JournalMax — забываются.
+func (j *journalData) add(r record) {
+	j.Records = append(j.Records, r)
+	if n := len(j.Records); n > JournalMax {
+		j.Records = j.Records[n-JournalMax:]
+	}
+}
+
+// addRedo — в список повтора; шаги — в прямом порядке.
+func (j *journalData) addRedo(steps []step) {
+	if len(steps) == 0 {
+		return
+	}
+	j.Redo = append(j.Redo, record{Steps: steps, Time: time.Now()})
+	if n := len(j.Redo); n > JournalMax {
+		j.Redo = j.Redo[n-JournalMax:]
+	}
+}
+
+// reversed — шаги в обратном порядке.
+func reversed(s []step) []step {
+	out := make([]step, len(s))
+	for i := range s {
+		out[len(s)-1-i] = s[i]
+	}
+	return out
 }
 
 // sweepTrash — стереть из корзины насовсем всё, на что журнал не
@@ -146,6 +177,7 @@ func journalUndo(base string) ([]step, error) {
 		s := last.Steps[len(last.Steps)-1]
 		if err := undoStep(base, s); err != nil {
 			if len(done) > 0 {
+				j.addRedo(reversed(done))
 				j.save(base)
 			}
 			return done, fmt.Errorf("cannot undo: %w", err)
@@ -154,10 +186,67 @@ func journalUndo(base string) ([]step, error) {
 		last.Steps = last.Steps[:len(last.Steps)-1]
 	}
 	j.Records = j.Records[:len(j.Records)-1]
+	j.addRedo(reversed(done))
 	if err := j.save(base); err != nil {
 		return done, err
 	}
 	return done, sweepTrash(base, j)
+}
+
+var errNothingToRedo = errors.New("nothing to redo")
+
+// journalRedo — вернуть последнее отменённое: шаги — снова, по порядку;
+// запись — опять в журнале (её можно снова отменить). Не вышло — то, что
+// успело, в журнале, остальное ждёт в списке повтора.
+func journalRedo(base string) ([]step, error) {
+	j, err := loadJournal(base)
+	if err != nil {
+		return nil, err
+	}
+	if len(j.Redo) == 0 {
+		return nil, errNothingToRedo
+	}
+	last := &j.Redo[len(j.Redo)-1]
+	var done []step
+	var failed error
+	for len(last.Steps) > 0 {
+		s, err := redoStep(base, last.Steps[0])
+		if err != nil {
+			failed = fmt.Errorf("cannot redo: %w", err)
+			break
+		}
+		done = append(done, s)
+		last.Steps = last.Steps[1:]
+	}
+	if len(last.Steps) == 0 {
+		j.Redo = j.Redo[:len(j.Redo)-1]
+	}
+	if len(done) > 0 {
+		j.add(record{Steps: done, Time: time.Now()})
+	}
+	if err := j.save(base); err != nil {
+		return done, err
+	}
+	if err := sweepTrash(base, j); err != nil && failed == nil {
+		failed = err
+	}
+	return done, failed
+}
+
+// redoStep — выполнить шаг снова; ответ — шаг, каким он вышел (в корзине
+// новое имя).
+func redoStep(base string, s step) (step, error) {
+	switch s.Op {
+	case opCreate:
+		return s, createIn(base, s.To, s.Dir)
+	case opMove:
+		return s, moveIn(base, s.From, s.To)
+	case opTrash:
+		name, err := trashItem(base, s.From)
+		s.Trash = name
+		return s, err
+	}
+	return s, fmt.Errorf("unknown step %q", s.Op)
 }
 
 // undoStep — отменить шаг. Созданное удаляется, только пока оно пустое

@@ -124,19 +124,13 @@ func (m model) setSort(key string, rev bool) (model, tea.Cmd) {
 	return m, m.save()
 }
 
-// sortRows — меню сортировки на месте дерева: буква и имя, подсвеченный
-// пункт — с фоном.
-func (m model) sortRows(st theme.Styles, w int) []string {
-	rows := make([]string, 0, len(sortItems))
+// sortBox — меню сортировки окном, как в map: текущий ключ — ●.
+func (m model) sortBox(st theme.Styles) []string {
+	items := make([]winItem, len(sortItems))
 	for i, it := range sortItems {
-		text := ansi.Truncate(it.letter+" "+it.name, max(w-2, 1), "…")
-		if i == m.tree.sel {
-			rows = append(rows, "  "+st.Highlight(theme.Inactive).Render(text+strings.Repeat(" ", max(w-2-ansi.StringWidth(text), 0))))
-			continue
-		}
-		rows = append(rows, "  "+st.Row.Render(text))
+		items[i] = winItem{key: it.letter, name: it.name, on: it.key == m.set.TreeSort}
 	}
-	return rows
+	return winBox(st, "sort", items, m.tree.sel)
 }
 
 // sortHints — подсказки при открытом меню сортировки.

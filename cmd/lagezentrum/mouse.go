@@ -136,6 +136,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		m.set.TreeW = dragTreeW(ms.X, m.width)
 		return m, nil
 	}
+	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
+		return m.treeDrag(ms.X, ms.Y), nil
+	}
 	if m.pressed { // выделение; за краем текста — у края
 		l := m.layout()
 		m.toNvimMouse("left", "drag", ms, ms.Y-1, ms.X-l.editX)
@@ -153,6 +156,9 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 // release — кнопку отпустили: выделение кончилось или новая ширина
 // дерева запоминается.
 func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
+	if m.tree.press != "" {
+		return m.treeDrop() // tree.go
+	}
 	if m.pressed {
 		m.pressed = false
 		l := m.layout()

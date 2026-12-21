@@ -45,6 +45,7 @@ type model struct {
 	setup    setupForm   // экран первого входа (setup.go)
 	logoPics *theme.Pics // картинка логотипа у терминала (logo.go)
 	sortPics *theme.Pics // стрелки сортировки у терминала (sort.go)
+	chevPics *theme.Pics // уголки папок у терминала (tree.go)
 	bgKnown  bool        // цвет фона известен (или ждать его больше нечего): можно слать логотип
 	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — словом)
 	now      time.Time   // время последнего тика: мигание каретки
@@ -67,7 +68,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID)}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), chevPics: theme.NewPics(ChevPicID)}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -129,7 +130,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics())
+	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics(), m.syncChevPics())
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
@@ -151,6 +152,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.RawMsg:
 		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)
 		m.sortPics.Delivered(msg) // стрелки сортировки (sort.go)
+		m.chevPics.Delivered(msg) // уголки папок (tree.go)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -179,6 +181,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.blink(time.Time(msg))
 	case treeReadMsg:
 		return m.treeRead(msg), nil // tree.go
+	case treeOpMsg:
+		return m.opDone(msg) // treeops.go
 	case treeSavedMsg:
 		if msg.err != nil {
 			m.err = "tree: " + msg.err.Error()
@@ -299,6 +303,10 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.menu {
 		return m.menuKey(k)
 	}
+	if treeKeys[k] && m.focus == focusEditor && m.layout().tree && m.tree.kids != nil {
+		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
+		return m.treeKey(msg)
+	}
 	switch k {
 	case "alt+left":
 		m.moveFocus(-1)
@@ -322,7 +330,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if m.focus == focusEditor {
 			return m.toNvim(msg)
 		}
-		return m.treeKey(k)
+		return m.treeKey(msg)
 	}
 	return m, nil
 }
@@ -344,8 +352,15 @@ func (m model) hints() []theme.KeyHint {
 		if m.tree.menu {
 			return m.sortHints()
 		}
+		if h, ok := m.opsHints(); ok {
+			return h
+		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
-			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+s", Do: "sort"})
+			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
+			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "alt+x", Do: "delete"},
+			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
+			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
+			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
 	}
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})

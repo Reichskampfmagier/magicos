@@ -105,3 +105,51 @@ func (m model) menuLine(st theme.Styles, it panelItem, on bool, note string, sel
 		bg.Foreground(st.Color(state)).Render(theme.Glyph(state)+" ") + bg.Foreground(name).Render(it.name) +
 		bg.Foreground(st.Gray[0]).Render(note)
 }
+
+// winItem — пункт окна-меню: буква, имя, включён (●) или нет (○). Пункт-
+// действие (plain) — без глифа: состояния у него нет.
+type winItem struct {
+	key, name string
+	on        bool
+	plain     bool
+}
+
+// winBox — меню окном в рамке с заголовком, как в map:
+//
+//	┌─ sort ──────┐
+//	│ › n ● name  │
+//	└─────────────┘
+func winBox(st theme.Styles, title string, items []winItem, sel int) []string {
+	lines := make([]string, len(items))
+	inner := lipgloss.Width(title) + 4
+	for i, it := range items {
+		lines[i] = winLine(st, it, i == sel)
+		inner = max(inner, lipgloss.Width(lines[i])+1)
+	}
+	if sel >= 0 && sel < len(lines) { // фон выбранного пункта — до рамки
+		lines[sel] += lipgloss.NewStyle().Background(st.Tint[theme.Inactive]).
+			Render(strings.Repeat(" ", inner-lipgloss.Width(lines[sel])))
+	}
+	top := st.Tabs([]theme.Tab{{Name: title}}, -1, inner)
+	return strings.Split(st.Panel(inner+2, top, lines, st.FrameLine(inner)), "\n")
+}
+
+// winLine — пункт окна-меню: курсор, буква, глиф, имя (как menuLine в map).
+func winLine(st theme.Styles, it winItem, sel bool) string {
+	var bg lipgloss.Style
+	mark, key, name := " ", st.Gray[2], st.Gray[1]
+	if sel {
+		bg = lipgloss.NewStyle().Background(st.Tint[theme.Inactive])
+		mark, key, name = theme.GlyphCursor, st.Gray[3], st.Gray[3]
+	}
+	state := theme.Inactive
+	if it.on {
+		state = theme.Active
+	}
+	glyph := bg.Foreground(st.Color(state)).Render(theme.Glyph(state) + " ")
+	if it.plain {
+		glyph = ""
+	}
+	return bg.Render(" ") + bg.Foreground(st.Gray[3]).Render(mark+" ") + bg.Foreground(key).Render(it.key+" ") +
+		glyph + bg.Foreground(name).Render(it.name)
+}
