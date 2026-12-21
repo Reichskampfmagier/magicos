@@ -255,7 +255,14 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 			save = m.save()
 		}
 	}
-	m.file, m.tabs, m.nums, m.tab = firstNote(path), nil, nil, 0 // вкладку файл получит, когда Neovim его откроет
+	// Вкладки прошлого запуска; Neovim открывает текущую, остальные — при
+	// переходе на них. Вкладок нет — первая заметка, вкладку она получит,
+	// когда Neovim её откроет.
+	m.tabs, m.nums, m.tab = loadTabs(path)
+	m.file = firstNote(path)
+	if len(m.tabs) > 0 {
+		m.file = m.tabs[m.tab]
+	}
 	m.tree = loadTree(path)
 	m.watch.Close()
 	m.watch = nil

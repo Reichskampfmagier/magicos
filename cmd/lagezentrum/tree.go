@@ -24,10 +24,10 @@ import (
 // как текст; прочие файлы — серые и в редакторе не открываются.
 //
 // Папки читаются в фоне (treeReadMsg): интерфейс не ждёт диска. Раскрытые
-// папки и место курсора хранятся в базе (TreeFile) — в них имена из базы,
+// папки, место курсора и вкладки хранятся в базе (TreeFile) — в них имена из базы,
 // поэтому не в настройках.
 
-// TreeFile — состояние дерева, от корня базы.
+// TreeFile — состояние дерева и вкладок, от корня базы.
 const TreeFile = MarkerDir + "/tree.json"
 
 // TreeJump — на сколько строк Ctrl+↑/↓ (как в ex).
@@ -90,10 +90,42 @@ type treeState struct {
 	drop    int    // над какой строкой её сейчас держат (-1 — ниже строк)
 }
 
-// treeSaved — то, что хранится в TreeFile.
+// treeSaved — то, что хранится в TreeFile: дерево и открытые вкладки
+// (без пустых; Tab — какая из них текущая).
 type treeSaved struct {
-	Open   []string `json:"open,omitempty"`
-	Cursor string   `json:"cursor,omitempty"`
+	Open   []string   `json:"open,omitempty"`
+	Cursor string     `json:"cursor,omitempty"`
+	Tabs   []savedTab `json:"tabs,omitempty"`
+	Tab    int        `json:"tab,omitempty"`
+}
+
+type savedTab struct {
+	File string `json:"file"`
+	Num  int    `json:"num"`
+}
+
+// loadTabs — вкладки прошлого запуска. Файлы, которых больше нет, и
+// записи с негодным номером пропускаются; номера — по возрастанию, как
+// были. Нет вкладок — nil.
+func loadTabs(base string) (tabs []string, nums []int, tab int) {
+	var s treeSaved
+	data, err := os.ReadFile(filepath.Join(base, TreeFile))
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return nil, nil, 0
+	}
+	for i, t := range s.Tabs {
+		if !clean(t.File) || t.Num < 1 || t.Num > 9 || (len(nums) > 0 && t.Num <= nums[len(nums)-1]) || slices.Contains(tabs, t.File) {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(base, t.File)); err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if i <= s.Tab {
+			tab = len(tabs) // текущая пропала — ближайшая левее
+		}
+		tabs, nums = append(tabs, t.File), append(nums, t.Num)
+	}
+	return tabs, nums, tab
 }
 
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
@@ -129,6 +161,15 @@ func (m model) saveTree() tea.Cmd {
 		s.Open = append(s.Open, p)
 	}
 	slices.Sort(s.Open)
+	for i, f := range m.tabs {
+		if f == "" {
+			continue // пустая вкладка живёт, пока выбрана
+		}
+		if i <= m.tab {
+			s.Tab = len(s.Tabs)
+		}
+		s.Tabs = append(s.Tabs, savedTab{f, m.nums[i]})
+	}
 	path := filepath.Join(m.base, TreeFile)
 	return func() tea.Msg {
 		data, err := json.Marshal(s)

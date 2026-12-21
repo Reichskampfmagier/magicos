@@ -288,3 +288,44 @@ func TestTabsFollowFiles(t *testing.T) {
 		t.Fatal("удалённый файл вернулся")
 	}
 }
+
+// Вкладки переживают перезапуск: номера и текущая — как были. Пустая
+// вкладка не запоминается, файл, которого больше нет, пропускается
+// (текущей становится ближайшая левее).
+func TestTabsRestore(t *testing.T) {
+	lv := newLive(t, "", 90, 14)
+	lv.m.ed.stop()
+	base := filepath.Join(t.TempDir(), "lagezentrum")
+	lv.m = lv.m.baseClosed()
+	lv.m.envBase = base
+	if err := createBase(base, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"а.md": "первая\n", "б.md": "вторая\n", "в.md": "третья\n"} {
+		os.WriteFile(filepath.Join(base, name), []byte(text), 0o600)
+	}
+	lv.update(baseCheckMsg{})
+	lv.pump("открыта", func(m model) bool { return m.open && screenHas("первая")(m) })
+	lv.typ(ctrlDigit('3'))
+	lv.m = lv.m.openFile("б.md")
+	lv.typ(ctrlDigit('5'))
+	lv.m = lv.m.openFile("в.md")
+	lv.pump("три вкладки", tabsAre("в.md", "а.md", "б.md", "в.md"))
+	lv.typ(ctrlDigit('7'))
+	lv.pump("пустая", tabsAre("", "а.md", "б.md", "в.md", ""))
+	if msg, _ := lv.m.saveTree()().(treeSavedMsg); msg.err != nil {
+		t.Fatal(msg.err)
+	}
+
+	lv.m.ed.stop()
+	lv.m = lv.m.baseClosed()
+	os.Remove(filepath.Join(base, "в.md"))
+	lv.update(baseCheckMsg{})
+	lv.pump("снова открыта", func(m model) bool { return m.open && screenHas("вторая")(m) })
+	lv.pump("вкладки вернулись", tabsAre("б.md", "а.md", "б.md"))
+	if !slices.Equal(lv.m.nums, []int{1, 3}) || lv.m.tab != 1 {
+		t.Fatalf("номера %v, текущая %d", lv.m.nums, lv.m.tab)
+	}
+	lv.typ(ctrlDigit('1'))
+	lv.pump("первая вкладка", func(m model) bool { return tabsAre("а.md", "а.md", "б.md")(m) && screenHas("первая")(m) })
+}

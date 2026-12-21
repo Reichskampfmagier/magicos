@@ -317,7 +317,8 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if tabsKey(k) && m.tree.field == nil && !m.tree.create && !m.tree.menu {
 		m.tree.confirm = ""
-		return m.tabKey(k) // tabs.go
+		m, cmd := m.tabKey(k) // tabs.go
+		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
 	if m.inConflict() && m.focus == focusEditor && !treeKeys[k] && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
