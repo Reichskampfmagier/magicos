@@ -165,10 +165,13 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 			pos = posText(m.pos[0], m.pos[1])
 		}
 	}
+	// Короткий режим добирается линией после подписи, а не пробелами в ней:
+	// отступы у всех подписей одинаковые, а позиция не прыгает.
+	fill := ""
 	if mode != "—" {
-		mode = fmt.Sprintf("%-*s", ModeW, mode) // соседние подписи не прыгают
+		fill = st.FrameLine(max(ModeW-ansi.StringWidth(mode), 0))
 	}
-	left = []string{item(file), item(mode), item(pos)}
+	left = []string{item(file), item(mode) + fill, item(pos)}
 	if msg, ok := m.msgInLine(st, left); ok {
 		return left, []string{msg}
 	}
@@ -228,9 +231,10 @@ func modeWord(mode string) string {
 	return "normal" // normal, operator и служебные (more, showmatch…)
 }
 
-// posText — строка и столбец курсора одной ширины, пока строк меньше
-// 10 000, а столбец меньше 1000: ширина не прыгает.
-func posText(line, col int) string { return fmt.Sprintf("%4d:%-3d", line, col) }
+// posText — строка и столбец курсора. Без пробелов для ровной ширины:
+// позиция — последняя подпись слева, после неё только линия, двигать
+// нечего.
+func posText(line, col int) string { return fmt.Sprintf("%d:%d", line, col) }
 
 // editorRows — редактор: l.h строк по l.editW знаков — экран Neovim.
 // Поверх — меню Alt+V или подсказки сеткой. Файла нет — серое «no file».

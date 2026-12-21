@@ -589,13 +589,11 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	}
 	s := st.List.File
 	switch {
-	case cursor && m.focus == focusTree:
-		s = st.List.Cursor
 	case cursor:
-		s = st.Highlight(theme.Inactive)
+		s = m.cursorStyle(st)
 	case m.tree.cut == r.path: // вырезано — подложка, как в ex
 		s = s.Background(st.MarkBg[theme.Seen])
-	case r.e.kind == kindOther:
+	case r.e.kind == kindOther && !r.e.dir: // папки — как заметки
 		s = st.Dim
 	}
 	mark := s.Render("  ")
@@ -605,16 +603,21 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	return s.Render(in) + mark + s.Render(name+pad) + chip
 }
 
+// cursorStyle — строка курсора: яркий текст на сером фоне (без инверсии),
+// с фокусом и без одинаково.
+func (m model) cursorStyle(st theme.Styles) lipgloss.Style {
+	return st.Highlight(theme.Inactive)
+}
+
 // ChevPicID — первый номер картинок уголков папок у терминала.
 const ChevPicID = 0x1A6200
 
 // chevKey — ключ картинки уголка: размер клетки, цвет, раскрыт ли.
 func (m model) chevKey(fg any, open bool) string { return fmt.Sprint("chev", m.cw, m.ch, fg, open) }
 
-// chevColors — цвета уголков: обычной строки и строки курсора (у дерева с
-// фокусом и без).
+// chevColors — цвета уголков: обычной строки и строки курсора.
 func (m model) chevColors() []lipgloss.Style {
-	return []lipgloss.Style{m.st.List.File, m.st.List.Cursor, m.st.Highlight(theme.Inactive)}
+	return []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st)}
 }
 
 // syncChevPics — передать терминалу картинки уголков (как стрелки

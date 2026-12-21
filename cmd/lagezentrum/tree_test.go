@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"magicos/internal/theme"
 )
 
 // treeBase — база для дерева:
@@ -404,4 +405,46 @@ func TestTreeMenuPlace(t *testing.T) {
 	if _, y := top(m); y != 4 {
 		t.Errorf("у открытого файла (четвёртая строка): y %d", y)
 	}
+}
+
+// Папка — той же яркости, что заметка; курсор — тусклым фоном без
+// инверсии, одинаково с фокусом и без.
+func TestTreeLineStyle(t *testing.T) {
+	m := treeModel(t, treeBase(t))
+	st := m.st
+	row := func(name string) treeRow {
+		for _, r := range m.tree.rows {
+			if r.e.name == name {
+				return r
+			}
+		}
+		t.Fatalf("нет строки %q", name)
+		return treeRow{}
+	}
+	if d, f := m.treeLine(st, row("Папка"), 30, false), m.treeLine(st, row("Б.md"), 30, false); !strings.HasPrefix(ansi.Strip(d), " ") ||
+		lineFg(d, "Папка") != lineFg(f, "Б") {
+		t.Errorf("папка не как заметка:\n%q\n%q", d, f)
+	}
+	m.focus = focusTree
+	on := m.treeLine(st, row("Б.md"), 30, true)
+	m.focus = focusEditor
+	off := m.treeLine(st, row("Б.md"), 30, true)
+	bg := ansi.Style{}.BackgroundColor(st.Tint[theme.Inactive]).String()
+	bg = bg[2 : len(bg)-1] // параметры SGR без ESC[ и m
+	if !strings.Contains(on, bg) || strings.Contains(on, "7m") || on != off {
+		t.Errorf("курсор:\nв фокусе %q\nбез %q", on, off)
+	}
+}
+
+// lineFg — escape-последовательность прямо перед текстом s в строке.
+func lineFg(line, s string) string {
+	i := strings.Index(line, s)
+	if i < 0 {
+		return ""
+	}
+	j := strings.LastIndex(line[:i], "\x1b[")
+	if j < 0 {
+		return ""
+	}
+	return line[j:i]
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +269,36 @@ func TestSetupDefault(t *testing.T) {
 		if !isDir(filepath.Join(d, dir)) {
 			t.Errorf("нет папки шаблона %s", dir)
 		}
+	}
+	// Дерево сразу показывает корневые папки шаблона.
+	m = m.treeRead(readTree(m.base, "")().(treeReadMsg))
+	if got := treeText(m); len(got) < len(TemplateDirs) {
+		t.Errorf("дерево после создания: %q", got)
+	} else {
+		for _, dir := range TemplateDirs {
+			if !slices.ContainsFunc(got, func(r string) bool { return strings.TrimSpace(ansi.Strip(r)) == "› "+dir }) {
+				t.Errorf("в дереве нет %s: %q", dir, got)
+			}
+		}
+	}
+	stopEd(m)
+}
+
+// Шаблон blank — пустая база: только служебная папка, дерево — «empty».
+func TestSetupBlank(t *testing.T) {
+	fresh(t)
+	m := setupModel(t, settings{})
+	m = keys(t, m, enterKey, downKey, enterKey, downKey, enterKey)
+	d := defaultBase()
+	if !m.open || m.base != d {
+		t.Fatalf("не создана: open=%v err=%q", m.open, m.setup.err)
+	}
+	if ls, _ := os.ReadDir(d); len(ls) != 1 || ls[0].Name() != MarkerDir {
+		t.Errorf("в пустой базе: %v", ls)
+	}
+	m = m.treeRead(readTree(m.base, "")().(treeReadMsg))
+	if got := treeText(m); len(got) == 0 || strings.TrimSpace(got[0]) != "empty" {
+		t.Errorf("дерево пустой базы: %q", got)
 	}
 	stopEd(m)
 }
