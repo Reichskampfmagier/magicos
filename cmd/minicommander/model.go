@@ -106,13 +106,14 @@ type model struct {
 	view []entry // то, что видно: отфильтровано + отсортировано (навигация по нему)
 
 	// Буфер обмена (этап 3): Ctrl+C/X кладёт файлы, Ctrl+V вставляет.
-	bufCount       int          // файлов в буфере (0 — пусто); метка внизу окна
-	bufCut         bool         // буфер — вырезанное (перемещение при вставке)
-	pendingCollide []string     // источники, ждущие решения о совпадении имён
-	pendingCut     bool         // эта вставка — вырезанная
-	pendingDone    []pastedFile // уже вставленное этой вставкой (до решения о совпадениях)
-	pendingDir     string       // папка этой вставки (куда нажали Ctrl+V)
-	pendingSrcs    []string     // всё, что было в буфере этой вставки
+	bufCount       int             // файлов в буфере (0 — пусто); метка внизу окна
+	bufCut         bool            // буфер — вырезанное (перемещение при вставке)
+	bufPaths       map[string]bool // что в буфере (полные пути): фон строк — зелёный у копии, красный у вырезанного
+	pendingCollide []string        // источники, ждущие решения о совпадении имён
+	pendingCut     bool            // эта вставка — вырезанная
+	pendingDone    []pastedFile    // уже вставленное этой вставкой (до решения о совпадениях)
+	pendingDir     string          // папка этой вставки (куда нажали Ctrl+V)
+	pendingSrcs    []string        // всё, что было в буфере этой вставки
 
 	// Операции и отмена (этап 3).
 	jr          journal   // журнал операций для Ctrl+Z (только в памяти)
@@ -1198,7 +1199,21 @@ func (m *model) copyToBuffer(cut bool) {
 		m.err = err.Error()
 		return
 	}
-	m.bufCount, m.bufCut = len(paths), cut
+	m.setBuf(paths, cut)
+}
+
+// setBuf — что теперь в буфере: метка внизу и фон строк.
+func (m *model) setBuf(paths []string, cut bool) {
+	m.bufCount, m.bufCut = len(paths), cut && len(paths) > 0
+	m.bufPaths = make(map[string]bool, len(paths))
+	for _, p := range paths {
+		m.bufPaths[filepath.Clean(p)] = true
+	}
+}
+
+// inBuf — строка e текущей папки лежит в буфере.
+func (m model) inBuf(e entry) bool {
+	return m.bufPaths[filepath.Join(m.dir, e.name)]
 }
 
 // pasteBuffer — Ctrl+V: вставить буфер в текущую папку (в фоне). Копия
@@ -1229,7 +1244,7 @@ type pasteRes struct {
 	cut     bool         // вырезано
 	done    []pastedFile // вставлено
 	collide []string     // ждут решения о совпадении имён
-	left    int          // вырезанного осталось в буфере (решать нечего)
+	left    []string     // вырезанное, что осталось в буфере (решать нечего)
 	err     error        // первая ошибка
 }
 
@@ -1291,16 +1306,16 @@ func pasteFirst(dir string, prog progFn) pasteRes {
 // список, ошибка; есть совпадения — меню, иначе запись журнала.
 func (m *model) pasteApplied(dir string, r pasteRes) {
 	if r.empty {
-		m.bufCount, m.bufCut = 0, false
+		m.setBuf(nil, false)
 		return // вставлять нечего — не ошибка
 	}
 	if r.srcs == nil {
 		m.err = r.err.Error() // буфер не прочитался
 		return
 	}
-	m.bufCount, m.bufCut = len(r.srcs), r.cut
+	m.setBuf(r.srcs, r.cut)
 	if r.cut && len(r.collide) == 0 {
-		m.bufCount, m.bufCut = r.left, r.left > 0
+		m.setBuf(r.left, true)
 	}
 	m.reload()
 	if r.err != nil {
@@ -1319,7 +1334,7 @@ func (m *model) pasteApplied(dir string, r pasteRes) {
 // старом месте (не переехало: совпало и пропущено, ошибка). Не
 // изменилось — буфер не трогаем; переехало всё — буфер пуст. Ответ —
 // сколько осталось.
-func syncCut(srcs []string) (int, error) {
+func syncCut(srcs []string) ([]string, error) {
 	var left []string
 	for _, s := range srcs {
 		if exists(s) {
@@ -1328,11 +1343,11 @@ func syncCut(srcs []string) (int, error) {
 	}
 	switch {
 	case len(left) == len(srcs):
-		return len(left), nil
+		return left, nil
 	case len(left) == 0:
-		return 0, ClearBuffer()
+		return nil, ClearBuffer()
 	}
-	return len(left), CopyBuffer(left, true)
+	return left, CopyBuffer(left, true)
 }
 
 // errIntoItself — папку вставляют в неё саму или в её подпапку.
@@ -1438,16 +1453,16 @@ func (m *model) resolveCollide(dec string) {
 			}
 			done = append(done, pastedOf(src, dst, cut, oldName))
 		}
-		left := 0
+		var left []string
 		if cut {
-			n, err := syncCut(all)
-			left = n
+			l, err := syncCut(all)
+			left = l
 			note(err)
 		}
 		return func(m *model) {
 			m.pushPasted(done)
 			if cut {
-				m.bufCount, m.bufCut = left, left > 0
+				m.setBuf(left, true)
 			}
 			m.reload()
 			if fail != nil {
@@ -1470,7 +1485,7 @@ func (m *model) cancelCollide() {
 	m.runOp("paste", func(progFn) func(*model) {
 		left, err := syncCut(all)
 		return func(m *model) {
-			m.bufCount, m.bufCut = left, left > 0
+			m.setBuf(left, true)
 			if err != nil {
 				m.err = err.Error()
 			}

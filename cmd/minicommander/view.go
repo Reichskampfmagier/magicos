@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -373,9 +374,23 @@ func (m model) rowLine(st theme.Styles, w int, i int, cw colWidths) string {
 	pad := strings.Repeat(" ", max(w-len(in)-ansi.StringWidth(name+cols), 0))
 	file := st.List.File
 	dir := st.List.DirName // имя папки — синее
-	if selected {
-		bg := st.ListSelBg
-		glyph = st.List.SelectMark.Background(bg).Render(theme.GlyphSelect)
+	// Подложка строки: в буфере — цвет буфера (скопировано — зелёный,
+	// вырезано — красный, MarkBg), иначе выделение — серая.
+	// Выделение в буфере видно по глифу.
+	var bg color.Color
+	switch {
+	case m.inBuf(e) && m.bufCut:
+		bg = st.MarkBg[theme.Seen]
+	case m.inBuf(e):
+		bg = st.MarkBg[theme.Active]
+	case selected:
+		bg = st.ListSelBg
+	}
+	if bg != nil {
+		glyph = lipgloss.NewStyle().Background(bg).Render(indent)
+		if selected {
+			glyph = st.List.SelectMark.Background(bg).Render(theme.GlyphSelect)
+		}
 		file = file.Background(bg)
 		dir = dir.Background(bg)
 		colStyle = colStyle.Background(bg)

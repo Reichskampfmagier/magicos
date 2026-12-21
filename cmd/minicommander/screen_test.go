@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/theme"
 )
 
 // Управляющие знаки и битый UTF-8 — «?»; обычный текст (и кириллица) — как есть.
@@ -154,5 +158,32 @@ func TestNarrowTop(t *testing.T) {
 	line := ansi.Strip(m.topLine(m.st, 24))
 	if w := ansi.StringWidth(line); w > 24 || !strings.Contains(line, "/3") {
 		t.Fatalf("ширина %d: %q", w, line)
+	}
+}
+
+// bgCode — как фон цвета c выглядит в кадре.
+func bgCode(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+// Скопированное — зелёный фон строки, вырезанное — красный; после
+// вставки вырезанного в другую папку фон уходит.
+func TestBufferRowBg(t *testing.T) {
+	m, _ := fixture(t)
+	fakeClip(t)
+	green, red := bgCode(m.st.MarkBg[theme.Active]), bgCode(m.st.MarkBg[theme.Seen])
+	m = press(m, keyPress(tea.KeyDown), keyPress(' '), ctrl('c'), keyPress(tea.KeyDown)) // Zebra.txt, курсор ушёл
+	if v := viewAt(t, m, 80, 18); !strings.Contains(v, green) || strings.Contains(v, red) {
+		t.Fatalf("копия без зелёного фона:\n%q", v)
+	}
+	m = press(m, keyPress(tea.KeyUp), ctrl('x'), keyPress(tea.KeyDown))
+	if v := viewAt(t, m, 80, 18); !strings.Contains(v, red) || strings.Contains(v, green) {
+		t.Fatalf("вырезанное без красного фона:\n%q", v)
+	}
+	m = press(m, keyPress(tea.KeyUp), keyPress(tea.KeyUp), keyPress(tea.KeyRight), ctrl('v')) // в sub
+	m = press(m, keyPress(tea.KeyLeft))
+	if v := viewAt(t, m, 80, 18); strings.Contains(v, red) || strings.Contains(v, green) {
+		t.Fatalf("фон остался после вставки:\n%q", v)
 	}
 }

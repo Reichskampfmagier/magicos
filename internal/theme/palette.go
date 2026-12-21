@@ -40,6 +40,11 @@ const (
 	ButtonAmount   = 0.10
 	ButtonAmountOn = 0.20
 
+	// MarkAmount — подложка строки списка, отмеченной состоянием (файл в
+	// буфере: скопирован — зелёный, вырезан — красный). На глаз не тусклее
+	// серой подложки выделения (ListSelBg). Оттенок пробный.
+	MarkAmount = 0.22
+
 	// DimAmount — тёмный оттенок цвета (Shade): во что гаснет медленное
 	// мигание (SlowBlink).
 	DimAmount = 0.4
@@ -164,6 +169,9 @@ type Palette struct {
 	ButtonBg   [nStates]color.Color
 	ButtonBgOn [nStates]color.Color
 
+	// MarkBg — подложка отмеченной строки списка (MarkAmount). Индекс — State.
+	MarkBg [nStates]color.Color
+
 	// Night — фон времени сна на шкале суток: тёмно-фиолетовый
 	// (NightAmount фиолетового «занято» на фоне терминала).
 	Night color.Color
@@ -237,6 +245,7 @@ func NewPalette(bg color.Color) Palette {
 		p.Strong[st] = Mix(bg, c, TintAmountStrong)
 		p.ButtonBg[st] = Mix(bg, c, ButtonAmount)
 		p.ButtonBgOn[st] = Mix(bg, c, ButtonAmountOn)
+		p.MarkBg[st] = Mix(bg, c, MarkAmount)
 	}
 	return p
 }
