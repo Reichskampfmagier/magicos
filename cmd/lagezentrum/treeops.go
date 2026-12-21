@@ -512,7 +512,7 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	}
 	cmds := []tea.Cmd{readTree(m.base, dirs...), m.saveTree()}
 	if msg.open != "" && m.ed != nil && !m.nvimDown {
-		m.ed.lua(openLua, filepath.Join(m.base, msg.open))
+		m = m.openFile(msg.open) // в текущей вкладке (tabs.go)
 		m.focus = focusEditor
 	}
 	return m, tea.Batch(cmds...)

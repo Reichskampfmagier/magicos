@@ -429,7 +429,7 @@ func (m model) treeEnter(i int) (model, tea.Cmd) {
 	if !r.e.opens() || m.ed == nil || m.nvimDown {
 		return m, nil
 	}
-	m.ed.lua(openLua, filepath.Join(m.base, r.path))
+	m = m.openFile(r.path) // в текущей вкладке (tabs.go)
 	m.focus = focusEditor
 	return m, m.saveTree()
 }

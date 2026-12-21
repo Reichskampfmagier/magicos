@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -115,21 +114,11 @@ func (m model) borderBar(st theme.Styles) string {
 // topLine — нутро верхней линии: над деревом — его подпись (у дерева с
 // фокусом — тёмным по светлому, как в map), над редактором — вкладки.
 func (m model) topLine(st theme.Styles, l layout) string {
-	tabs := m.tabsLine(st, l.editW)
+	tabs, _ := m.tabsLine(st, l.editW) // tabs.go
 	if !l.tree {
 		return tabs
 	}
 	return m.treeTitle(st, l.treeW) + joint(st, "┬") + tabs
-}
-
-// tabsLine — вкладки открытых файлов в линии шириной w. Пока одна:
-// открытый файл (заметка — без «.md»); файла нет — прочерк.
-func (m model) tabsLine(st theme.Styles, w int) string {
-	name := "—"
-	if m.file != "" && m.scr != nil {
-		name = strings.TrimSuffix(filepath.Base(m.file), ".md")
-	}
-	return fillLine(st, st.Tabs([]theme.Tab{{Name: name}}, 0, w), w)
 }
 
 // bottomLine — нутро нижней линии: под деревом — линия, под редактором —

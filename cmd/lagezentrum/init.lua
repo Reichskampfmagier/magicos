@@ -72,11 +72,13 @@ end
 vim.api.nvim_create_autocmd({'CursorMoved', 'CursorMovedI', 'BufEnter'}, {callback = cursor})
 -- Какой файл сейчас открыт: полный путь, '' — без файла. Открыли
 -- командой (:e), переименовали (:saveas, :file), закрыли — Lagezentrum
--- узнаёт сам.
+-- узнаёт сам. С номером последнего запроса вкладок (lagezentrum_req,
+-- tabs.go): сообщение о старом запросе Lagezentrum узнаёт и не путает с
+-- новым.
 local function file()
 	local b = vim.api.nvim_get_current_buf()
 	local name = vim.bo[b].buftype == '' and vim.api.nvim_buf_get_name(b) or ''
-	vim.rpcnotify(0, 'lagezentrum', 'file', name)
+	vim.rpcnotify(0, 'lagezentrum', 'file', name, vim.g.lagezentrum_req or 0)
 end
 vim.api.nvim_create_autocmd({'BufEnter', 'BufFilePost'}, {callback = file})
 -- Выделение для замены набранным (select) интерфейс называет так же, как

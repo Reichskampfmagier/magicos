@@ -101,7 +101,9 @@ const (
 
 // closed — файл закрыт командой: вкладки больше нет.
 func (m model) closed(msg nvimClosedMsg) model {
-	if m.relFile(msg.file) == m.file {
+	rel := m.relFile(msg.file)
+	m = m.closedFile(rel) // tabs.go
+	if rel == m.file {
 		m.file, m.pos = "", [2]int{}
 		if m.scr != nil {
 			m.scr.clearMessages()
@@ -112,7 +114,10 @@ func (m model) closed(msg nvimClosedMsg) model {
 
 // nvimFileMsg — в Neovim открыт другой файл (:e, :saveas, закрытие):
 // полный путь, "" — без файла.
-type nvimFileMsg struct{ path string }
+type nvimFileMsg struct {
+	path string
+	req  int // номер запроса вкладок, после которого это случилось (tabs.go)
+}
 
 // relFile — путь файла для Lagezentrum: от корня базы; вне базы — полный.
 // База — ссылка (arkancrypt), а Neovim может назвать файл и через неё, и
@@ -135,8 +140,8 @@ func (m model) relFile(path string) string {
 
 // fileOpened — Neovim сообщил, какой файл открыт.
 func (m model) fileOpened(msg nvimFileMsg) model {
-	m.file = m.relFile(msg.path) // позицию Neovim сообщает сам (cursor)
-	return m
+	m.file = m.relFile(msg.path)      // позицию Neovim сообщает сам (cursor)
+	return m.tabFile(m.file, msg.req) // tabs.go
 }
 
 // exited — процесс Neovim завершился: запустить заново с теми же файлами.
@@ -145,6 +150,7 @@ func (m model) exited(msg nvimExitedMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.scr, m.pos, m.asked, m.pressed, m.argNext = nil, [2]int{}, [2]int{}, false, false
+	m.req = 0 // у нового Neovim номера запросов вкладок с нуля
 	now := time.Now()
 	recent := m.restarts[:0]
 	for _, t := range m.restarts {

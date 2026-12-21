@@ -52,6 +52,11 @@ func (m model) mouse(msg tea.Msg) (model, tea.Cmd) {
 
 // click — нажата кнопка мыши.
 func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
+	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW {
+		if mm, ok := m.tabClick(ms, ms.X-l.editX); ok { // tabs.go
+			return mm, nil
+		}
+	}
 	if ms.Button != tea.MouseLeft {
 		return m, nil
 	}

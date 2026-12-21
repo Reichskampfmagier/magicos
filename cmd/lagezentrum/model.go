@@ -54,6 +54,10 @@ type model struct {
 	cwd      string      // рабочая папка Neovim — вне архива
 	out      *sender     // куда шлёт сообщения новый Neovim
 	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
+	tabs     []string    // вкладки: файлы от корня базы, "" — пустая (tabs.go)
+	nums     []int       // постоянные номера вкладок 1…9, по возрастанию
+	tab      int         // текущая вкладка
+	req      int         // номер последнего запроса вкладок к Neovim (tabs.go)
 	tree     treeState   // дерево базы (tree.go)
 	watch    *treeWatch  // inotify: изменения в базе снаружи (watch.go); nil — без него
 	file     string      // открытый файл, от корня базы
@@ -306,6 +310,10 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.menu {
 		return m.menuKey(k)
 	}
+	if tabsKey(k) && m.tree.field == nil && !m.tree.create && !m.tree.menu {
+		m.tree.confirm = ""
+		return m.tabKey(k) // tabs.go
+	}
 	if treeKeys[k] && m.focus == focusEditor && m.layout().tree && m.tree.kids != nil {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
@@ -367,6 +375,12 @@ func (m model) hints() []theme.KeyHint {
 	}
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
+	}
+	if len(m.tabs) > 1 {
+		h = append(h, theme.KeyHint{Key: "ctrl+1…9", Do: "tab"})
+	}
+	if len(m.tabs) > 0 {
+		h = append(h, theme.KeyHint{Key: "ctrl+w", Do: "close"})
 	}
 	return append(h, theme.KeyHint{Key: "ctrl+i", Do: modeName(!m.set.Write)},
 		theme.KeyHint{Key: "alt+v", Do: "panels"}, theme.KeyHint{Key: "ctrl+q", Do: "quit"})
