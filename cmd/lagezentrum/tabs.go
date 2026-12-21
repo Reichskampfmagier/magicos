@@ -233,6 +233,37 @@ func (m model) closedFile(p string) model {
 	return m
 }
 
+// tabsFollow — файлы переехали (moves) или пропали (gone) после операции в
+// дереве: вкладка идёт за своим файлом (и за папкой, где он лежит), вкладка
+// пропавшего закрывается. Буферы Neovim уже переименованы и закрыты
+// (followLua); закрылась текущая — показать новую текущую.
+func (m model) tabsFollow(moves [][2]string, gone []string) model {
+	under := func(f, p string) bool { return f == p || strings.HasPrefix(f, p+"/") }
+	m.tabs = slices.Clone(m.tabs)
+	for i, f := range m.tabs {
+		for _, mv := range moves {
+			if f != "" && under(f, mv[0]) {
+				m.tabs[i] = mv[1] + f[len(mv[0]):]
+				break
+			}
+		}
+	}
+	closedCur := false
+	for i := len(m.tabs) - 1; i >= 0; i-- {
+		for _, p := range gone {
+			if m.tabs[i] != "" && under(m.tabs[i], p) {
+				closedCur = closedCur || i == m.curTab()
+				m = m.dropTab(i)
+				break
+			}
+		}
+	}
+	if closedCur && len(m.tabs) > 0 {
+		m = m.openTab(m.tab)
+	}
+	return m
+}
+
 // tabKey — сочетание вкладок.
 func (m model) tabKey(k string) (model, tea.Cmd) {
 	if k == "ctrl+w" {

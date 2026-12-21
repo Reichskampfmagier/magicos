@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -212,5 +213,78 @@ func TestTabsNarrow(t *testing.T) {
 	s, spans = m.tabsLine(m.st, w)
 	if spans[0].i != 0 || !strings.Contains(ansi.Strip(s), "¹") {
 		t.Fatalf("первая: %q", ansi.Strip(s))
+	}
+}
+
+// Вкладки идут за файлами: переименовали открытый файл (текущий и нет) —
+// вкладка с новым именем, правки пишутся в него; перенесли папку с
+// открытым файлом — вкладка следом; удалили открытый файл — его вкладка
+// закрылась, текущей стала соседняя; отменили удаление — файл на месте.
+func TestTabsFollowFiles(t *testing.T) {
+	lv := newLive(t, "n-текст\n", 100, 14)
+	b := lv.m.base
+	os.MkdirAll(filepath.Join(b, MarkerDir), 0o700)
+	os.MkdirAll(filepath.Join(b, "Папка"), 0o700)
+	os.WriteFile(filepath.Join(b, "а.md"), []byte("а-текст\n"), 0o600)
+	os.WriteFile(filepath.Join(b, "Папка", "б.md"), []byte("б-текст\n"), 0o600)
+	lv.m.tree = loadTree(b)
+	lv.update(readTree(b, "")())
+	lv.pump("первая вкладка", tabsAre("n.md", "n.md"))
+	lv.typ(ctrlDigit('2'))
+	lv.m = lv.m.openFile("а.md")
+	lv.typ(ctrlDigit('3'))
+	lv.m = lv.m.openFile("Папка/б.md")
+	lv.pump("три вкладки", tabsAre("Папка/б.md", "n.md", "а.md", "Папка/б.md"))
+	// Переименовать не текущий (а) — вкладка 2 с новым именем, текущая та же.
+	rename := func(at, name string) {
+		t.Helper()
+		lv.m.focus = focusTree
+		lv.m.tree.cur = at
+		lv.typ(ctrlN, clearKey)
+		lv.typ(txt(name)...)
+		lv.typ(enterKey)
+	}
+	rename("а.md", "ая")
+	lv.pump("а переименована", func(m model) bool {
+		return tabsAre("Папка/б.md", "n.md", "ая.md", "Папка/б.md")(m) && m.tab == 2
+	})
+	// Переименовать текущий (n) с правкой — правка в новом файле.
+	lv.typ(ctrlDigit('1'))
+	lv.pump("n", func(m model) bool { return m.file == "n.md" })
+	lv.typ(ctrlI)
+	lv.typ(txt("правка ")...)
+	rename("n.md", "эн")
+	lv.pump("n переименована", func(m model) bool {
+		return tabsAre("эн.md", "эн.md", "ая.md", "Папка/б.md")(m) && m.tab == 0
+	})
+	lv.m.focus = focusEditor
+	lv.typ(txt("ещё ")...)
+	lv.pump("правка в эн", func(m model) bool {
+		data, _ := os.ReadFile(filepath.Join(b, "эн.md"))
+		return string(data) == "правка ещё n-текст\n"
+	})
+	if has(t, filepath.Join(b, "n.md")) {
+		t.Fatal("старое имя вернулось")
+	}
+	// Перенести папку с открытым файлом — вкладка следом.
+	rename("Папка", "Другая")
+	lv.pump("папка переименована", tabsAre("эн.md", "эн.md", "ая.md", "Другая/б.md"))
+	lv.typ(ctrlDigit('3'))
+	lv.pump("б по новому пути", func(m model) bool { return m.file == "Другая/б.md" && screenHas("б-текст")(m) })
+	// Удалить текущий — вкладка закрыта, текущая — соседняя слева (крайняя).
+	lv.m.focus = focusTree
+	lv.m.tree.cur = "Другая/б.md"
+	lv.typ(altX, enterKey)
+	lv.pump("б удалена", func(m model) bool {
+		return tabsAre("ая.md", "эн.md", "ая.md")(m) && m.tab == 1 && screenHas("а-текст")(m)
+	})
+	// Удалить не текущий — его вкладка закрыта, текущая та же.
+	lv.m.focus = focusTree
+	lv.m.tree.cur = "эн.md"
+	lv.typ(altX, enterKey)
+	lv.pump("эн удалена", func(m model) bool { return tabsAre("ая.md", "ая.md")(m) && slices.Equal(m.nums, []int{2}) })
+	lv.wait(AutosaveDelay + 300*time.Millisecond)
+	if has(t, filepath.Join(b, "эн.md")) || has(t, filepath.Join(b, "Другая", "б.md")) {
+		t.Fatal("удалённый файл вернулся")
 	}
 }

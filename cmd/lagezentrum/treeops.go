@@ -52,9 +52,11 @@ var createItems = []sortItem{{"n", "note", "note"}, {"f", "folder", "folder"}}
 // treeOpMsg — операция выполнена.
 type treeOpMsg struct {
 	err    error
-	cursor string // курсор — сюда ("" — не трогать)
-	open   string // открыть в редакторе (от корня базы)
-	expand string // раскрыть папку
+	cursor string      // курсор — сюда ("" — не трогать)
+	open   string      // открыть в редакторе (от корня базы)
+	expand string      // раскрыть папку
+	moves  [][2]string // что переехало (от корня базы): вкладки идут следом
+	gone   []string    // что пропало: вкладки закрываются
 }
 
 // opsKey — клавиши операций; ok — клавиша была для них.
@@ -378,15 +380,19 @@ type opFunc func(base string) (treeOpMsg, []step, [][2]string, []string)
 // runOp — выполнить операцию в фоне. С Neovim — в его очереди: сначала
 // сохранить правки, после — переименовать и закрыть буферы.
 func (m model) runOp(op opFunc) tea.Cmd {
-	base, ed := m.base, m.ed
+	base, ed, req := m.base, m.ed, m.req
 	if base == "" {
 		return nil
 	}
 	do := func(v *nvim.Nvim) treeOpMsg {
 		if v != nil {
-			v.ExecLua("lagezentrum_save()", nil)
+			// Пока идёт операция, сообщения Neovim о файлах вкладки не
+			// трогают (номер запроса -1, tabFile): вкладки обновит opDone.
+			v.ExecLua("vim.g.lagezentrum_req = -1; lagezentrum_save()", nil)
+			defer v.ExecLua(fmt.Sprintf("vim.g.lagezentrum_req = %d", req), nil)
 		}
 		r, steps, moves, gone := op(base)
+		r.moves, r.gone = moves, gone
 		if r.err == nil && steps != nil {
 			if err := journalPush(base, steps...); err != nil {
 				r.err = fmt.Errorf("journal: %w", err)
@@ -466,6 +472,10 @@ for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		local done = false
 		for _, p in ipairs(gone) do
 			if not done and under(n, p) then
+				if b == vim.api.nvim_get_current_buf() then -- вместо него — пустой, а не чужой файл
+					vim.cmd('enew')
+					vim.bo.bufhidden = 'wipe'
+				end
 				vim.api.nvim_buf_delete(b, {force = true})
 				done = true
 			end
@@ -483,7 +493,11 @@ for _, b in ipairs(vim.api.nvim_list_bufs()) do
 			end
 		end
 	end
-end`
+end
+-- Пока буфер перечитывается, Neovim на миг считает текущим его и сообщает
+-- о нём (BufEnter) — какой файл открыт на самом деле, сказать ещё раз.
+local cur = vim.api.nvim_get_current_buf()
+vim.rpcnotify(0, 'lagezentrum', 'file', vim.bo[cur].buftype == '' and vim.api.nvim_buf_get_name(cur) or '', -1)`
 
 // opDone — операция выполнена: ошибка — словом; дерево перечитывается,
 // курсор — на новое место; новая заметка открывается в редакторе.
@@ -496,6 +510,7 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	} else {
 		m.err = ""
 	}
+	m = m.tabsFollow(msg.moves, msg.gone) // tabs.go
 	t := &m.tree
 	if msg.expand != "" {
 		t.open[msg.expand] = true
