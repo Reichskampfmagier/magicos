@@ -122,15 +122,34 @@ local function fail(msg)
 end
 
 -- own — буферы, чей файл Neovim сейчас заменил сам: проверка времени
--- файла (checktime) молчит и запоминает новое время. Чужие изменения —
--- как без Lagezentrum: без правок файл перечитывается, с правками — вопрос.
+-- файла (checktime) молчит и запоминает новое время. Чужие изменения: файл,
+-- который здесь не правили, перечитывается сам. Есть несохранённые правки
+-- или правки здесь уже записаны в файл (lagezentrum_wrote) — конфликт:
+-- чужая программа могла открыть файл раньше и записать поверх нашей
+-- версии, не видя её (nano в соседнем окне). Конфликт: Neovim ничего не
+-- делает, буфер помечается (lagezentrum_conflict: автосохранение его не
+-- пишет, иначе затёрло бы чужую версию), Lagezentrum показывает «changed
+-- on disk» и меню reload · keep mine (lagezentrum_resolve). Файл удалили
+-- снаружи — буфер как был: удаление — забота дерева.
+-- Проверка — раз в секунду (checktime: время и размер открытых файлов).
+-- autoread выключен: с ним Neovim перечитывает файл без несохранённых
+-- правок сам, не спрашивая FileChangedShell (проверено), и записанные
+-- здесь правки молча пропадали бы.
+vim.o.autoread = false
 local own = {}
 vim.api.nvim_create_autocmd('FileChangedShell', {callback = function(ev)
-	if own[ev.buf] then
+	local reason = vim.v.fcs_reason
+	if own[ev.buf] or reason == 'deleted' then
 		vim.v.fcs_choice = ''
 		return
 	end
-	vim.v.fcs_choice = vim.bo[ev.buf].modified and 'ask' or 'reload'
+	if not vim.bo[ev.buf].modified and not vim.b[ev.buf].lagezentrum_wrote then
+		vim.v.fcs_choice = 'reload'
+		return
+	end
+	vim.v.fcs_choice = ''
+	vim.b[ev.buf].lagezentrum_conflict = true
+	vim.rpcnotify(0, 'lagezentrum', 'conflict', vim.api.nvim_buf_get_name(ev.buf))
 end})
 
 -- replace — записать буфер buf целиком в file: временный файл рядом,
@@ -165,6 +184,7 @@ local function replace(buf, file, bang)
 	end
 	if mine then
 		vim.bo[buf].modified = false
+		vim.b[buf].lagezentrum_wrote = true
 		own[buf] = true
 		pcall(vim.cmd, 'checktime ' .. buf)
 		own[buf] = nil
@@ -191,9 +211,11 @@ local function guard(cmd)
 		end)
 	end
 end
-vim.api.nvim_create_autocmd('BufWriteCmd', {callback = guard(nil)})
-vim.api.nvim_create_autocmd('FileWriteCmd', {callback = guard("keepalt noautocmd '[,']write%s %s")})
-vim.api.nvim_create_autocmd('FileAppendCmd', {callback = guard("keepalt noautocmd '[,']write%s >> %s")})
+-- nested: проверка времени файла после записи (replace) зовёт
+-- FileChangedShell и изнутри :w, иначе без autoread Neovim спросил бы сам.
+vim.api.nvim_create_autocmd('BufWriteCmd', {nested = true, callback = guard(nil)})
+vim.api.nvim_create_autocmd('FileWriteCmd', {nested = true, callback = guard("keepalt noautocmd '[,']write%s %s")})
+vim.api.nvim_create_autocmd('FileAppendCmd', {nested = true, callback = guard("keepalt noautocmd '[,']write%s >> %s")})
 
 -- Автосохранение: после паузы в наборе (autosave мс), при уходе из
 -- буфера, по просьбе Lagezentrum (lagezentrum_save: уход фокуса, смена
@@ -208,8 +230,13 @@ function _G.lagezentrum_save()
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		local bo = vim.bo[b]
 		local name = vim.api.nvim_buf_get_name(b)
-		if vim.api.nvim_buf_is_loaded(b) and bo.modified and bo.buftype == '' and name ~= '' then
-			if not lagezentrum_inside(name) then
+		if vim.api.nvim_buf_is_loaded(b) and bo.modified and bo.buftype == '' and name ~= '' and not vim.b[b].lagezentrum_conflict then
+			-- Сначала проверить файл: изменили снаружи, пока шла правка, —
+			-- конфликт, а не запись поверх чужой версии.
+			if not vim.b[b].lagezentrum_conflict then pcall(vim.cmd, 'silent! checktime ' .. b) end
+			if vim.b[b].lagezentrum_conflict then
+				-- конфликт: ждёт reload · keep mine
+			elseif not lagezentrum_inside(name) then
 				fail('write outside base')
 			else
 				vim.api.nvim_buf_call(b, function()
@@ -219,12 +246,42 @@ function _G.lagezentrum_save()
 		end
 	end
 end
+-- lagezentrum_resolve — конфликт файла path решён: reload — взять версию с
+-- диска, иначе — записать свою поверх.
+function _G.lagezentrum_resolve(path, reload)
+	local want = vim.fn.resolve(path)
+	for _, b in ipairs(vim.api.nvim_list_bufs()) do
+		local name = vim.api.nvim_buf_get_name(b)
+		if name ~= '' and vim.fn.resolve(name) == want then
+			vim.b[b].lagezentrum_conflict = nil
+			vim.api.nvim_buf_call(b, function()
+				if reload then
+					vim.b[b].lagezentrum_wrote = nil -- текст снова тот, что на диске
+					local line = vim.fn.line('.')
+					vim.cmd('silent! edit!')
+					-- Курсор (и место ввода для gi) — в начало той же строки: на
+					-- старом месте в байтах он мог оказаться посреди буквы новой
+					-- версии, и ввод разрезал бы её (проверено).
+					line = math.min(line, vim.api.nvim_buf_line_count(b))
+					vim.api.nvim_win_set_cursor(0, {line, 0})
+					pcall(vim.api.nvim_buf_set_mark, b, '^', line, 0, {})
+				elseif open() then
+					replace(b, name, true)
+				end
+			end)
+		end
+	end
+end
+local check = uv.new_timer()
+check:start(1000, 1000, vim.schedule_wrap(function()
+	if open() then pcall(vim.cmd, 'silent! checktime') end
+end))
 local pause = uv.new_timer()
 vim.api.nvim_create_autocmd({'TextChanged', 'TextChangedI', 'TextChangedP'}, {callback = function()
 	pause:stop()
 	pause:start(autosave, 0, vim.schedule_wrap(lagezentrum_save))
 end})
-vim.api.nvim_create_autocmd({'BufLeave', 'FocusLost', 'VimLeavePre'}, {callback = function()
+vim.api.nvim_create_autocmd({'BufLeave', 'FocusLost', 'VimLeavePre'}, {nested = true, callback = function()
 	lagezentrum_save()
 end})
 

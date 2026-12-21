@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -204,8 +205,8 @@ func (m model) closeTab(i int) model {
 	}
 	wasCur := i == m.curTab()
 	file := m.tabs[i]
-	m = m.dropTab(i)
-	next := "" // что показать вместо закрытого файла, "" — пустой буфер
+	m = m.dropTab(i).forget(file) // закрыли — своя версия записана (closeTabLua)
+	next := ""                    // что показать вместо закрытого файла, "" — пустой буфер
 	if wasCur && len(m.tabs) > 0 && m.tabs[m.tab] != "" {
 		next = m.fullPath(m.tabs[m.tab])
 	}
@@ -245,6 +246,21 @@ func (m model) tabsFollow(moves [][2]string, gone []string) model {
 			if f != "" && under(f, mv[0]) {
 				m.tabs[i] = mv[1] + f[len(mv[0]):]
 				break
+			}
+		}
+	}
+	for p := range m.conflicts {
+		for _, mv := range moves {
+			if under(p, mv[0]) {
+				m = m.forget(p)
+				m.conflicts = maps.Clone(m.conflicts)
+				m.conflicts[mv[1]+p[len(mv[0]):]] = true
+				break
+			}
+		}
+		for _, g := range gone {
+			if under(p, g) {
+				m = m.forget(p)
 			}
 		}
 	}
@@ -338,6 +354,9 @@ func (m model) tabsLine(st theme.Styles, w int) (string, []tabSpan) {
 	tab := func(i, room int) theme.Tab {
 		t := theme.Tab{Name: ansi.Truncate(tabName(m.tabs[i]), room, "…")}
 		t.Key = theme.Superscript(m.nums[i])
+		if m.conflicts[m.tabs[i]] {
+			t.State = theme.Paused // changed on disk (conflict.go)
+		}
 		return t
 	}
 	// width — ширина вкладок from..to с именами не длиннее room: «─» перед

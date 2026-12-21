@@ -58,16 +58,19 @@ type model struct {
 	nums     []int       // постоянные номера вкладок 1…9, по возрастанию
 	tab      int         // текущая вкладка
 	req      int         // номер последнего запроса вкладок к Neovim (tabs.go)
-	tree     treeState   // дерево базы (tree.go)
-	watch    *treeWatch  // inotify: изменения в базе снаружи (watch.go); nil — без него
-	file     string      // открытый файл, от корня базы
-	scr      *screen     // экран Neovim (screen.go); nil — ещё не нарисован
-	nvimDown bool        // Neovim не запустился или завершился
-	pos      [2]int      // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
-	asked    [2]int      // размер сетки, который у Neovim уже попросили
-	restarts []time.Time // когда Neovim перезапускали (quit.go)
-	pressed  bool        // левую кнопку нажали в тексте: движение — выделение в Neovim
-	argNext  bool        // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
+
+	conflicts   map[string]bool // файлы с правками, изменённые снаружи (conflict.go)
+	conflictSel int             // пункт меню конфликта
+	tree        treeState       // дерево базы (tree.go)
+	watch       *treeWatch      // inotify: изменения в базе снаружи (watch.go); nil — без него
+	file        string          // открытый файл, от корня базы
+	scr         *screen         // экран Neovim (screen.go); nil — ещё не нарисован
+	nvimDown    bool            // Neovim не запустился или завершился
+	pos         [2]int          // курсор в тексте: строка и столбец в знаках, с 1; 0 — неизвестно
+	asked       [2]int          // размер сетки, который у Neovim уже попросили
+	restarts    []time.Time     // когда Neovim перезапускали (quit.go)
+	pressed     bool            // левую кнопку нажали в тексте: движение — выделение в Neovim
+	argNext     bool            // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
@@ -222,6 +225,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 	case nvimExitedMsg:
 		return m.exited(msg) // quit.go
+	case nvimConflictMsg:
+		return m.conflict(msg), nil // conflict.go
 	case nvimFileMsg:
 		return m.fileOpened(msg), nil // quit.go
 	case nvimClosedMsg:
@@ -314,6 +319,9 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		m.tree.confirm = ""
 		return m.tabKey(k) // tabs.go
 	}
+	if m.inConflict() && m.focus == focusEditor && !treeKeys[k] && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
+	}
 	if treeKeys[k] && m.focus == focusEditor && m.layout().tree && m.tree.kids != nil {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
 		return m.treeKey(msg)
@@ -359,6 +367,9 @@ func (m model) hints() []theme.KeyHint {
 		return m.menuHints()
 	}
 	var h []theme.KeyHint
+	if m.inConflict() && m.focus == focusEditor {
+		h = conflictHints()
+	}
 	if m.focus == focusTree && m.layout().tree {
 		if m.tree.menu {
 			return m.sortHints()

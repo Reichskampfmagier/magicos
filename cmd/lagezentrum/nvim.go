@@ -185,6 +185,9 @@ func (e *editor) notify(args ...any) {
 	if len(args) == 3 && args[0] == "file" {
 		e.send(nvimFileMsg{toStr(args[1]), toInt(args[2])})
 	}
+	if len(args) == 2 && args[0] == "conflict" {
+		e.send(nvimConflictMsg{toStr(args[1])})
+	}
 	if len(args) == 2 && args[0] == "closed" {
 		e.send(nvimClosedMsg{toStr(args[1])})
 	}

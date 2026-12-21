@@ -167,6 +167,9 @@ func (m model) statusItems(st theme.Styles) (left, right []string) {
 	if m.err != "" {
 		right = []string{" " + st.Error.Render(theme.GlyphError+" "+m.err) + " "}
 	}
+	if m.inConflict() {
+		right = append(right, " "+st.Chip(theme.Paused, "changed on disk")+" ")
+	}
 	return left, right
 }
 
@@ -245,6 +248,9 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		left, _ := m.statusItems(st)
 		_, inLine := m.msgInLine(st, left)
 		rows = m.cmdOverlays(st, l, rows, inLine)
+	}
+	if m.inConflict() && !m.help {
+		rows = overlay(rows, m.conflictBox(st), 1, 0, l.editW) // conflict.go
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)
