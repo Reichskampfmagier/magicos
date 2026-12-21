@@ -44,6 +44,7 @@ type model struct {
 	arkanOK  bool        // папка базы в архиве доступна (архив открыт)
 	setup    setupForm   // экран первого входа (setup.go)
 	logoPics *theme.Pics // картинка логотипа у терминала (logo.go)
+	sortPics *theme.Pics // стрелки сортировки у терминала (sort.go)
 	bgKnown  bool        // цвет фона известен (или ждать его больше нечего): можно слать логотип
 	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — словом)
 	now      time.Time   // время последнего тика: мигание каретки
@@ -66,7 +67,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID)}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID)}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -128,7 +129,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, m.syncLogo())
+	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics())
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
@@ -149,6 +150,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 
 	case tea.RawMsg:
 		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)
+		m.sortPics.Delivered(msg) // стрелки сортировки (sort.go)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -339,8 +341,11 @@ func (m model) hints() []theme.KeyHint {
 	}
 	var h []theme.KeyHint
 	if m.focus == focusTree && m.layout().tree {
+		if m.tree.menu {
+			return m.sortHints()
+		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
-			theme.KeyHint{Key: "enter", Do: "open"})
+			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+s", Do: "sort"})
 	}
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})

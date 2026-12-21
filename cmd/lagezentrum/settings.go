@@ -23,6 +23,11 @@ type settings struct {
 	HideTree bool `json:"hideTree,omitempty"`  // дерево спрятано (меню Alt+V)
 	Write    bool `json:"write,omitempty"`     // режим write; false — read (Ctrl+I, appmode.go)
 
+	// Сортировка дерева (Ctrl+S, sort.go): ключ ("" — по имени) и обратный
+	// ли порядок (Shift) — относительно порядка ключа по умолчанию.
+	TreeSort string `json:"treeSort,omitempty"`
+	TreeRev  bool   `json:"treeReverse,omitempty"`
+
 	// Где база (экран первого входа, setup.go): StoreArkan — в архиве
 	// arkancrypt, StoreFolder — в папке Folder (полный путь); "" — базу
 	// ещё не создавали.

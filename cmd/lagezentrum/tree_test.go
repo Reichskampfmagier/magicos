@@ -257,3 +257,95 @@ func TestTreeOpen(t *testing.T) {
 		t.Fatalf("серый файл открылся: %q", lv.m.file)
 	}
 }
+
+// Сортировка: Ctrl+S — меню на месте дерева; буква выбирает и закрывает
+// меню, с Shift — обратно; папки всегда сверху; курсор на своём файле;
+// выбор — в настройках; в верхней линии — ключ и стрелка.
+func TestTreeSort(t *testing.T) {
+	b := filepath.Join(t.TempDir(), "база")
+	os.MkdirAll(filepath.Join(b, MarkerDir), 0o700)
+	os.MkdirAll(filepath.Join(b, "я-папка"), 0o700)
+	now := time.Now()
+	for i, f := range []struct {
+		name string
+		size int
+	}{{"б.md", 300}, {"а.md", 10}, {"в.md", 2000}} {
+		p := filepath.Join(b, f.name)
+		os.WriteFile(p, make([]byte, f.size), 0o600)
+		ts := now.Add(time.Duration(i) * time.Hour) // б старше всех, в новее
+		os.Chtimes(p, ts, ts)
+	}
+	m := treeModel(t, b)
+	m = drive(t, m, downKey) // а
+	ctrlS := tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+	m = drive(t, m, ctrlS)
+	if !m.tree.menu || !slices.Equal(treeText(m), []string{"  n name", "  s size", "  c created", "  m modified"}) {
+		t.Fatalf("меню:\n%q", treeText(m))
+	}
+	order := func(want ...string) {
+		t.Helper()
+		if got := treeText(m); !slices.Equal(got, want) {
+			t.Fatalf("порядок %q, ждали %q", got, want)
+		}
+	}
+	m = drive(t, m, tea.KeyPressMsg{Code: 's', Text: "s"})
+	order(" я-папка/", " в", " б", " а") // размер: больше — выше
+	if m.tree.menu || m.tree.cur != "а.md" || m.set.TreeSort != "size" {
+		t.Fatalf("после выбора: меню %v, курсор %q, %q", m.tree.menu, m.tree.cur, m.set.TreeSort)
+	}
+	if top := ansi.Strip(m.treeTitle(m.st, m.layout().treeW)); !strings.Contains(top, "size ⇓") {
+		t.Errorf("верхняя линия: %q", top)
+	}
+	m = drive(t, m, ctrlS)
+	m = drive(t, m, tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
+	order(" я-папка/", " а", " б", " в")
+	m = drive(t, m, ctrlS)
+	m = drive(t, m, tea.KeyPressMsg{Code: 'm', Text: "m"})
+	order(" я-папка/", " в", " а", " б") // изменён: новее — выше
+	m = drive(t, m, ctrlS)
+	m = drive(t, m, downKey)
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.tree.menu || m.set.TreeSort != "mtime" {
+		t.Fatal("Esc выбрал")
+	}
+	m = drive(t, m, ctrlS)
+	m = drive(t, m, enterKey) // подсвечен первый — имя
+	order(" я-папка/", " а", " б", " в")
+	if m.set.TreeSort != "" || m.set.TreeRev {
+		t.Errorf("по имени: %+v", m.set)
+	}
+	// Русская раскладка: «ы» — S.
+	m = drive(t, m, ctrlS)
+	m = drive(t, m, tea.KeyPressMsg{Code: 'ы', Text: "ы", BaseCode: 's'})
+	if m.set.TreeSort != "size" {
+		t.Errorf("ы: %q", m.set.TreeSort)
+	}
+}
+
+// Стрелка сортировки — картинкой, когда она у терминала; до цвета фона
+// не уходит; линия над деревом той же ширины, что и со знаком.
+func TestSortArrowPicture(t *testing.T) {
+	m := sized(settings{}, 80, 14)
+	m.cw, m.ch = 10, 20
+	if m.syncSortPics() != nil {
+		t.Fatal("стрелки ушли до цвета фона")
+	}
+	m.bgKnown = true
+	cmd := m.syncSortPics()
+	if cmd == nil {
+		t.Fatal("стрелки не уходят")
+	}
+	m.sortPics.Delivered(cmd().(tea.RawMsg)) // обе стрелки — одним выводом
+	w := m.layout().treeW
+	line := m.treeTitle(m.st, w)
+	if !strings.Contains(line, "\U0010EEEE") || strings.Contains(line, "⇑") {
+		t.Fatalf("не картинкой: %q", ansi.Strip(line))
+	}
+	if got := ansi.StringWidth(line); got != w {
+		t.Fatalf("ширина %d, ждали %d", got, w)
+	}
+	m.set.TreeRev = true
+	if m.treeTitle(m.st, w) == line {
+		t.Error("стрелка не сменилась")
+	}
+}

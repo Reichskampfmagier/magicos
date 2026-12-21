@@ -50,8 +50,8 @@ func main() {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: settings: "+err.Error()))
 			}
 		}
-		fmt.Print(fm.logoPics.Forget())       // картинки логотипа больше не нужны терминалу
-		if cmd := fm.saveTree(); cmd != nil { // раскрытые папки и курсор — в базу
+		fmt.Print(fm.logoPics.Forget(), fm.sortPics.Forget()) // картинки больше не нужны терминалу
+		if cmd := fm.saveTree(); cmd != nil {                 // раскрытые папки и курсор — в базу
 			if msg, _ := cmd().(treeSavedMsg); msg.err != nil {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: tree: "+msg.err.Error()))
 			}

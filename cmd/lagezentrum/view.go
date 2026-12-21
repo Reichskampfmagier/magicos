@@ -119,7 +119,7 @@ func (m model) topLine(st theme.Styles, l layout) string {
 	if !l.tree {
 		return tabs
 	}
-	return title(st, "files", m.focus == focusTree, l.treeW) + joint(st, "┬") + tabs
+	return m.treeTitle(st, l.treeW) + joint(st, "┬") + tabs
 }
 
 // tabsLine — вкладки открытых файлов в линии шириной w. Пока одна:

@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/sys/unix"
 
 	"magicos/internal/theme"
 )
@@ -42,11 +43,14 @@ const (
 	kindText              // .brht — журнал, пока как обычный текст
 )
 
-// entry — строка папки.
+// entry — строка папки. size у папки — -1: папки не обходим ради цифры.
 type entry struct {
-	name string
-	dir  bool
-	kind kind
+	name  string
+	dir   bool
+	kind  kind
+	size  int64
+	mtime time.Time
+	btime time.Time // создан; нуль — файловая система не знает
 }
 
 // opens — открывается в редакторе.
@@ -70,6 +74,8 @@ type treeState struct {
 	rows  []treeRow
 	click time.Time // последний клик: двойной клик (DoubleClick)
 	crow  string    // по какой строке
+	menu  bool      // меню сортировки (Ctrl+S, sort.go) открыто
+	sel   int       // подсвеченный пункт меню
 }
 
 // treeSaved — то, что хранится в TreeFile.
@@ -165,6 +171,7 @@ func readDir(dir string) ([]entry, error) {
 				e.dir = true
 			}
 		}
+		statEntry(filepath.Join(dir, name), &e) // ошибка stat не убирает строку
 		if !e.dir {
 			switch lower := strings.ToLower(name); {
 			case strings.HasSuffix(lower, ".md"):
@@ -175,19 +182,23 @@ func readDir(dir string) ([]entry, error) {
 		}
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b entry) int {
-		if a.dir != b.dir {
-			if a.dir {
-				return -1
-			}
-			return 1
-		}
-		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
-			return c
-		}
-		return strings.Compare(a.name, b.name)
-	})
 	return out, nil
+}
+
+// statEntry — размер и даты (у ссылки — её собственные, как в ex).
+func statEntry(path string, e *entry) {
+	e.size = -1
+	var st unix.Statx_t
+	if unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MTIME|unix.STATX_BTIME|unix.STATX_SIZE, &st) != nil {
+		return
+	}
+	if !e.dir {
+		e.size = int64(st.Size)
+	}
+	e.mtime = time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec))
+	if st.Mask&unix.STATX_BTIME != 0 {
+		e.btime = time.Unix(st.Btime.Sec, int64(st.Btime.Nsec))
+	}
 }
 
 // treeRead — папки прочитаны: в дерево. Исчезнувшая папка больше не
@@ -197,6 +208,7 @@ func (m model) treeRead(msg treeReadMsg) model {
 		return m // старый ответ: базу закрыли или сменили
 	}
 	for d, list := range msg.kids {
+		sortEntries(list, m.set.TreeSort, m.sortAsc())
 		m.tree.kids[d] = list
 		delete(m.tree.errs, d)
 	}
@@ -268,11 +280,16 @@ func (t *treeState) scroll(h int) {
 func (m model) treeKey(k string) (model, tea.Cmd) {
 	t := &m.tree
 	i, h := t.index(), m.layout().h
-	if i < 0 {
+	if i < 0 && !t.menu && k != "ctrl+s" {
 		return m, nil
+	}
+	if t.menu {
+		return m.sortKey(k) // sort.go
 	}
 	var cmd tea.Cmd
 	switch k {
+	case "ctrl+s":
+		t.menu, t.sel = true, 0
 	case "up":
 		t.moveTo(i - 1)
 	case "down":
@@ -365,7 +382,7 @@ func (m model) inTree(x, y int) bool {
 
 // treeAt — строка дерева под мышью; ok — мышь над строкой.
 func (m model) treeAt(x, y int) (i int, ok bool) {
-	if !m.inTree(x, y) {
+	if !m.inTree(x, y) || m.tree.menu {
 		return 0, false
 	}
 	i = m.tree.top + y - 1
@@ -408,6 +425,8 @@ func (m model) treeRows(st theme.Styles, l layout) []string {
 	}
 	t := &m.tree
 	switch {
+	case t.menu:
+		return fitRows(m.sortRows(st, l.treeW), l.treeW, l.h)
 	case t.errs[""] != "":
 		return fitRows([]string{" " + st.Error.Render(ansi.Truncate(safeName(t.errs[""]), l.treeW-1, "…"))}, l.treeW, l.h)
 	case t.kids[""] == nil:
