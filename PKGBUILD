@@ -3,7 +3,7 @@
 pkgname=magicos
 pkgver=r57.f8fe488
 pkgrel=1
-pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt'
+pkgdesc='MagicOS utilities on top of Arch Linux: login screen, clock, mnt, wifi, powermenu, layouttool, intrusive, map, launch, clip, volume, screenspy, superfetch, defapp, ex, arkancrypt, lagezentrum'
 arch=('x86_64')
 license=('unknown' 'CC-BY-4.0') # MagicOS — ещё не выбрана; база стран DB-IP (её качает geoip-update) — CC BY 4.0
 depends=(
@@ -28,6 +28,7 @@ depends=(
 	'cliphist'                                                    # clip: история буфера обмена
 	'libnotify' 'xdg-user-dirs' 'glib2'                           # screenspy: уведомления, папки XDG, корзина (gio trash)
 	'dmidecode'                                                     # superfetch: планки памяти (R — только с root, через pkexec)
+	'neovim>=0.13.0'                                              # lagezentrum: встроенный редактор (версия — из репозиториев Arch, на ней проверено)
 	'yay'                                                         # помощник AUR: yay-bin из репозитория MagicOS (собранный из AUR yay тоже подходит)
 )
 optdepends=('networkmanager: everything except Wi-Fi and WireGuard VPN (wired, bridges, other VPNs)')
@@ -45,7 +46,7 @@ build() {
 	# Как велят правила Arch для Go: PIE, без путей сборки, модули — только как в go.sum.
 	export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
 	export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
-	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt; do
+	for c in greeter clock clockd mnt wifi wifi-pass vpn-conf geoip-update powermenu power-conf layouttool intrusive map launch clip volume screenspy superfetch superfetch-helper defapp aliastool minicommander arkancrypt lagezentrum; do
 		go build -o "$srcdir/bin/$c" "./cmd/$c"
 	done
 }
@@ -67,6 +68,8 @@ package() {
 	install -Dm755 "$srcdir/bin/aliastool" "$pkgdir/usr/bin/aliastool" # алиасы шелла: блок-маркер в rc-файле
 	install -Dm755 "$srcdir/bin/minicommander" "$pkgdir/usr/bin/minicommander" # строчный проводник ex
 	install -Dm755 "$srcdir/bin/arkancrypt" "$pkgdir/usr/bin/arkancrypt" # зашифрованный архив: LUKS2 в файле через udisks2
+	install -Dm755 "$srcdir/bin/lagezentrum" "$pkgdir/usr/bin/lagezentrum" # база знаний в архиве: окно открывает лаунчер (lagezentrum.desktop)
+	ln -s lagezentrum "$pkgdir/usr/bin/lage" # короткая команда запуска
 	install -Dm644 dist/bash/ex.bash "$pkgdir/usr/share/magicos/ex.bash" # функция ex (строчный проводник)
 	install -Dm644 dist/bash/shellrc "$pkgdir/usr/share/magicos/shellrc" # оболочка MagicOS: подключает aliastool --ensure
 	install -Dm755 "$srcdir/bin/wifi" "$pkgdir/usr/bin/wifi"
@@ -119,7 +122,7 @@ package() {
 	install -Dm755 "$srcdir/bin/launch" "$pkgdir/usr/bin/launch"
 	# История буфера обмена (win+v): службы magicos-clipboard (запись, cliphist) и magicos-clip (окно меню) и правило sway — ниже, со всеми.
 	install -Dm755 "$srcdir/bin/clip" "$pkgdir/usr/bin/clip"
-	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume, superfetch) — обычные .desktop-файлы: их видят лаунчер и другие меню.
+	# Полноэкранные утилиты MagicOS (map, clock, powermenu, wifi, volume, superfetch, lagezentrum) — обычные .desktop-файлы: их видят лаунчер и другие меню.
 	install -Dm644 -t "$pkgdir/usr/share/applications" dist/applications/*.desktop
 
 	# Помощник wifi: читает пароль из /var/lib/iwd, запускается только
