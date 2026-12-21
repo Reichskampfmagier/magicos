@@ -232,14 +232,6 @@ func modeWord(mode string) string {
 // 10 000, а столбец меньше 1000: ширина не прыгает.
 func posText(line, col int) string { return fmt.Sprintf("%4d:%-3d", line, col) }
 
-// treeRows — дерево: l.h строк по l.treeW знаков. Пока заглушка — прочерк.
-func (m model) treeRows(st theme.Styles, l layout) []string {
-	if !l.tree {
-		return nil
-	}
-	return fitRows([]string{" " + st.Row.Render("—")}, l.treeW, l.h)
-}
-
 // editorRows — редактор: l.h строк по l.editW знаков — экран Neovim.
 // Поверх — меню Alt+V или подсказки сеткой. Файла нет — серое «no file».
 func (m model) editorRows(st theme.Styles, l layout) []string {

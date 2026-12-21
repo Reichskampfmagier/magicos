@@ -52,6 +52,7 @@ type model struct {
 	cwd      string      // рабочая папка Neovim — вне архива
 	out      *sender     // куда шлёт сообщения новый Neovim
 	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
+	tree     treeState   // дерево базы (tree.go)
 	file     string      // открытый файл, от корня базы
 	scr      *screen     // экран Neovim (screen.go); nil — ещё не нарисован
 	nvimDown bool        // Neovim не запустился или завершился
@@ -144,6 +145,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 
 	case tea.BlurMsg:
 		m.ed.save() // окно терминала потеряло фокус — автосохранение
+		return m, m.saveTree()
 
 	case tea.RawMsg:
 		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)
@@ -173,6 +175,12 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.baseCheck()
 	case blinkMsg:
 		return m.blink(time.Time(msg))
+	case treeReadMsg:
+		return m.treeRead(msg), nil // tree.go
+	case treeSavedMsg:
+		if msg.err != nil {
+			m.err = "tree: " + msg.err.Error()
+		}
 	case foundMsg:
 		return m.foundDone() // setup.go
 
@@ -312,6 +320,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if m.focus == focusEditor {
 			return m.toNvim(msg)
 		}
+		return m.treeKey(k)
 	}
 	return m, nil
 }
@@ -329,6 +338,10 @@ func (m model) hints() []theme.KeyHint {
 		return m.menuHints()
 	}
 	var h []theme.KeyHint
+	if m.focus == focusTree && m.layout().tree {
+		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
+			theme.KeyHint{Key: "enter", Do: "open"})
+	}
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})
 	}

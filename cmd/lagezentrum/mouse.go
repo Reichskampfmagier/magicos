@@ -62,6 +62,9 @@ func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
 	if f, ok := m.panelAt(ms.X, ms.Y); ok {
 		m.focus, m.hover = f, f
 	}
+	if i, ok := m.treeAt(ms.X, ms.Y); ok {
+		return m.treeClick(i) // tree.go
+	}
 	if row, col, ok := m.gridAt(ms.X, ms.Y); ok {
 		m.pressed = true
 		m.toNvimMouse("left", "press", ms, row, col)
@@ -103,8 +106,14 @@ func (m model) toNvimMouse(button, action string, ms tea.Mouse, row, col int) {
 	}
 }
 
-// wheel — колесо над текстом прокручивает его.
+// wheel — колесо над текстом прокручивает его, над деревом — листает дерево.
 func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
+	if m.inTree(ms.X, ms.Y) {
+		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
+			m = m.treeWheel(ms.Button == tea.MouseWheelUp)
+		}
+		return m, nil
+	}
 	row, col, ok := m.gridAt(ms.X, ms.Y)
 	if !ok {
 		return m, nil

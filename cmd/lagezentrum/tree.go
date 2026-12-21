@@ -1,0 +1,483 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/theme"
+)
+
+// Дерево базы слева. Обычные папки базы; скрытые (с точкой в начале), а
+// с ними .lagezentrum/, не показываются. Папки — как в ex: синие, с «/»
+// в конце; заметка .md — без расширения; .brht — журнал, пока открывается
+// как текст; прочие файлы — серые и в редакторе не открываются.
+//
+// Папки читаются в фоне (treeReadMsg): интерфейс не ждёт диска. Раскрытые
+// папки и место курсора хранятся в базе (TreeFile) — в них имена из базы,
+// поэтому не в настройках.
+
+// TreeFile — состояние дерева, от корня базы.
+const TreeFile = MarkerDir + "/tree.json"
+
+// TreeJump — на сколько строк Ctrl+↑/↓ (как в ex).
+const TreeJump = 5
+
+// DoubleClick — сколько может пройти между кликами двойного клика.
+const DoubleClick = 400 * time.Millisecond
+
+// kind — что за файл.
+type kind int
+
+const (
+	kindOther kind = iota // серый, не открывается
+	kindNote              // .md
+	kindText              // .brht — журнал, пока как обычный текст
+)
+
+// entry — строка папки.
+type entry struct {
+	name string
+	dir  bool
+	kind kind
+}
+
+// opens — открывается в редакторе.
+func (e entry) opens() bool { return !e.dir && e.kind != kindOther }
+
+// treeRow — видимая строка дерева: путь от корня базы и глубина.
+type treeRow struct {
+	path  string
+	depth int
+	e     entry
+}
+
+// treeState — дерево. Карты общие у копий модели: меняет их только
+// Update.
+type treeState struct {
+	kids  map[string][]entry // папка (от корня, "" — корень) → прочитанное
+	errs  map[string]string  // папка → ошибка чтения
+	open  map[string]bool    // раскрытые папки
+	cur   string             // путь под курсором; строки нет (ещё не прочитана) — курсор у ближайшего родителя
+	top   int                // первая видимая строка
+	rows  []treeRow
+	click time.Time // последний клик: двойной клик (DoubleClick)
+	crow  string    // по какой строке
+}
+
+// treeSaved — то, что хранится в TreeFile.
+type treeSaved struct {
+	Open   []string `json:"open,omitempty"`
+	Cursor string   `json:"cursor,omitempty"`
+}
+
+// loadTree — состояние дерева из базы. Нет файла или он битый — всё
+// свёрнуто, курсор сверху.
+func loadTree(base string) treeState {
+	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}}
+	var s treeSaved
+	if data, err := os.ReadFile(filepath.Join(base, TreeFile)); err == nil && json.Unmarshal(data, &s) == nil {
+		for _, p := range s.Open {
+			if clean(p) {
+				t.open[p] = true
+			}
+		}
+		if clean(s.Cursor) {
+			t.cur = s.Cursor
+		}
+	}
+	return t
+}
+
+// clean — путь от корня базы, который не выходит за неё.
+func clean(p string) bool {
+	return p != "" && !filepath.IsAbs(p) && filepath.Clean(p) == p && p != ".." && !strings.HasPrefix(p, "../")
+}
+
+// saveTree — записать состояние дерева в базу (в фоне).
+func (m model) saveTree() tea.Cmd {
+	if !m.open || m.base == "" || m.tree.open == nil {
+		return nil
+	}
+	s := treeSaved{Cursor: m.tree.cur}
+	for p := range m.tree.open {
+		s.Open = append(s.Open, p)
+	}
+	slices.Sort(s.Open)
+	path := filepath.Join(m.base, TreeFile)
+	return func() tea.Msg {
+		data, err := json.Marshal(s)
+		if err == nil {
+			err = writeFileMode(path, data, 0o600)
+		}
+		return treeSavedMsg{err}
+	}
+}
+
+type treeSavedMsg struct{ err error }
+
+// treeReadMsg — папки прочитаны.
+type treeReadMsg struct {
+	base string
+	kids map[string][]entry
+	errs map[string]string
+}
+
+// readTree — прочитать папки dirs базы (в фоне).
+func readTree(base string, dirs ...string) tea.Cmd {
+	return func() tea.Msg {
+		msg := treeReadMsg{base: base, kids: map[string][]entry{}, errs: map[string]string{}}
+		for _, d := range dirs {
+			list, err := readDir(filepath.Join(base, d))
+			if err != nil {
+				msg.errs[d] = err.Error()
+				continue
+			}
+			msg.kids[d] = list
+		}
+		return msg
+	}
+}
+
+// readDir — видимое в папке: без скрытых, папки сверху, по имени.
+// Ссылка на папку — папка.
+func readDir(dir string) ([]entry, error) {
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entry, 0, len(list))
+	for _, d := range list {
+		name := d.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		e := entry{name: name, dir: d.IsDir()}
+		if d.Type()&os.ModeSymlink != 0 {
+			if st, err := os.Stat(filepath.Join(dir, name)); err == nil && st.IsDir() {
+				e.dir = true
+			}
+		}
+		if !e.dir {
+			switch lower := strings.ToLower(name); {
+			case strings.HasSuffix(lower, ".md"):
+				e.kind = kindNote
+			case strings.HasSuffix(lower, ".brht"):
+				e.kind = kindText
+			}
+		}
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b entry) int {
+		if a.dir != b.dir {
+			if a.dir {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	return out, nil
+}
+
+// treeRead — папки прочитаны: в дерево. Исчезнувшая папка больше не
+// раскрыта.
+func (m model) treeRead(msg treeReadMsg) model {
+	if !m.open || msg.base != m.base || m.tree.kids == nil {
+		return m // старый ответ: базу закрыли или сменили
+	}
+	for d, list := range msg.kids {
+		m.tree.kids[d] = list
+		delete(m.tree.errs, d)
+	}
+	for d, err := range msg.errs {
+		delete(m.tree.kids, d)
+		if d == "" {
+			m.tree.errs[d] = err
+		} else {
+			delete(m.tree.open, d)
+		}
+	}
+	m.tree.build()
+	return m
+}
+
+// build — видимые строки: корень и раскрытые папки.
+func (t *treeState) build() {
+	t.rows = t.rows[:0]
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		for _, e := range t.kids[dir] {
+			p := filepath.Join(dir, e.name)
+			t.rows = append(t.rows, treeRow{path: p, depth: depth, e: e})
+			if e.dir && t.open[p] {
+				walk(p, depth+1)
+			}
+		}
+	}
+	walk("", 0)
+}
+
+// index — строка курсора: его путь или ближайший видимый родитель; -1 —
+// строк нет.
+func (t *treeState) index() int {
+	if len(t.rows) == 0 {
+		return -1
+	}
+	for p := t.cur; p != "" && p != "."; p = filepath.Dir(p) {
+		for i, r := range t.rows {
+			if r.path == p {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// moveTo — курсор на строку i (в пределах).
+func (t *treeState) moveTo(i int) {
+	if len(t.rows) == 0 {
+		return
+	}
+	t.cur = t.rows[max(min(i, len(t.rows)-1), 0)].path
+}
+
+// scroll — первая видимая строка такая, чтобы курсор был виден.
+func (t *treeState) scroll(h int) {
+	i := t.index()
+	if i < t.top {
+		t.top = i
+	}
+	if i >= t.top+h {
+		t.top = i - h + 1
+	}
+	t.top = max(min(t.top, len(t.rows)-h), 0)
+}
+
+// treeKey — клавиша дерева.
+func (m model) treeKey(k string) (model, tea.Cmd) {
+	t := &m.tree
+	i, h := t.index(), m.layout().h
+	if i < 0 {
+		return m, nil
+	}
+	var cmd tea.Cmd
+	switch k {
+	case "up":
+		t.moveTo(i - 1)
+	case "down":
+		t.moveTo(i + 1)
+	case "ctrl+up":
+		t.moveTo(i - TreeJump)
+	case "ctrl+down":
+		t.moveTo(i + TreeJump)
+	case "shift+up", "home":
+		t.moveTo(0)
+	case "shift+down", "end":
+		t.moveTo(len(t.rows) - 1)
+	case "pgup":
+		t.moveTo(i - h)
+	case "pgdown":
+		t.moveTo(i + h)
+	case "left": // раскрытая — свернуть, иначе — к родителю
+		r := t.rows[i]
+		if r.e.dir && t.open[r.path] {
+			return m.fold(r.path, false)
+		}
+		if p := filepath.Dir(r.path); p != "." {
+			t.cur = p
+		}
+	case "right": // свёрнутая — раскрыть, раскрытая — к первому внутри
+		r := t.rows[i]
+		if !r.e.dir {
+			break
+		}
+		if !t.open[r.path] {
+			return m.fold(r.path, true)
+		}
+		if i+1 < len(t.rows) && t.rows[i+1].depth > r.depth {
+			t.moveTo(i + 1)
+		}
+	case "enter":
+		return m.treeEnter(i)
+	}
+	t.scroll(h)
+	return m, cmd
+}
+
+// fold — раскрыть или свернуть папку p. Раскрытая перечитывается.
+func (m model) fold(p string, open bool) (model, tea.Cmd) {
+	t := &m.tree
+	if open {
+		t.open[p] = true
+	} else {
+		delete(t.open, p)
+	}
+	t.cur = p
+	t.build()
+	t.scroll(m.layout().h)
+	cmd := m.saveTree()
+	if open {
+		cmd = tea.Batch(cmd, readTree(m.base, p))
+	}
+	return m, cmd
+}
+
+// treeEnter — Enter или двойной клик на строке i: папку раскрыть или
+// свернуть, файл открыть в редакторе и перевести туда фокус.
+func (m model) treeEnter(i int) (model, tea.Cmd) {
+	r := m.tree.rows[i]
+	m.tree.cur = r.path
+	if r.e.dir {
+		return m.fold(r.path, !m.tree.open[r.path])
+	}
+	if !r.e.opens() || m.ed == nil || m.nvimDown {
+		return m, nil
+	}
+	m.ed.lua(openLua, filepath.Join(m.base, r.path))
+	m.focus = focusEditor
+	return m, m.saveTree()
+}
+
+// openLua — открыть файл. Ошибка — сообщением Neovim (в нижней линии),
+// а не исключением.
+const openLua = `
+local ok, err = pcall(vim.cmd.edit, vim.fn.fnameescape(...))
+if not ok then
+	vim.api.nvim_echo({{tostring(err):gsub('^Vim%(%a+%):', ''), 'ErrorMsg'}}, true, {})
+end`
+
+// inTree — мышь над деревом (внутри рамки).
+func (m model) inTree(x, y int) bool {
+	l := m.layout()
+	return l.tree && !m.menu && !m.help && x >= 1 && x <= l.treeW && y >= 1 && y <= l.h
+}
+
+// treeAt — строка дерева под мышью; ok — мышь над строкой.
+func (m model) treeAt(x, y int) (i int, ok bool) {
+	if !m.inTree(x, y) {
+		return 0, false
+	}
+	i = m.tree.top + y - 1
+	return i, i < len(m.tree.rows)
+}
+
+// treeClick — клик по дереву: выбрать строку, второй клик по ней —
+// открыть (как Enter).
+func (m model) treeClick(i int) (model, tea.Cmd) {
+	t := &m.tree
+	now := time.Now()
+	p := t.rows[i].path
+	if t.crow == p && now.Sub(t.click) <= DoubleClick {
+		t.click = time.Time{} // третий клик — снова первый
+		return m.treeEnter(i)
+	}
+	t.click, t.crow, t.cur = now, p, p
+	return m, nil
+}
+
+// treeWheel — колесо над деревом листает его; курсор остаётся в видимом.
+func (m model) treeWheel(up bool) model {
+	t := &m.tree
+	h := m.layout().h
+	if up {
+		t.top = max(t.top-3, 0)
+	} else {
+		t.top = max(min(t.top+3, len(t.rows)-h), 0)
+	}
+	if i := t.index(); i >= 0 {
+		t.moveTo(max(min(i, t.top+h-1), t.top))
+	}
+	return m
+}
+
+// treeRows — дерево: l.h строк по l.treeW знаков.
+func (m model) treeRows(st theme.Styles, l layout) []string {
+	if !l.tree {
+		return nil
+	}
+	t := &m.tree
+	switch {
+	case t.errs[""] != "":
+		return fitRows([]string{" " + st.Error.Render(ansi.Truncate(safeName(t.errs[""]), l.treeW-1, "…"))}, l.treeW, l.h)
+	case t.kids[""] == nil:
+		return fitRows(nil, l.treeW, l.h) // ещё читается
+	case len(t.rows) == 0:
+		return fitRows([]string{" " + st.Dim.Render("empty")}, l.treeW, l.h)
+	}
+	t.scroll(l.h)
+	cur := t.index()
+	out := make([]string, 0, l.h)
+	for i := t.top; i < len(t.rows) && len(out) < l.h; i++ {
+		out = append(out, m.treeLine(st, t.rows[i], l.treeW, i == cur))
+	}
+	return fitRows(out, l.treeW, l.h)
+}
+
+// treeLine — строка дерева шириной w. Курсор — инверсией у дерева с
+// фокусом и тусклым фоном у дерева без него.
+func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
+	in := " " + strings.Repeat("  ", r.depth)
+	name := safeName(r.e.name)
+	if r.e.kind == kindNote {
+		name = name[:len(name)-len(".md")]
+	}
+	room := max(w-len(in), 1)
+	if r.e.dir {
+		name = ansi.Truncate(name, max(room-1, 1), "…")
+	} else {
+		name = ansi.Truncate(name, room, "…")
+	}
+	pad := strings.Repeat(" ", max(room-ansi.StringWidth(name)-btoi(r.e.dir), 0))
+	if cursor {
+		s := st.List.Cursor
+		if m.focus != focusTree {
+			s = st.Highlight(theme.Inactive)
+		}
+		if r.e.dir {
+			return s.Render(in+name) + s.Inherit(st.List.Dir).Render("/") + s.Render(pad)
+		}
+		return s.Render(in + name + pad)
+	}
+	switch {
+	case r.e.dir:
+		return in + st.List.DirName.Render(name) + st.List.DirName.Inherit(st.List.Dir).Render("/") + pad
+	case r.e.kind == kindOther:
+		return in + st.Dim.Render(name) + pad
+	}
+	return in + st.List.File.Render(name) + pad
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// safeName — имя для кадра: управляющие знаки и битые байты — «?», как
+// в ex. Иначе имя с \n разбило бы строку, а ESC в имени стал бы командой
+// терминалу.
+func safeName(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && n <= 1) || r < 0x20 || (r >= 0x7f && r < 0xa0) {
+			b.WriteByte('?')
+		} else {
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
+}
