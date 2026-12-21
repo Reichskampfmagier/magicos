@@ -55,6 +55,7 @@ type model struct {
 	out      *sender     // куда шлёт сообщения новый Neovim
 	ed       *editor     // встроенный Neovim (nvim.go); nil — без него (тесты)
 	tree     treeState   // дерево базы (tree.go)
+	watch    *treeWatch  // inotify: изменения в базе снаружи (watch.go); nil — без него
 	file     string      // открытый файл, от корня базы
 	scr      *screen     // экран Neovim (screen.go); nil — ещё не нарисован
 	nvimDown bool        // Neovim не запустился или завершился
@@ -181,6 +182,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.blink(time.Time(msg))
 	case treeReadMsg:
 		return m.treeRead(msg), nil // tree.go
+	case treeChangedMsg:
+		return m.treeChanged(msg) // tree.go
 	case treeOpMsg:
 		return m.opDone(msg) // treeops.go
 	case treeSavedMsg:

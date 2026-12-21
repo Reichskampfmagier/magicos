@@ -257,6 +257,15 @@ func (m model) openBase(path, store string) (model, tea.Cmd) {
 	}
 	m.file = firstNote(path)
 	m.tree = loadTree(path)
+	m.watch.Close()
+	m.watch = nil
+	if m.out != nil {
+		if w, err := newTreeWatch(path, m.out.Send); err == nil {
+			m.watch = w
+		} else {
+			m.err = "watch: " + err.Error() // дерево работает и так, только без обновлений снаружи
+		}
+	}
 	dirs := []string{""}
 	for d := range m.tree.open {
 		dirs = append(dirs, d)
@@ -274,6 +283,8 @@ func (m model) baseClosed() model {
 	m.pos, m.asked, m.restarts, m.nvimDown = [2]int{}, [2]int{}, nil, false
 	m.pressed, m.argNext, m.menu = false, false, false
 	m.tree = treeState{} // имена из базы — только пока она открыта
+	m.watch.Close()
+	m.watch = nil
 	return m
 }
 

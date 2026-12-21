@@ -56,6 +56,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, theme.New().Error.Render("lagezentrum: tree: "+msg.err.Error()))
 			}
 		}
+		fm.watch.Close()
 		if fm.ed != nil {
 			fm.ed.save() // до остановки: запросы выполняются по очереди
 			fm.ed.stop()

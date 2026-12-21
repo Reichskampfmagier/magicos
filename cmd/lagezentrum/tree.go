@@ -76,6 +76,7 @@ type treeState struct {
 	rows  []treeRow
 	click time.Time // последний клик: двойной клик (DoubleClick)
 	crow  string    // по какой строке
+	keep  int       // перечитывают из-за изменений снаружи: курсор был на этой строке (-1 — нет)
 	menu  bool      // меню сортировки (Ctrl+S, sort.go) открыто
 	sel   int       // подсвеченный пункт меню (сортировки или создания)
 
@@ -98,7 +99,7 @@ type treeSaved struct {
 // loadTree — состояние дерева из базы. Нет файла или он битый — всё
 // свёрнуто, курсор сверху.
 func loadTree(base string) treeState {
-	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}}
+	t := treeState{kids: map[string][]entry{}, errs: map[string]string{}, open: map[string]bool{}, keep: -1}
 	var s treeSaved
 	if data, err := os.ReadFile(filepath.Join(base, TreeFile)); err == nil && json.Unmarshal(data, &s) == nil {
 		for _, p := range s.Open {
@@ -232,7 +233,49 @@ func (m model) treeRead(msg treeReadMsg) model {
 		}
 	}
 	m.tree.build()
+	// Изменение снаружи убрало строку курсора — курсор на её месте.
+	if t := &m.tree; t.keep >= 0 {
+		if !slices.ContainsFunc(t.rows, func(r treeRow) bool { return r.path == t.cur }) {
+			t.moveTo(t.keep)
+		}
+		t.keep = -1
+	}
+	m.syncWatch()
 	return m
+}
+
+// watched — за какими папками следить: корень и раскрытые, которые видны
+// (их родители тоже раскрыты) и прочитаны.
+func (t *treeState) watched() []string {
+	dirs := []string{""}
+	for _, r := range t.rows {
+		if r.e.dir && t.open[r.path] && t.kids[r.path] != nil {
+			dirs = append(dirs, r.path)
+		}
+	}
+	return dirs
+}
+
+// syncWatch — inotify следит ровно за видимыми папками.
+func (m model) syncWatch() { m.watch.set(m.tree.watched()) }
+
+// treeChanged — папки изменились снаружи: перечитать те, что видны;
+// курсор остаётся на своём файле, а пропал файл — на его месте.
+func (m model) treeChanged(msg treeChangedMsg) (model, tea.Cmd) {
+	if !m.open || msg.base != m.base || m.tree.kids == nil {
+		return m, nil
+	}
+	var dirs []string
+	for _, d := range msg.dirs {
+		if _, ok := m.tree.kids[d]; ok || d == "" {
+			dirs = append(dirs, d)
+		}
+	}
+	if len(dirs) == 0 {
+		return m, nil
+	}
+	m.tree.keep = m.tree.index()
+	return m, readTree(m.base, dirs...)
 }
 
 // build — видимые строки: корень и раскрытые папки.
@@ -367,6 +410,7 @@ func (m model) fold(p string, open bool) (model, tea.Cmd) {
 	t.cur = p
 	t.build()
 	t.scroll(m.layout().h)
+	m.syncWatch() // свернули — следить больше не надо; раскрыли — после чтения
 	cmd := m.saveTree()
 	if open {
 		cmd = tea.Batch(cmd, readTree(m.base, p))
