@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -153,6 +154,9 @@ func (m model) targetDir(i int) string {
 	if r.e.dir {
 		return r.path
 	}
+	if r.layer { // на слое — в папку родителя, не в папку-спутник
+		return parentOf(layerParent(r.path))
+	}
 	return parentOf(r.path)
 }
 
@@ -223,10 +227,11 @@ func (m model) fieldKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		switch f.what {
 		case "rename":
 			return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-				if err := moveIn(base, f.old, to); err != nil {
+				steps, moves, err := moveWithLayers(base, f.old, to) // слои — следом (layers.go)
+				if err != nil {
 					return treeOpMsg{err: err}, nil, nil, nil
 				}
-				return treeOpMsg{cursor: to}, []step{{Op: opMove, From: f.old, To: to}}, [][2]string{{f.old, to}}, nil
+				return treeOpMsg{cursor: to}, steps, moves, nil
 			})
 		default:
 			dir := f.what == "folder"
@@ -287,8 +292,8 @@ func createIn(base, rel string, dir bool) error {
 func (m model) trashOp(path string) (model, tea.Cmd) {
 	next := ""
 	if i := m.tree.index(); i >= 0 {
-		for j := i + 1; j < len(m.tree.rows); j++ { // следующая не внутри удаляемой
-			if !strings.HasPrefix(m.tree.rows[j].path, path+"/") {
+		for j := i + 1; j < len(m.tree.rows); j++ { // следующая не внутри удаляемой и не её слой
+			if p := m.tree.rows[j].path; !strings.HasPrefix(p, path+"/") && !strings.HasPrefix(p, path+LayersExt+"/") {
 				next = m.tree.rows[j].path
 				break
 			}
@@ -298,11 +303,11 @@ func (m model) trashOp(path string) (model, tea.Cmd) {
 		}
 	}
 	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-		name, err := trashItem(base, path)
+		steps, gone, err := trashWithLayers(base, path) // вместе со слоями (layers.go)
 		if err != nil {
 			return treeOpMsg{err: err}, nil, nil, nil
 		}
-		return treeOpMsg{cursor: next}, []step{{Op: opTrash, From: path, Trash: name}}, nil, []string{path}
+		return treeOpMsg{cursor: next}, steps, nil, gone
 	})
 }
 
@@ -313,10 +318,11 @@ func (m model) moveOp(from, dir string) (model, tea.Cmd) {
 	}
 	to := filepath.Join(dir, filepath.Base(from))
 	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-		if err := moveIn(base, from, to); err != nil {
+		steps, moves, err := moveWithLayers(base, from, to)
+		if err != nil {
 			return treeOpMsg{err: err}, nil, nil, nil
 		}
-		return treeOpMsg{cursor: to, expand: dir}, []step{{Op: opMove, From: from, To: to}}, [][2]string{{from, to}}, nil
+		return treeOpMsg{cursor: to, expand: dir}, steps, moves, nil
 	})
 }
 
@@ -393,6 +399,11 @@ func (m model) runOp(op opFunc) tea.Cmd {
 		}
 		r, steps, moves, gone := op(base)
 		r.moves, r.gone = moves, gone
+		left := slices.Clone(gone) // откуда ушли: пустая папка-спутник удаляется сама
+		for _, mv := range moves {
+			left = append(left, mv[0])
+		}
+		pruneLayers(base, left)
 		if r.err == nil && steps != nil {
 			if err := journalPush(base, steps...); err != nil {
 				r.err = fmt.Errorf("journal: %w", err)
@@ -518,7 +529,9 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 	if msg.cursor != "" {
 		t.cur = msg.cursor
 		for p := parentOf(msg.cursor); p != ""; p = parentOf(p) {
-			t.open[p] = true // новое место видно
+			if !strings.HasSuffix(p, LayersExt) {
+				t.open[p] = true // новое место видно (слои видны и так)
+			}
 		}
 	}
 	dirs := []string{""}
@@ -535,12 +548,12 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 
 // fieldBox — поле имени окном у строки (как меню): заголовок — что
 // вводится (note, folder, rename), в окне — текст и мигающая каретка. У
-// заметки «.md» не показывается, у папки — уголок перед именем.
+// заметки «.md» не показывается, у папки — треугольник перед именем.
 func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	f := m.tree.field
 	title := f.what
 	inner := max(min(FieldW, treeW-2), len(title)+4)
-	room := max(inner-3-2*btoi(f.what == "folder"), 2) // пробелы по краям, каретка, уголок
+	room := max(inner-3-2*btoi(f.what == "folder"), 2) // пробелы по краям, каретка, треугольник
 	before, after := safeName(string(f.text[:f.pos])), safeName(string(f.text[f.pos:]))
 	keep := min(ansi.StringWidth(after), room/2) // после каретки — не больше половины
 	if w := ansi.StringWidth(before); w > room-keep {
@@ -550,7 +563,7 @@ func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Render(theme.GlyphCaret)
 	line := " "
 	if f.what == "folder" {
-		line += m.chevron(st.List.File, false) + " "
+		line += m.markCells(markFolded, st.List.File)
 	}
 	line += st.List.File.Render(before) + caret + st.List.File.Render(after)
 	line += strings.Repeat(" ", max(inner-lipgloss.Width(line), 0))

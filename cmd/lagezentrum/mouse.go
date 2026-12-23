@@ -142,7 +142,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 		return m, nil
 	}
 	if m.tree.press != "" && ms.Button == tea.MouseLeft { // тащат строку дерева
-		return m.treeDrag(ms.X, ms.Y), nil
+		return m.treeDrag(ms.X, ms.Y, ms.Mod.Contains(tea.ModAlt)), nil
 	}
 	if m.pressed { // выделение; за краем текста — у края
 		l := m.layout()
@@ -162,7 +162,7 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 // дерева запоминается.
 func (m model) release(ms tea.Mouse) (model, tea.Cmd) {
 	if m.tree.press != "" {
-		return m.treeDrop() // tree.go
+		return m.treeDrop(ms.Mod.Contains(tea.ModAlt)) // tree.go; Alt — вложить слоем
 	}
 	if m.pressed {
 		m.pressed = false

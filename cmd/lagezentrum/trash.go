@@ -96,14 +96,30 @@ func moveIn(base, from, to string) error {
 	if err != nil {
 		return err
 	}
-	dst, err := basePath(base, to)
-	if err != nil {
-		return err
+	if !clean(to) {
+		return fmt.Errorf("%s: %w", to, errOutside)
 	}
 	if from == to || strings.HasPrefix(to, from+"/") {
 		return fmt.Errorf("%s: into itself", to)
 	}
-	return moveNoReplace(src, dst)
+	if _, err := os.Lstat(src); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(from), errGone)
+	}
+	// Слой — в папку-спутник: её нет (первый слой; отмена возвращает
+	// последний) — создать; не вышло перенести — убрать снова.
+	if err := ensureLayerDir(base, to); err != nil {
+		return err
+	}
+	dst, err := basePath(base, to)
+	if err != nil {
+		pruneLayers(base, []string{to})
+		return err
+	}
+	if err := moveNoReplace(src, dst); err != nil {
+		pruneLayers(base, []string{to})
+		return err
+	}
+	return nil
 }
 
 // trashItem — убрать rel в корзину базы; ответ — имя в корзине.

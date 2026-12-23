@@ -43,10 +43,14 @@ const (
 	GlyphFolded   = "▸"
 	GlyphUnfolded = "▾"
 	GlyphCaret    = "▏" // место ввода в поле текста
-	// GlyphFolder и GlyphFolderOpen — папка в дереве (lagezentrum):
-	// свёрнутая и раскрытая. В kitty — картинкой (Chevron).
-	GlyphFolder     = "›"
-	GlyphFolderOpen = "⌄"
+	// Метки строк дерева (lagezentrum), в kitty — картинками: курсор
+	// (GlyphRight), слой — стрелка к своему файлу над ним (GlyphUp),
+	// перемещение — сюда отпустят (GlyphMove), открытый файл
+	// (GlyphOpenFile).
+	GlyphRight    = "→"
+	GlyphUp       = "↑"
+	GlyphMove     = "⇒"
+	GlyphOpenFile = "⧋"
 
 	// GlyphCheck — проверь перед действием: не та раскладка, Caps Lock
 	// (меню авторизации neugier-guard). Оранжевый.

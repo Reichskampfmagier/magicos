@@ -65,7 +65,7 @@ func TestTreeCreate(t *testing.T) {
 	}
 	m = dkeys(t, m, txt("новая")...)
 	// Поле — окном под строкой курсора, строки дерева на месте.
-	if got := treeText(m); got[0] != " ⌄ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│ новая▏") {
+	if got := treeText(m); got[0] != " ▾ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│ новая▏") {
 		t.Fatalf("поле не окном у строки: %q", got)
 	}
 	m = dkeys(t, m, enterKey)
@@ -380,16 +380,16 @@ func TestTreeKeysFromEditor(t *testing.T) {
 
 // Уголки папок — картинками, когда они у терминала: строки той же
 // ширины, у курсора — фон под картинкой.
-func TestTreeChevronPictures(t *testing.T) {
+func TestTreeMarkPictures(t *testing.T) {
 	m := treeModel(t, treeBase(t))
 	m.cw, m.ch, m.bgKnown = 10, 20, true
-	cmd := m.syncChevPics()
+	cmd := m.syncMarkPics()
 	if cmd == nil {
-		t.Fatal("уголки не уходят")
+		t.Fatal("метки не уходят")
 	}
-	m.chevPics.Delivered(cmd().(tea.RawMsg))
+	m.markPics.Delivered(cmd().(tea.RawMsg))
 	rows := m.treeRows(m.st, m.layout())
-	if !strings.Contains(rows[0], "\U0010EEEE") || strings.Contains(rows[0], "›") {
+	if !strings.Contains(rows[0], "\U0010EEEE") || strings.ContainsAny(rows[0], "▸→") {
 		t.Fatalf("не картинкой: %q", rows[0])
 	}
 	lines := strings.Split(m.render(), "\n")

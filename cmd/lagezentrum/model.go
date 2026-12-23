@@ -45,7 +45,8 @@ type model struct {
 	setup    setupForm   // экран первого входа (setup.go)
 	logoPics *theme.Pics // картинка логотипа у терминала (logo.go)
 	sortPics *theme.Pics // стрелки сортировки у терминала (sort.go)
-	chevPics *theme.Pics // уголки папок у терминала (tree.go)
+	markPics *theme.Pics // метки дерева у терминала (treemarks.go)
+	dropPic  *dropLine   // линия перемещения у терминала (treemarks.go)
 	bgKnown  bool        // цвет фона известен (или ждать его больше нечего): можно слать логотип
 	cw, ch   int         // размер знака в пикселях; 0 — неизвестен (логотип — словом)
 	now      time.Time   // время последнего тика: мигание каретки
@@ -76,7 +77,7 @@ type model struct {
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), chevPics: theme.NewPics(ChevPicID)}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -138,8 +139,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics(), m.syncChevPics())
+	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop())
 }
+
+// isAlt — сама клавиша Alt.
+func isAlt(k tea.Key) bool { return k.Code == tea.KeyLeftAlt || k.Code == tea.KeyRightAlt }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -160,7 +164,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case tea.RawMsg:
 		m.logoPics.Delivered(msg) // картинка логотипа ушла в терминал (logo.go)
 		m.sortPics.Delivered(msg) // стрелки сортировки (sort.go)
-		m.chevPics.Delivered(msg) // уголки папок (tree.go)
+		m.markPics.Delivered(msg) // метки дерева (treemarks.go)
+		m.dropPic.delivered(msg)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -173,12 +178,19 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.releases = msg.SupportsEventTypes()
 
 	case tea.KeyReleaseMsg:
+		if m.tree.drag && isAlt(tea.Key(msg)) {
+			m.tree.alt = false
+		}
 		// Ctrl можно отпустить раньше H: смотрим только на букву.
 		if k := theme.Key(tea.KeyPressMsg(msg)); m.help && m.releases && (k == "ctrl+h" || k == "h") {
 			m.help = false
 		}
 
 	case tea.KeyPressMsg:
+		if m.tree.drag && isAlt(tea.Key(msg)) {
+			m.tree.alt = true // вид меняется сразу, без движения мыши
+			return m, nil
+		}
 		return m.key(msg)
 
 	case mountsMsg:
@@ -317,7 +329,7 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	}
 	if tabsKey(k) && m.tree.field == nil && !m.tree.create && !m.tree.menu {
 		m.tree.confirm = ""
-		m, cmd := m.tabKey(k) // tabs.go
+		m, cmd := m.tabKey(k)                  // tabs.go
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
 	if m.inConflict() && m.focus == focusEditor && !treeKeys[k] && k != "alt+left" && k != "alt+right" && k != "alt+v" {

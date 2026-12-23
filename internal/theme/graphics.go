@@ -44,13 +44,18 @@ const imageChunk = 4096
 // at, в натуральную величину. id — номер картинки: новая картинка с тем же
 // номером заменяет прежнюю, так её можно обновлять. Курсор возвращается
 // как был, ответов терминал не шлёт.
-func Image(at Spot, id uint32, png []byte) string { return image(at, id, png, 0) }
+func Image(at Spot, id uint32, png []byte) string { return image(at, id, png, 0, 0) }
 
 // ImageUnder — то же, что Image, но картинка лежит под текстом: знаки
 // печатаются поверх неё (фон у этих знаков должен быть обычный, без цвета).
-func ImageUnder(at Spot, id uint32, png []byte) string { return image(at, id, png, -1) }
+func ImageUnder(at Spot, id uint32, png []byte) string { return image(at, id, png, -1, 0) }
 
-func image(at Spot, id uint32, png []byte, z int) string {
+// ImageBetween — то же, что Image, но картинка сдвинута вниз на dy пикселей
+// внутри клетки at (меньше высоты клетки): так она ложится на границу двух
+// строк.
+func ImageBetween(at Spot, id uint32, png []byte, dy int) string { return image(at, id, png, 0, dy) }
+
+func image(at Spot, id uint32, png []byte, z, dy int) string {
 	data := base64.StdEncoding.EncodeToString(png)
 	var b strings.Builder
 	b.WriteString(saveCursor(at))
@@ -63,7 +68,7 @@ func image(at Spot, id uint32, png []byte, z int) string {
 			more = 1
 		}
 		if first {
-			fmt.Fprintf(&b, "\x1b_Ga=T,f=100,i=%d,p=1,q=2,C=1,z=%d,m=%d;%s\x1b\\", id, z, more, chunk)
+			fmt.Fprintf(&b, "\x1b_Ga=T,f=100,i=%d,p=1,q=2,C=1,z=%d,Y=%d,m=%d;%s\x1b\\", id, z, dy, more, chunk)
 		} else {
 			fmt.Fprintf(&b, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}

@@ -9,6 +9,7 @@ bin/
 /layouttool
 /map
 /screenspy
+/cmd/lagezentrum/lagezentrum
 
 # Go: тесты и профили
 *.test

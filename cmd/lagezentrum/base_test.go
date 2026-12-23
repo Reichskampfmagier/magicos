@@ -276,7 +276,7 @@ func TestSetupDefault(t *testing.T) {
 		t.Errorf("дерево после создания: %q", got)
 	} else {
 		for _, dir := range TemplateDirs {
-			if !slices.ContainsFunc(got, func(r string) bool { return strings.TrimSpace(ansi.Strip(r)) == "› "+dir }) {
+			if !slices.ContainsFunc(got, func(r string) bool { return strings.TrimSpace(ansi.Strip(r)) == "▸ "+dir }) {
 				t.Errorf("в дереве нет %s: %q", dir, got)
 			}
 		}

@@ -96,7 +96,7 @@ func TestTreeWatch(t *testing.T) {
 	m = drive(t, m, rightKey)
 	os.RemoveAll(filepath.Join(b, "Папка"))
 	m = changed(t, m, ch)
-	if m.tree.open["Папка"] || slices.Contains(treeText(m), " ⌄ Папка") {
+	if m.tree.open["Папка"] || slices.Contains(treeText(m), " ▾ Папка") {
 		t.Fatalf("удалённая папка: %q", treeText(m))
 	}
 }

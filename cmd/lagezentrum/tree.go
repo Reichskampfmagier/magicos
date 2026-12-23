@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,6 +62,7 @@ type treeRow struct {
 	path  string
 	depth int
 	e     entry
+	layer bool // слой файла выше (layers.go)
 }
 
 // treeState — дерево. Карты общие у копий модели: меняет их только
@@ -74,6 +74,7 @@ type treeState struct {
 	cur   string             // путь под курсором; строки нет (ещё не прочитана) — курсор у ближайшего родителя
 	top   int                // первая видимая строка
 	rows  []treeRow
+	lays  []string  // видимые папки-спутники (layers.go): за ними тоже следить
 	click time.Time // последний клик: двойной клик (DoubleClick)
 	crow  string    // по какой строке
 	keep  int       // перечитывают из-за изменений снаружи: курсор был на этой строке (-1 — нет)
@@ -87,6 +88,7 @@ type treeState struct {
 	cut     string // вырезанный путь (Ctrl+X)
 	press   string // строка, на которой нажали кнопку мыши
 	drag    bool   // строку тащат мышью
+	alt     bool   // при этом зажат Alt: вложить слоем
 	drop    int    // над какой строкой её сейчас держат (-1 — ниже строк)
 }
 
@@ -200,6 +202,11 @@ func readTree(base string, dirs ...string) tea.Cmd {
 				continue
 			}
 			msg.kids[d] = list
+			for c := range companions(list) { // слои — вместе с папкой
+				if l, err := readDir(filepath.Join(base, d, c)); err == nil {
+					msg.kids[filepath.Join(d, c)] = l
+				}
+			}
 		}
 		return msg
 	}
@@ -294,6 +301,11 @@ func (t *treeState) watched() []string {
 			dirs = append(dirs, r.path)
 		}
 	}
+	for _, d := range t.lays {
+		if t.kids[d] != nil {
+			dirs = append(dirs, d)
+		}
+	}
 	return dirs
 }
 
@@ -319,16 +331,29 @@ func (m model) treeChanged(msg treeChangedMsg) (model, tea.Cmd) {
 	return m, readTree(m.base, dirs...)
 }
 
-// build — видимые строки: корень и раскрытые папки.
+// build — видимые строки: корень и раскрытые папки; под файлом — его
+// слои (из папки-спутника, сама она не видна).
 func (t *treeState) build() {
-	t.rows = t.rows[:0]
+	t.rows, t.lays = t.rows[:0], t.lays[:0]
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
+		comp := companions(t.kids[dir])
 		for _, e := range t.kids[dir] {
+			if comp[e.name] {
+				continue
+			}
 			p := filepath.Join(dir, e.name)
 			t.rows = append(t.rows, treeRow{path: p, depth: depth, e: e})
 			if e.dir && t.open[p] {
 				walk(p, depth+1)
+			}
+			if lp := p + LayersExt; comp[e.name+LayersExt] {
+				t.lays = append(t.lays, lp)
+				for _, l := range t.kids[lp] {
+					if !l.dir { // у слоя своих слоёв нет: папки внутри не видны
+						t.rows = append(t.rows, treeRow{path: filepath.Join(lp, l.name), depth: depth + 1, e: l, layer: true})
+					}
+				}
 			}
 		}
 	}
@@ -343,7 +368,7 @@ func (t *treeState) index() int {
 	}
 	for p := t.cur; p != "" && p != "."; p = filepath.Dir(p) {
 		for i, r := range t.rows {
-			if r.path == p {
+			if r.path == p || r.path+LayersExt == p { // слой пропал — курсор у родителя
 				return i
 			}
 		}
@@ -419,7 +444,9 @@ func (m model) treeKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 		if r.e.dir && t.open[r.path] {
 			return m.fold(r.path, false)
 		}
-		if p := filepath.Dir(r.path); p != "." {
+		if r.layer {
+			t.cur = layerParent(r.path)
+		} else if p := filepath.Dir(r.path); p != "." {
 			t.cur = p
 		}
 	case "right": // свёрнутая — раскрыть, раскрытая — к первому внутри
@@ -573,9 +600,9 @@ func (m model) menuAt(w, h int, l layout) (x, y int) {
 	}
 	sy := i - t.top // строка на экране
 	if i < 0 || sy < 0 || sy >= l.h {
-		return 1, 0
+		return TreeGutter, 0
 	}
-	x = min(1+2*t.rows[i].depth, max(l.treeW-w, 0)) // как имя строки, но в пределах дерева
+	x = min(TreeGutter+2*t.rows[i].depth, max(l.treeW-w, 0)) // как имя строки, но в пределах дерева
 	y = sy + 1
 	if y+h > l.h {
 		y = sy - h
@@ -601,23 +628,30 @@ func (m model) treeBody(st theme.Styles, l layout) []string {
 	cur := t.index()
 	out := make([]string, 0, l.h)
 	for i := t.top; i < len(t.rows) && len(out) < l.h; i++ {
-		out = append(out, m.treeLine(st, t.rows[i], l.treeW, i == cur))
+		line := m.treeLine(st, t.rows[i], l.treeW, i == cur)
+		if d := m.dropTo(); d.kind == dropGap && d.gap == i+1 && !m.graphics() {
+			line = underlined(line) // граница без картинок
+		}
+		out = append(out, line)
 	}
 	return fitRows(out, l.treeW, l.h)
 }
 
-// treeLine — строка дерева шириной w. Папка — того же цвета, что и
-// файлы, с уголком слева: › свёрнута, ⌄ раскрыта (картинкой, chevron);
-// у файлов на месте уголка пусто — имена на одной глубине стоят ровно.
-// Курсор — инверсией у дерева с фокусом и тусклым фоном у дерева без
-// него.
+// underlined — вся строка подчёркнута: каждый кусок своего стиля заново.
+func underlined(line string) string {
+	return "\x1b[4m" + strings.ReplaceAll(line, "\x1b[m", "\x1b[m\x1b[4m") + "\x1b[24m"
+}
+
+// treeLine — строка дерева шириной w: метки (treemarks.go) и имя. Папка —
+// того же цвета, что и файлы; у файлов на месте треугольника пусто — имена
+// на одной глубине стоят ровно. Строка курсора, открытый файл и место, куда
+// отпустят перетаскиваемое, — яркие на тусклом фоне.
 func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
-	in := " " + strings.Repeat("  ", r.depth)
 	name := safeName(r.e.name)
 	if r.e.kind == kindNote {
 		name = name[:len(name)-len(".md")]
 	}
-	room := max(w-len(in)-2, 1) // 2 — уголок и пробел
+	room := max(w-TreeGutter-2*r.depth-2, 1) // 2 — метка перед именем
 	chip := ""
 	if cursor && m.tree.confirm == r.path {
 		chip = " " + st.Chip(theme.Alert, "delete?") // как в ex
@@ -625,78 +659,27 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	}
 	name = ansi.Truncate(name, room, "…")
 	pad := strings.Repeat(" ", max(room-ansi.StringWidth(name), 0))
-	if m.tree.drag && m.tree.dropRow() == r.path {
-		cursor = true // сюда отпустят перетаскиваемое
-	}
+	d := m.dropTo()
 	s := st.List.File
 	switch {
-	case cursor:
+	case cursor, d.kind == dropInto && d.path == r.path:
 		s = m.cursorStyle(st)
 	case m.tree.cut == r.path: // вырезано — подложка, как в ex
 		s = s.Background(st.MarkBg[theme.Seen])
+	case m.isOpen(r):
+		s = m.cursorStyle(st)
 	case r.e.kind == kindOther && !r.e.dir: // папки — как заметки
 		s = st.Dim
+	case r.layer: // слой — на ступень тусклее
+		s = st.Row
 	}
-	mark := s.Render("  ")
-	if r.e.dir {
-		mark = m.chevron(s, m.tree.open[r.path]) + s.Render(" ")
-	}
-	return s.Render(in) + mark + s.Render(name+pad) + chip
+	return m.treeMarks(r, s, cursor) + s.Render(name+pad) + chip
 }
 
 // cursorStyle — строка курсора: яркий текст на сером фоне (без инверсии),
 // с фокусом и без одинаково.
 func (m model) cursorStyle(st theme.Styles) lipgloss.Style {
 	return st.Highlight(theme.Inactive)
-}
-
-// ChevPicID — первый номер картинок уголков папок у терминала.
-const ChevPicID = 0x1A6200
-
-// chevKey — ключ картинки уголка: размер клетки, цвет, раскрыт ли.
-func (m model) chevKey(fg any, open bool) string { return fmt.Sprint("chev", m.cw, m.ch, fg, open) }
-
-// chevColors — цвета уголков: обычной строки и строки курсора.
-func (m model) chevColors() []lipgloss.Style {
-	return []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st)}
-}
-
-// syncChevPics — передать терминалу картинки уголков (как стрелки
-// сортировки, sort.go).
-func (m model) syncChevPics() tea.Cmd {
-	if !m.open || !m.bgKnown || m.cw <= 0 || m.ch <= 0 || m.chevPics == nil {
-		return nil
-	}
-	cw, ch := m.cw, m.ch
-	var specs []theme.PicSpec
-	for _, s := range m.chevColors() {
-		fg := s.GetForeground()
-		for _, open := range []bool{false, true} {
-			specs = append(specs, theme.PicSpec{Key: m.chevKey(fg, open), Cols: 1, Rows: 1,
-				Draw: func() []byte { return theme.Chevron(cw, ch, fg, open) }})
-		}
-	}
-	return m.chevPics.Sync(specs)
-}
-
-// chevron — уголок папки в стиле строки s: картинкой, если она уже у
-// терминала (фон строки — под ней), иначе знаком.
-func (m model) chevron(s lipgloss.Style, open bool) string {
-	key := m.chevKey(s.GetForeground(), open)
-	if m.cw > 0 && m.chevPics != nil && m.chevPics.Sent(key) {
-		ph := theme.PlaceholderRow(m.chevPics.ID(key), 0, 1)
-		if bg := s.GetBackground(); bg != nil {
-			if _, none := bg.(lipgloss.NoColor); !none {
-				return ansi.Style{}.BackgroundColor(bg).Styled(ph)
-			}
-		}
-		return ph
-	}
-	g := theme.GlyphFolder
-	if open {
-		g = theme.GlyphFolderOpen
-	}
-	return s.Render(g)
 }
 
 func btoi(b bool) int {
@@ -723,19 +706,11 @@ func safeName(s string) string {
 	return b.String()
 }
 
-// dropRow — путь строки, над которой держат перетаскиваемое ("" — ниже
-// строк: в корень).
-func (t *treeState) dropRow() string {
-	if t.drop < 0 || t.drop >= len(t.rows) {
-		return ""
-	}
-	return t.rows[t.drop].path
-}
-
 // treeDrag — мышь с нажатой кнопкой над деревом: ушла с нажатой строки —
 // её тащат.
-func (m model) treeDrag(x, y int) model {
+func (m model) treeDrag(x, y int, alt bool) model {
 	t := &m.tree
+	t.alt = alt
 	if !m.inTree(x, y) {
 		t.drop = -2 // вне дерева: отпустят — ничего
 		return m
@@ -752,18 +727,22 @@ func (m model) treeDrag(x, y int) model {
 }
 
 // treeDrop — кнопку отпустили: перетаскиваемое — в папку под мышью (над
-// файлом — в его папку, ниже строк — в корень).
-func (m model) treeDrop() (model, tea.Cmd) {
+// файлом — в его папку, ниже строк — в корень); с Alt — слоем в файл под
+// мышью.
+func (m model) treeDrop(alt bool) (model, tea.Cmd) {
 	t := &m.tree
 	from, drag, drop := t.press, t.drag, t.drop
 	t.press, t.drag = "", false
-	if !drag || drop == -2 {
-		return m, nil
+	if !drag || drop == -2 || (drop >= 0 && drop < len(t.rows) && t.rows[drop].path == from) {
+		return m, nil // вне дерева или вернули на место
+	}
+	t.click = time.Time{} // перетаскивание — не половина двойного клика
+	if alt && drop >= 0 {
+		return m.treeNest(from, drop) // с Alt — вложить слоем (layers.go)
 	}
 	dir := ""
 	if drop >= 0 {
 		dir = m.targetDir(drop)
 	}
-	t.click = time.Time{} // перетаскивание — не половина двойного клика
 	return m.moveOp(from, dir)
 }

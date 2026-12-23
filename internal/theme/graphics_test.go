@@ -82,28 +82,47 @@ func TestSortArrow(t *testing.T) {
 	}
 }
 
-// Уголок папки: свёрнутая — остриё справа от середины, раскрытая — ниже
-// середины; внутри уголка пусто.
-func TestChevron(t *testing.T) {
+// Знаки дерева — на две клетки, не обрезаны краями и видны. Треугольник:
+// свёрнутый шире слева, раскрытый — сверху.
+func TestTreeMarks(t *testing.T) {
 	alpha := func(img interface{ At(x, y int) color.Color }, x, y int) uint32 {
 		_, _, _, a := img.At(x, y).RGBA()
 		return a
 	}
-	for _, open := range []bool{false, true} {
-		img, err := png.Decode(bytes.NewReader(Chevron(10, 20, color.White, open)))
-		if err != nil {
-			t.Fatal(err)
+	for _, size := range [][2]int{{8, 17}, {10, 20}, {20, 41}} {
+		w, h := size[0], size[1]
+		for name, data := range map[string][]byte{
+			"folded": FoldMark(w, h, color.White, false), "unfolded": FoldMark(w, h, color.White, true),
+			"right": LineArrow(w, h, color.White, DirRight, false), "move": LineArrow(w, h, color.White, DirRight, true),
+			"up": LineArrow(w, h, color.White, DirUp, false), "open": OpenMark(w, h, color.White),
+		} {
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b := img.Bounds(); b.Dx() != 2*w || b.Dy() != h {
+				t.Fatalf("%s: размер %v", name, b)
+			}
+			n := 0
+			for y := range h {
+				for x := range 2 * w {
+					if alpha(img, x, y) == 0 {
+						continue
+					}
+					n++
+					if x == 2*w-1 || y == 0 || y == h-1 {
+						t.Errorf("%s %v: обрезан в %d,%d", name, size, x, y)
+					}
+				}
+			}
+			if n < w {
+				t.Errorf("%s %v: пусто", name, size)
+			}
 		}
-		if b := img.Bounds(); b.Dx() != 10 || b.Dy() != 20 {
-			t.Fatalf("размер %v", b)
-		}
-		mid := 20 * ChevronMid
-		cy := int(mid)
-		if !open && (alpha(img, 6, cy) == 0 || alpha(img, 6, cy-5) != 0) {
-			t.Errorf("вправо: остриё %d", alpha(img, 6, cy))
-		}
-		if open && (alpha(img, 5, cy+1) == 0 || alpha(img, 5, cy-4) != 0) {
-			t.Errorf("вниз: остриё %d", alpha(img, 5, cy+1))
-		}
+	}
+	// Линия перемещения доходит до правого края, посередине высоты.
+	img, _ := png.Decode(bytes.NewReader(DropLine(10, 20, 12, 2, color.White)))
+	if b := img.Bounds(); b.Dx() != 120 || b.Dy() != 20 || alpha(img, 119, 10) == 0 || alpha(img, 60, 3) != 0 {
+		t.Errorf("линия: %v", img.Bounds())
 	}
 }

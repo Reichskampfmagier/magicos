@@ -72,11 +72,19 @@ func drive(t *testing.T, m model, msg tea.Msg) model {
 	return m
 }
 
-// treeText — строки дерева без цветов и хвостовых пробелов.
+// treeText — строки дерева без цветов, хвостовых пробелов и меток поля слева
+// (→ у курсора): вместо поля — один пробел.
 func treeText(m model) []string {
 	var out []string
 	for _, r := range m.treeRows(m.st, m.layout()) {
-		if s := strings.TrimRight(ansi.Strip(r), " "); s != "" {
+		s := ansi.Strip(r)
+		for _, g := range []string{"  ", "→ ", "⇒ "} {
+			if rest, ok := strings.CutPrefix(s, g); ok {
+				s = " " + rest
+				break
+			}
+		}
+		if s = strings.TrimRight(s, " "); s != "" {
 			out = append(out, s)
 		}
 	}
@@ -87,7 +95,7 @@ func treeText(m model) []string {
 // ссылка на папку — папка.
 func TestTreeView(t *testing.T) {
 	m := treeModel(t, treeBase(t))
-	want := []string{" › Папка", " › ссылка", " › я", "   а", "   Б", "   журнал.brht", "   фото.png"}
+	want := []string{" ▸ Папка", " ▸ ссылка", " ▸ я", "   а", "   Б", "   журнал.brht", "   фото.png"}
 	if got := treeText(m); !slices.Equal(got, want) {
 		t.Fatalf("дерево:\n%q\nждали:\n%q", got, want)
 	}
@@ -127,7 +135,7 @@ func TestTreeKeys(t *testing.T) {
 	step(upKey, "Папка")
 	step(upKey, "Папка") // выше некуда
 	step(rightKey, "Папка")
-	if got := treeText(m); !slices.Equal(got[:4], []string{" ⌄ Папка", "   › Вложенная", "     внутри", " › ссылка"}) {
+	if got := treeText(m); !slices.Equal(got[:4], []string{" ▾ Папка", "   ▸ Вложенная", "     внутри", " ▸ ссылка"}) {
 		t.Fatalf("раскрыта:\n%q", got)
 	}
 	step(rightKey, "Папка/Вложенная") // раскрытая — внутрь
@@ -294,7 +302,7 @@ func TestTreeSort(t *testing.T) {
 		}
 	}
 	m = drive(t, m, tea.KeyPressMsg{Code: 's', Text: "s"})
-	order(" › я-папка", "   в", "   б", "   а") // размер: больше — выше
+	order(" ▸ я-папка", "   в", "   б", "   а") // размер: больше — выше
 	if m.tree.menu || m.tree.cur != "а.md" || m.set.TreeSort != "size" {
 		t.Fatalf("после выбора: меню %v, курсор %q, %q", m.tree.menu, m.tree.cur, m.set.TreeSort)
 	}
@@ -303,10 +311,10 @@ func TestTreeSort(t *testing.T) {
 	}
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
-	order(" › я-папка", "   а", "   б", "   в")
+	order(" ▸ я-папка", "   а", "   б", "   в")
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, tea.KeyPressMsg{Code: 'm', Text: "m"})
-	order(" › я-папка", "   в", "   а", "   б") // изменён: новее — выше
+	order(" ▸ я-папка", "   в", "   а", "   б") // изменён: новее — выше
 	m = drive(t, m, ctrlS)
 	m = drive(t, m, downKey)
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -318,7 +326,7 @@ func TestTreeSort(t *testing.T) {
 	m = drive(t, m, upKey)
 	m = drive(t, m, upKey)
 	m = drive(t, m, enterKey) // подсвечен первый — имя
-	order(" › я-папка", "   а", "   б", "   в")
+	order(" ▸ я-папка", "   а", "   б", "   в")
 	if m.set.TreeSort != "" || m.set.TreeRev {
 		t.Errorf("по имени: %+v", m.set)
 	}
