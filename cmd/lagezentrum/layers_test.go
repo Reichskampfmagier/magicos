@@ -6,9 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"magicos/internal/theme"
 )
 
 // layersBase — база со слоями:
@@ -309,7 +313,7 @@ func TestDropPlace(t *testing.T) {
 	}
 }
 
-// Метки: > у курсора, ⧐ и фон — у файла текущей вкладки; на одной строке
+// Метки: > у курсора, ⧐ и фон — у файлов всех вкладок; на одной строке
 // главнее курсор, а без фокуса курсора нет. Ширина строк не меняется.
 func TestTreeMarksText(t *testing.T) {
 	m := treeModel(t, layersBase(t))
@@ -318,7 +322,7 @@ func TestTreeMarksText(t *testing.T) {
 		i := slices.IndexFunc(m.tree.rows, func(r treeRow) bool { return r.path == p })
 		return m.treeBody(m.st, m.layout())[i]
 	}
-	m.file = "Linux.md"
+	m.file, m.tabs = "Linux.md", []string{"Linux.md"}
 	for p, want := range map[string]string{"день.md": ">   день", "Linux.md": "⧐   Linux", "день.md.layers/разбор.md": "    ↑ разбор", "Linux": "  ▸ Linux"} {
 		if got := strings.TrimRight(ansi.Strip(line(p)), " "); got != want {
 			t.Errorf("%s: %q, ждали %q", p, got, want)
@@ -328,7 +332,10 @@ func TestTreeMarksText(t *testing.T) {
 	if !bg(line("Linux.md")) || !bg(line("день.md")) || bg(line("фото.png")) {
 		t.Error("фон — у открытого файла и курсора, и только у них")
 	}
-	m.file = "день.md.layers/разбор.md"
+	m.file, m.tabs = "день.md.layers/разбор.md", []string{"Linux.md", "день.md.layers/разбор.md"}
+	if got := line("Linux.md"); !bg(got) || !strings.HasPrefix(ansi.Strip(got), "⧐ ") {
+		t.Errorf("открыт в другой вкладке: %q", got)
+	}
 	if got := strings.TrimRight(ansi.Strip(line(m.file)), " "); got != "⧐   ↑ разбор" {
 		t.Errorf("открытый слой: %q", got)
 	}
@@ -379,5 +386,42 @@ func TestDropLineOrder(t *testing.T) {
 	last := m.syncDrop()
 	if last == nil || !strings.Contains(last().(tea.RawMsg).Msg.(dropPayload).data, "a=d") {
 		t.Fatal("линия не убрана")
+	}
+}
+
+// Знак открытого файла появляется тусклым, потом горит, и кадры кончаются.
+// У уже открытого и переименованного — горит сразу.
+func TestOpenFlicker(t *testing.T) {
+	m := treeModel(t, layersBase(t))
+	m.now = time.Unix(100, 0)
+	m.tabs = []string{"Linux.md"}
+	m, cmd := m.lightUp(nil, nil)
+	if cmd == nil || len(m.lit) != 1 {
+		t.Fatalf("не мерцает: %v", m.lit)
+	}
+	since, base := m.lit["Linux.md"], lipgloss.NewStyle()
+	bright := base.Foreground(m.st.Palette.OpenFile).GetForeground()
+	if m.openStyle(base, "Linux.md").GetForeground() == bright {
+		t.Error("появился сразу ярким")
+	}
+	was, changes := false, 0
+	for i := 1; cmd != nil; i++ {
+		if i > 40 {
+			t.Fatal("кадры не кончаются")
+		}
+		m, cmd = m.flick(since.Add(time.Duration(i) * theme.PulseFrame))
+		if on := m.openStyle(base, "Linux.md").GetForeground() == bright; on != was {
+			was = on
+			changes++
+		}
+	}
+	if !was || changes != 1 || len(m.lit) != 0 {
+		t.Errorf("кончилось: горит %v, смен %d, осталось %v", was, changes, m.lit)
+	}
+	if _, cmd := m.lightUp([]string{"Linux.md"}, nil); cmd != nil {
+		t.Error("уже открытый мерцает")
+	}
+	if _, cmd := m.lightUp([]string{"старый.md"}, [][2]string{{"старый.md", "Linux.md"}}); cmd != nil {
+		t.Error("переименованный мерцает")
 	}
 }

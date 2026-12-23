@@ -71,3 +71,13 @@ func TestSuperscript(t *testing.T) {
 		}
 	}
 }
+
+// Появившийся знак сначала тусклый, потом горит и больше не гаснет.
+func TestAppeared(t *testing.T) {
+	since := time.Unix(100, 0)
+	for d := time.Duration(0); d < 2*time.Second; d += PulseFrame {
+		if got := Appeared(since.Add(d), since); got != (d >= AppearDim) {
+			t.Fatalf("%v: горит %v", d, got)
+		}
+	}
+}

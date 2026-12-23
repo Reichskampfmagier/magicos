@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"image/color"
+	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -14,7 +17,7 @@ import (
 
 // Метки в строках дерева. Слева — поле в две клетки, в нём одно из трёх, по
 // старшинству: «>>» — сюда отпустят перетаскиваемое, «>» — курсор, ⧐ —
-// открытый файл. Перед именем — ещё две: треугольник у папки (тусклее
+// файл открыт в одной из вкладок (оранжевый; открылся — сначала тусклый). Перед именем — ещё две: треугольник у папки (тусклее
 // имени), ↑ у слоя (к файлу над ним).
 //
 // Каждая метка — картинка kitty на две клетки (theme.FoldMark, Chevron,
@@ -80,6 +83,10 @@ func (m model) syncMarkPics() tea.Cmd {
 				Draw: func() []byte { return k.draw(cw, ch, fg) }})
 		}
 	}
+	for _, fg := range []color.Color{m.st.Palette.OpenFile, m.st.Faint(m.st.Palette.OpenFile)} { // горит и погас
+		specs = append(specs, theme.PicSpec{Key: m.markKey(markOpen, fg), Cols: 2, Rows: 1,
+			Draw: func() []byte { return markOpen.draw(cw, ch, fg) }})
+	}
 	return m.markPics.Sync(specs)
 }
 
@@ -110,7 +117,7 @@ func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
 	case cursor:
 		gutter = m.markCells(markCursor, s)
 	case m.isOpen(r):
-		gutter = m.markCells(markOpen, s)
+		gutter = m.markCells(markOpen, m.openStyle(s, r.path))
 	}
 	switch {
 	case r.e.dir:
@@ -131,8 +138,68 @@ func (m model) foldStyle(s lipgloss.Style) lipgloss.Style {
 	return s.Foreground(m.st.Header.GetForeground())
 }
 
-// isOpen — файл строки r сейчас открыт в текущей вкладке.
-func (m model) isOpen(r treeRow) bool { return m.file != "" && !r.e.dir && r.path == m.file }
+// isOpen — файл строки r открыт в какой-нибудь вкладке.
+func (m model) isOpen(r treeRow) bool { return !r.e.dir && slices.Contains(m.tabs, r.path) }
+
+// openStyle — знак открытого файла p в строке стиля s: оранжевый; только
+// что открытого — сначала тёмный того же цвета, потом горит.
+func (m model) openStyle(s lipgloss.Style, p string) lipgloss.Style {
+	c := m.st.Palette.OpenFile
+	if since, ok := m.lit[p]; ok && !theme.Appeared(m.now, since) {
+		c = m.st.Faint(c)
+	}
+	return s.Foreground(c)
+}
+
+// flickMsg — кадр загорания.
+type flickMsg time.Time
+
+func flickTick() tea.Cmd {
+	return tea.Tick(theme.PulseFrame, func(t time.Time) tea.Msg { return flickMsg(t) })
+}
+
+// lightUp — файлы, которых не было во вкладках (was), загораются;
+// переехавшие (moves) — не открыты, а переименованы.
+func (m model) lightUp(was []string, moves [][2]string) (model, tea.Cmd) {
+	var opened []string
+	for _, p := range m.tabs {
+		moved := slices.ContainsFunc(moves, func(mv [2]string) bool { return p == mv[1] || strings.HasPrefix(p, mv[1]+"/") })
+		if p != "" && !moved && !slices.Contains(was, p) {
+			opened = append(opened, p)
+		}
+	}
+	if len(opened) == 0 {
+		return m, nil
+	}
+	ticking := len(m.lit) > 0
+	m.now = time.Now()
+	lit := map[string]time.Time{}
+	maps.Copy(lit, m.lit)
+	for _, p := range opened {
+		lit[p] = m.now
+	}
+	m.lit = lit
+	if ticking {
+		return m, nil
+	}
+	return m, flickTick()
+}
+
+// flick — следующий кадр; все горят — кадры кончаются.
+func (m model) flick(t time.Time) (model, tea.Cmd) {
+	m.now = t
+	lit := map[string]time.Time{}
+	for p, since := range m.lit {
+		if !theme.Appeared(t, since) {
+			lit[p] = since
+		}
+	}
+	m.lit = lit
+	if len(lit) == 0 {
+		return m, nil
+	}
+	return m, flickTick()
+}
 
 // Перемещение мышью. Над папкой (или с Alt над файлом — вложить слоем) «>>»
 // стоит у неё самой; над файлом и ниже строк — между строками: «>>»

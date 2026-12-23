@@ -29,13 +29,14 @@ type model struct {
 	width, height int
 	set           settings
 	focus         focus
-	hover         focus // панель, над которой мышь была последней; noPanel — ни над какой
-	mouseY        int   // строка терминала, где мышь была в прошлый раз (motion)
-	menu          bool  // меню Alt+V (какие панели видны) открыто
-	menuSel       int   // выбранный пункт меню
-	help          bool  // подсказки сеткой (Ctrl+H зажата)
-	releases      bool  // терминал сообщает об отпускании клавиш
-	drag          bool  // мышь тянет границу между деревом и редактором
+	hover         focus                // панель, над которой мышь была последней; noPanel — ни над какой
+	mouseY        int                  // строка терминала, где мышь была в прошлый раз (motion)
+	lit           map[string]time.Time // файлы, чей знак ещё тусклый: когда открылись (treemarks.go)
+	menu          bool                 // меню Alt+V (какие панели видны) открыто
+	menuSel       int                  // выбранный пункт меню
+	help          bool                 // подсказки сеткой (Ctrl+H зажата)
+	releases      bool                 // терминал сообщает об отпускании клавиш
+	drag          bool                 // мышь тянет границу между деревом и редактором
 	err           string
 
 	base     string      // путь к базе (base.go); "" — без неё (тесты)
@@ -135,12 +136,20 @@ func (m model) save() tea.Cmd {
 // Update — после любого сообщения сетка Neovim подгоняется под место
 // редактора.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	was := m.focus
+	was, tabs, open := m.focus, m.tabs, m.open
 	m, cmd := m.update(msg)
+	var flick tea.Cmd
+	if open { // при открытии базы вкладки восстанавливаются сразу яркими
+		var moves [][2]string
+		if op, ok := msg.(treeOpMsg); ok {
+			moves = op.moves
+		}
+		m, flick = m.lightUp(tabs, moves)
+	}
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop())
+	return m.syncSize(), tea.Batch(cmd, flick, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop())
 }
 
 // isAlt — сама клавиша Alt.
@@ -198,6 +207,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m.mountsChanged(msg) // base.go
 	case baseCheckMsg:
 		return m.baseCheck()
+	case flickMsg:
+		return m.flick(time.Time(msg)) // treemarks.go
 	case blinkMsg:
 		return m.blink(time.Time(msg))
 	case treeReadMsg:

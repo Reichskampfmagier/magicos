@@ -102,3 +102,9 @@ func (s Styles) Blink(now, picked time.Time) color.Color {
 	}
 	return s.Gray[0]
 }
+
+// AppearDim — сколько только что появившийся знак тусклый; потом горит.
+const AppearDim = 400 * time.Millisecond
+
+// Appeared — загорелся ли в момент now знак, появившийся в момент since.
+func Appeared(now, since time.Time) bool { return now.Sub(since) >= AppearDim }
