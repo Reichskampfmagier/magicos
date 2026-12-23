@@ -65,7 +65,7 @@ func TestTreeCreate(t *testing.T) {
 	}
 	m = dkeys(t, m, txt("новая")...)
 	// Поле — окном под строкой курсора, строки дерева на месте.
-	if got := treeText(m); got[0] != " ▾ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│ новая▏") {
+	if got := treeText(m); got[0] != " ▾ Папка" || !strings.HasPrefix(got[1], "┌─ note ─") || !strings.HasPrefix(got[2], "│   новая▏") {
 		t.Fatalf("поле не окном у строки: %q", got)
 	}
 	m = dkeys(t, m, enterKey)
@@ -126,7 +126,7 @@ func TestTreeRename(t *testing.T) {
 	if f := m.tree.field; f == nil || string(f.text) != "а" || f.what != "rename" {
 		t.Fatalf("поле: %+v", f)
 	}
-	if got := strings.Join(treeText(m), "\n"); !strings.Contains(got, "┌─ rename ─") || !strings.Contains(got, "│ а▏") || !strings.Contains(got, "   а\n") {
+	if got := strings.Join(treeText(m), "\n"); !strings.Contains(got, "┌─ rename ─") || !strings.Contains(got, "│   а▏") || !strings.Contains(got, "   а\n") {
 		t.Fatalf("окно переименования:\n%s", got)
 	}
 	m = dkeys(t, m, clearKey)

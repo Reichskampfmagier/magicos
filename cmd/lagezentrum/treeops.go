@@ -19,7 +19,7 @@ import (
 )
 
 // Операции в дереве — как в ex, все с модификаторами:
-//   - Ctrl+A — меню создания note · folder, имя — полем прямо в дереве;
+//   - Ctrl+A — меню создания (типы файлов, icons.go, и папка), имя — полем прямо в дереве;
 //   - Ctrl+N — переименовать (поле на месте строки);
 //   - Alt+X — удалить: у строки «delete?», подтверждает Enter;
 //   - Ctrl+X, Ctrl+V — вырезать и вставить (перенос); мышью — перетащить;
@@ -39,17 +39,23 @@ import (
 
 // field — поле имени в дереве: новая заметка, новая папка или новое имя.
 type field struct {
-	what   string // "note", "folder", "rename"
+	what   string // тип файла (icons.go), "folder" или "rename"
 	dir    string // папка, где имя (от корня базы; "" — корень)
 	old    string // переименование: прежний путь
-	note   bool   // имя заметки: «.md» не показывается и дописывается
+	ext    string // окончание, которое не показывается и дописывается само («.md»)
 	text   []rune
 	pos    int
 	picked time.Time
 }
 
-// Пункты меню создания.
-var createItems = []sortItem{{"n", "note", "note"}, {"f", "folder", "folder"}}
+// createItems — пункты меню создания: все типы файлов и папка.
+var createItems = func() []sortItem {
+	var out []sortItem
+	for _, t := range fileTypes {
+		out = append(out, sortItem{t.letter, t.name, t.name})
+	}
+	return append(out, sortItem{"f", "folder", "folder"})
+}()
 
 // treeOpMsg — операция выполнена.
 type treeOpMsg struct {
@@ -96,12 +102,13 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		name := cur.e.name
-		note := cur.e.kind == kindNote
-		if note {
-			name = name[:len(name)-len(".md")]
+		ext := ""
+		if cur.e.kind == kindNote {
+			ext = ".md"
+			name = name[:len(name)-len(ext)]
 		}
 		m.err = ""
-		t.field = &field{what: "rename", dir: parentOf(cur.path), old: cur.path, note: note,
+		t.field = &field{what: "rename", dir: parentOf(cur.path), old: cur.path, ext: ext,
 			text: []rune(name), pos: len([]rune(name)), picked: time.Now()}
 		return m, m.startTick(), true
 	case "alt+x":
@@ -189,7 +196,8 @@ func (m model) createKey(k string) (model, tea.Cmd) {
 	t.create = false
 	dir := m.targetDir(t.index())
 	m.err = ""
-	t.field = &field{what: what, dir: dir, note: what == "note", picked: time.Now()}
+	ft, _ := typeNamed(what) // у папки окончания нет
+	t.field = &field{what: what, dir: dir, ext: ft.ext, picked: time.Now()}
 	var cmd tea.Cmd
 	if dir != "" && !t.open[dir] { // новое — видно внутри раскрытой папки
 		m, cmd = m.fold(dir, true)
@@ -211,8 +219,8 @@ func (m model) fieldKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd) {
 		m.tree.field = nil
 	case "enter":
 		name := strings.TrimSpace(string(f.text))
-		if f.note && name != "" && !strings.HasSuffix(strings.ToLower(name), ".md") {
-			name += ".md"
+		if name != "" && !strings.HasSuffix(strings.ToLower(name), f.ext) {
+			name += f.ext
 		}
 		if f.what == "rename" {
 			if name == "" || name == filepath.Base(f.old) {
@@ -588,13 +596,19 @@ func (m model) opDone(msg treeOpMsg) (model, tea.Cmd) {
 }
 
 // fieldBox — поле имени окном у строки (как меню): заголовок — что
-// вводится (note, folder, rename), в окне — текст и мигающая каретка. У
-// заметки «.md» не показывается, у папки — треугольник перед именем.
+// вводится (note, folder, rename), в окне — текст и мигающая каретка.
+// Дописываемое окончание не показывается; перед именем — значок.
 func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	f := m.tree.field
 	title := f.what
+	icon := ""
+	if f.what == "folder" {
+		icon = m.markCells(markFolded, m.foldStyle(st.List.File))
+	} else if t, ok := typeOf(f.old + f.ext); ok { // новое — по окончанию, прежнее — по имени
+		icon = m.markCells(t.mark, m.iconStyle(t, st.List.File))
+	}
 	inner := max(min(FieldW, treeW-2), len(title)+4)
-	room := max(inner-3-2*btoi(f.what == "folder"), 2) // пробелы по краям, каретка, треугольник
+	room := max(inner-3-2*btoi(icon != ""), 2) // пробелы по краям, каретка, значок
 	before, after := safeName(string(f.text[:f.pos])), safeName(string(f.text[f.pos:]))
 	keep := min(ansi.StringWidth(after), room/2) // после каретки — не больше половины
 	if w := ansi.StringWidth(before); w > room-keep {
@@ -602,10 +616,7 @@ func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	}
 	after = ansi.Truncate(after, max(room-ansi.StringWidth(before), 0), "…")
 	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Render(theme.GlyphCaret)
-	line := " "
-	if f.what == "folder" {
-		line += m.markCells(markFolded, m.foldStyle(st.List.File))
-	}
+	line := " " + icon
 	line += st.List.File.Render(before) + caret + st.List.File.Render(after)
 	line += strings.Repeat(" ", max(inner-lipgloss.Width(line), 0))
 	top := st.Tabs([]theme.Tab{{Name: title}}, -1, inner)
@@ -631,7 +642,11 @@ func (m model) opsHints() ([]theme.KeyHint, bool) {
 	case t.field != nil:
 		return []theme.KeyHint{{Key: "enter", Do: "save"}, {Key: "esc", Do: "cancel"}}, true
 	case t.create:
-		return []theme.KeyHint{{Key: "esc", Do: "close"}, {Key: "space", Do: "pick"}, {Key: "n", Do: "note"}, {Key: "f", Do: "folder"}}, true
+		h := []theme.KeyHint{{Key: "esc", Do: "close"}, {Key: "space", Do: "pick"}}
+		for _, it := range createItems {
+			h = append(h, theme.KeyHint{Key: it.letter, Do: it.name})
+		}
+		return h, true
 	case t.confirm != "":
 		return []theme.KeyHint{{Key: "enter", Do: "delete"}, {Key: "esc", Do: "cancel"}}, true
 	}

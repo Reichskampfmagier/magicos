@@ -85,6 +85,9 @@ func treeText(m model) []string {
 				break
 			}
 		}
+		for _, ft := range fileTypes { // значок типа — как пустое место; у слоя он после ↑
+			s = strings.Replace(strings.Replace(s, "↑ "+ft.mark.glyph()+" ", "↑ ", 1), ft.mark.glyph()+" ", "  ", 1)
+		}
 		if s = strings.TrimRight(s, " "); s != "" {
 			out = append(out, s)
 		}

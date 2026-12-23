@@ -38,7 +38,7 @@ func layersBase(t *testing.T) string {
 // без родителя и спутник не заметки — обычные папки.
 func TestLayersView(t *testing.T) {
 	m := treeModel(t, layersBase(t))
-	want := []string{" ▸ Linux", " ▸ ничей.md.layers", " ▸ фото.png.layers", "   Linux", "   день", "   ↑ разбор", "   ↑ фото.png", "   фото.png"}
+	want := []string{" ▸ Linux", " ▸ ничей.md.layers", " ▸ фото.png.layers", "   Linux", "   день", "   ↑ разбор", "   ↑   фото.png", "   фото.png"}
 	if got := treeText(m); !slices.Equal(got, want) {
 		t.Fatalf("дерево:\n%q\nждали:\n%q", got, want)
 	}
@@ -304,7 +304,7 @@ func TestDropPlace(t *testing.T) {
 	// Alt нажали и отпустили, мышь стоит.
 	drag("яма.md", "день.md", 0)
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyLeftAlt, Mod: tea.ModAlt})
-	if d := m.dropTo(); d.kind != dropInto || !strings.HasPrefix(ansi.Strip(m.treeRows(m.st, m.layout())[row("день.md")]), " >> ") {
+	if d := m.dropTo(); d.kind != dropInto || !strings.HasPrefix(ansi.Strip(m.treeRows(m.st, m.layout())[row("день.md")]), " >>") {
 		t.Errorf("Alt: %+v", d)
 	}
 	mm, _ := m.Update(tea.KeyReleaseMsg{Code: tea.KeyLeftAlt})
@@ -323,7 +323,7 @@ func TestTreeMarksText(t *testing.T) {
 		return m.treeBody(m.st, m.layout())[i]
 	}
 	m.file, m.tabs = "Linux.md", []string{"Linux.md"}
-	for p, want := range map[string]string{"день.md": " >   день", "Linux.md": " ⧐   Linux", "день.md.layers/разбор.md": "     ↑ разбор", "Linux": "   ▸ Linux"} {
+	for p, want := range map[string]string{"день.md": " > ▯ день", "Linux.md": " ⧐ ▯ Linux", "день.md.layers/разбор.md": "     ↑ ▯ разбор", "Linux": "   ▸ Linux"} {
 		if got := strings.TrimRight(ansi.Strip(line(p)), " "); got != want {
 			t.Errorf("%s: %q, ждали %q", p, got, want)
 		}
@@ -336,7 +336,7 @@ func TestTreeMarksText(t *testing.T) {
 	if got := line("Linux.md"); !bg(got) || !strings.HasPrefix(ansi.Strip(got), " ⧐ ") {
 		t.Errorf("открыт в другой вкладке: %q", got)
 	}
-	if got := strings.TrimRight(ansi.Strip(line(m.file)), " "); got != " ⧐   ↑ разбор" {
+	if got := strings.TrimRight(ansi.Strip(line(m.file)), " "); got != " ⧐   ↑ ▯ разбор" {
 		t.Errorf("открытый слой: %q", got)
 	}
 	m = at(t, m, m.file)

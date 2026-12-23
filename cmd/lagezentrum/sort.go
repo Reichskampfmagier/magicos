@@ -143,7 +143,8 @@ func (m model) sortHints() []theme.KeyHint {
 }
 
 // treeTitle — верхняя линия над деревом: «files» слева, сортировка справа
-// — оранжевым, как в ex: ключ («A-z», size, created, modified) и стрелка
+// — серым, как прочие подписи рамки (в ex оранжевая: там она важнее): ключ
+// («A-z», size, created, modified) и стрелка
 // направления.
 func (m model) treeTitle(st theme.Styles, w int) string {
 	left := title(st, "files", m.focus == focusTree, w)
@@ -153,7 +154,7 @@ func (m model) treeTitle(st theme.Styles, w int) string {
 			name = it.name
 		}
 	}
-	ind := st.SortKey.Render(name+" ") + m.sortArrow(st)
+	ind := st.Row.Render(name+" ") + m.sortArrow(st)
 	iw := ansi.StringWidth(ind)
 	lw := ansi.StringWidth(ansi.Strip(st.FrameLine(1) + st.TabRow([]theme.Tab{{Name: "files"}}, -1)))
 	if lw+iw+3 > w {
@@ -174,7 +175,7 @@ const SortPicID = 0x1A6100
 
 // sortPicKey — ключ картинки стрелки: размер клетки, цвет и направление.
 func (m model) sortPicKey(down bool) string {
-	return fmt.Sprint("sort", m.cw, m.ch, m.st.Palette.SortKey, down)
+	return fmt.Sprint("sort", m.cw, m.ch, m.st.Row.GetForeground(), down)
 }
 
 // syncSortPics — передать терминалу картинки стрелок, которых у него ещё
@@ -185,7 +186,7 @@ func (m model) syncSortPics() tea.Cmd {
 	if !m.open || !m.bgKnown || m.cw <= 0 || m.ch <= 0 || m.sortPics == nil {
 		return nil
 	}
-	cw, ch, c := m.cw, m.ch, m.st.Palette.SortKey
+	cw, ch, c := m.cw, m.ch, m.st.Row.GetForeground()
 	var specs []theme.PicSpec
 	for _, down := range []bool{true, false} {
 		specs = append(specs, theme.PicSpec{Key: m.sortPicKey(down), Cols: 1, Rows: 1,
@@ -205,5 +206,5 @@ func (m model) sortArrow(st theme.Styles) string {
 	if !down {
 		g = theme.GlyphAsc
 	}
-	return st.SortKey.Bold(true).Render(g)
+	return st.Row.Bold(true).Render(g)
 }

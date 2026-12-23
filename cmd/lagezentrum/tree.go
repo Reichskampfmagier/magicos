@@ -41,7 +41,9 @@ type kind int
 const (
 	kindOther kind = iota // серый, не открывается
 	kindNote              // .md
-	kindText              // .brht — журнал, пока как обычный текст
+	kindText              // .brht — журнал Berichte
+	kindSuper             // суперфайл
+	kindBoard             // доска
 )
 
 // entry — строка папки. size у папки — -1: папки не обходим ради цифры.
@@ -240,11 +242,8 @@ func readDir(dir string) ([]entry, error) {
 		}
 		statEntry(filepath.Join(dir, name), &e) // ошибка stat не убирает строку
 		if !e.dir {
-			switch lower := strings.ToLower(name); {
-			case strings.HasSuffix(lower, ".md"):
-				e.kind = kindNote
-			case strings.HasSuffix(lower, ".brht"):
-				e.kind = kindText
+			if t, ok := typeOf(name); ok { // icons.go
+				e.kind = t.kind
 			}
 		}
 		out = append(out, e)
@@ -675,7 +674,7 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	if r.e.kind == kindNote {
 		name = name[:len(name)-len(".md")]
 	}
-	room := max(w-TreeGutter-2*r.depth-2, 1) // 2 — метка перед именем
+	room := max(w-TreeGutter-2*r.depth-2-2*btoi(r.layer), 1) // 2 — метка перед именем, у слоя их две
 	chip := ""
 	if m.tree.confirm == r.path { // вопрос виден и без курсора
 		chip = " " + st.Chip(theme.Alert, m.tree.ask) // как в ex

@@ -51,6 +51,11 @@ const (
 	GlyphUp       = "↑"
 	GlyphMove     = ">>"
 	GlyphOpenFile = "⧐"
+	// Типы файлов базы (lagezentrum), в kitty — картинками (IconMark).
+	GlyphNote      = "▯"
+	GlyphBericht   = "▤"
+	GlyphSuperfile = "§"
+	GlyphBoard     = "▦"
 
 	// GlyphCheck — проверь перед действием: не та раскладка, Caps Lock
 	// (меню авторизации neugier-guard). Оранжевый.

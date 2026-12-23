@@ -17,11 +17,12 @@ import (
 
 // Метки в строках дерева. Слева — поле в две клетки, в нём одно из трёх, по
 // старшинству: «>>» — сюда отпустят перетаскиваемое, «>» — курсор, ⧐ —
-// файл открыт в одной из вкладок (оранжевый; открылся — сначала тусклый). Перед именем — ещё две: треугольник у папки (тусклее
-// имени), ↑ у слоя (к файлу над ним).
+// файл открыт в одной из вкладок (оранжевый; открылся — сначала тусклый).
+// Перед именем — ещё две: треугольник у папки или значок типа файла
+// (icons.go), тусклее имени; у слоя перед значком — ↑ (к файлу над ним).
 //
 // Каждая метка — картинка kitty на две клетки (theme.FoldMark, Chevron,
-// UpArrow, OpenMark): знаки из шрифта мелкие и разной величины. Картинки
+// UpArrow, OpenMark, IconMark): знаки из шрифта мелкие и разной величины. Картинки
 // передаются терминалу один раз на размер клетки и цвет; пока их нет или
 // терминал не kitty — знаком.
 
@@ -42,13 +43,18 @@ const (
 	markMove
 	markLayer
 	markOpen
+	markNote // типы файлов (icons.go)
+	markBericht
+	markSuper
+	markBoard
 	nMarks
 )
 
 // glyph — метка знаком.
 func (k mark) glyph() string {
 	return [nMarks]string{theme.GlyphFolded, theme.GlyphUnfolded, theme.GlyphRight,
-		theme.GlyphMove, theme.GlyphUp, theme.GlyphOpenFile}[k]
+		theme.GlyphMove, theme.GlyphUp, theme.GlyphOpenFile,
+		theme.GlyphNote, theme.GlyphBericht, theme.GlyphSuperfile, theme.GlyphBoard}[k]
 }
 
 // draw — метка картинкой на две клетки w×h.
@@ -62,6 +68,8 @@ func (k mark) draw(w, h int, c color.Color) []byte {
 		return theme.UpArrow(w, h, c)
 	case markOpen:
 		return theme.OpenMark(w, h, c)
+	case markNote, markBericht, markSuper, markBoard:
+		return theme.IconMark(w, h, c, icons[k])
 	}
 	return theme.FoldMark(w, h, c, k == markUnfolded)
 }
@@ -80,7 +88,7 @@ func (m model) syncMarkPics() tea.Cmd {
 	}
 	cw, ch := m.cw, m.ch
 	var specs []theme.PicSpec
-	for k := range nMarks {
+	for k := range markNote {
 		for _, s := range []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st), m.st.Row, m.st.Header, m.st.Dim} {
 			fg := s.GetForeground()
 			specs = append(specs, theme.PicSpec{Key: m.markKey(k, fg), Cols: 2, Rows: 1,
@@ -90,6 +98,11 @@ func (m model) syncMarkPics() tea.Cmd {
 	for _, fg := range []color.Color{m.st.Palette.OpenFile, m.st.Faint(m.st.Palette.OpenFile)} { // горит и погас
 		specs = append(specs, theme.PicSpec{Key: m.markKey(markOpen, fg), Cols: 2, Rows: 1,
 			Draw: func() []byte { return markOpen.draw(cw, ch, fg) }})
+	}
+	for _, t := range fileTypes { // у значка типа цвет один
+		fg := m.iconStyle(t, m.st.Row).GetForeground()
+		specs = append(specs, theme.PicSpec{Key: m.markKey(t.mark, fg), Cols: 2, Rows: 1,
+			Draw: func() []byte { return t.mark.draw(cw, ch, fg) }})
 	}
 	return m.markPics.Sync(specs)
 }
@@ -134,10 +147,29 @@ func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
 			k = markUnfolded
 		}
 		before = m.markCells(k, m.foldStyle(s))
-	case r.layer:
-		before = m.markCells(markLayer, s)
+	default:
+		if t, ok := typeOf(r.e.name); ok {
+			before = m.markCells(t.mark, m.iconStyle(t, s))
+		}
+		if r.layer {
+			before = m.markCells(markLayer, s) + before
+		}
 	}
 	return sel + gutter + s.Render(strings.Repeat("  ", r.depth)) + before
+}
+
+// iconStyle — значок типа t в строке стиля s: тусклый цвет типа, фон
+// строки.
+func (m model) iconStyle(t fileType, s lipgloss.Style) lipgloss.Style {
+	switch t.kind {
+	case kindText:
+		return s.Foreground(m.st.Palette.IconBericht)
+	case kindSuper:
+		return s.Foreground(m.st.Palette.IconSuper)
+	case kindBoard:
+		return s.Foreground(m.st.Palette.IconBoard)
+	}
+	return s.Foreground(m.st.Palette.IconNote)
 }
 
 // foldStyle — треугольник папки в строке стиля s: тусклее имени, фон

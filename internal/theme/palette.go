@@ -111,6 +111,10 @@ type Palette struct {
 	// OpenFile — знак открытого файла в дереве (lagezentrum).
 	OpenFile color.Color
 
+	// IconNote, IconBericht, IconSuper, IconBoard — значки типов файлов
+	// (lagezentrum): не состояние, а тип, поэтому тусклые. Пробные.
+	IconNote, IconBericht, IconSuper, IconBoard color.Color
+
 	// Folder — имя папки в списке файлов (minicommander): синий. Это не
 	// состояние, а тип строки. Оттенок пробный.
 	Folder color.Color
@@ -219,19 +223,23 @@ func NewPalette(bg color.Color) Palette {
 	// Рамка — серая. Первый акцент — насыщенный и чуть темнее, чем «активно».
 	p.Line = p.Gray[1]
 	p.Accent = c("#2BB04F")
-	p.Accent2 = c("#E35FE8")   // маджента-орхидея (пробный)
-	p.Notice = c("#5C9DFF")    // синий (пробный)
-	p.SortKey = c("#F2A65A")   // оранжевый (пробный) — как Progress
-	p.OpenFile = c("#F2A65A")  // оранжевый — как SortKey
-	p.Folder = c("#5C9DFF")    // синий (пробный) — пока как Notice
-	p.SelBg = c("#FFFFFF")     // инверсия: белый фон
-	p.SelFg = c("#000000")     // инверсия: чёрный текст
-	p.ListSelBg = c("#2A2A2A") // подложка выделения (пробный)
-	p.Crosshair = c("#F04D4D") // красный из макета карты
-	p.LogoTop = c("#A85CFF")   // фиолетовый (пробный)
-	p.LogoShine = c("#FFFFFF") // блик — белый
-	p.BusyDeep = c("#6528D8")  // тёмный насыщенный фиолетовый (пробный)
-	p.MapInk = p.Gray[2]       // приглушённые тайлы (пробный)
+	p.Accent2 = c("#E35FE8")     // маджента-орхидея (пробный)
+	p.Notice = c("#5C9DFF")      // синий (пробный)
+	p.SortKey = c("#F2A65A")     // оранжевый (пробный) — как Progress
+	p.OpenFile = c("#F2A65A")    // оранжевый — как SortKey
+	p.IconNote = c("#9A8F78")    // тусклый песочный
+	p.IconBericht = c("#A8794A") // тусклый оранжевый
+	p.IconSuper = c("#4A9A94")   // тусклый бирюзовый
+	p.IconBoard = c("#5078AE")   // тусклый синий
+	p.Folder = c("#5C9DFF")      // синий (пробный) — пока как Notice
+	p.SelBg = c("#FFFFFF")       // инверсия: белый фон
+	p.SelFg = c("#000000")       // инверсия: чёрный текст
+	p.ListSelBg = c("#2A2A2A")   // подложка выделения (пробный)
+	p.Crosshair = c("#F04D4D")   // красный из макета карты
+	p.LogoTop = c("#A85CFF")     // фиолетовый (пробный)
+	p.LogoShine = c("#FFFFFF")   // блик — белый
+	p.BusyDeep = c("#6528D8")    // тёмный насыщенный фиолетовый (пробный)
+	p.MapInk = p.Gray[2]         // приглушённые тайлы (пробный)
 	if bg == nil {
 		bg = fallbackBg
 	}
