@@ -208,7 +208,7 @@ func (m model) iconBox() iconBox {
 	if m.shownKey != nil { // ключ восстановления — целиком, значок уступает место
 		return iconBox{0, ih}
 	}
-	cols := min(framedCols(ih), iw-WindowText)
+	cols := min(framedCols(ih), iw-WindowText-IconGap)
 	if cols < theme.BigGlyphW { // узкий терминал: значку не место — всё тексту
 		cols = 0
 	}

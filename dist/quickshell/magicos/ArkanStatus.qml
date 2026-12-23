@@ -274,7 +274,7 @@ Scope {
 			readonly property real bw: Math.max(1, Math.round(lh / 20)) // толщина линии
 			readonly property real pad: Math.round(lh / 2)               // от линии до текста
 			readonly property real iconGap: Math.round(lh / 3)           // от линии до значка
-			readonly property real iconSpace: cw                         // от текста до значка (и пробел в конце строк)
+			readonly property real iconSpace: cw * 2                     // от текста до значка (и пробел в конце строк)
 			color: Theme.bg
 			border.color: Theme.line
 			border.width: bw

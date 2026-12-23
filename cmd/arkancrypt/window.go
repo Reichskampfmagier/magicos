@@ -44,9 +44,10 @@ import (
 // текст не сужается. Ключ восстановления длиннее — на его экране значка
 // нет.
 const (
-	WindowCols = 60
+	WindowCols = 62
 	WindowRows = 10
 	WindowText = 38
+	IconGap    = 2 // пустые колонки между текстом и значком
 	AppID      = "magicos-arkancrypt"
 )
 
@@ -117,7 +118,10 @@ func (m model) framed(st theme.Styles) (top string, rows []string, bottom string
 func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 	box := m.iconBox()
 	box.rows = ih
-	tw := iw - box.cols
+	tw, gap := iw-box.cols, ""
+	if box.cols > 0 {
+		tw, gap = tw-IconGap, strings.Repeat(" ", IconGap)
+	}
 	long := m.longStatus(st, iw, tw)
 	long = long[:min(len(long), max(ih-1, 0))]
 
@@ -172,7 +176,7 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 		if i < len(text) {
 			t = ansi.Truncate(text[i], tw, "…")
 		}
-		rows[i] = pad(t, tw) + icon[i]
+		rows[i] = pad(t, tw) + gap + icon[i]
 	}
 	return rows
 }
