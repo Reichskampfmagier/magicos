@@ -47,10 +47,10 @@ const (
 	// (GlyphRight), слой — стрелка к своему файлу над ним (GlyphUp),
 	// перемещение — сюда отпустят (GlyphMove), открытый файл
 	// (GlyphOpenFile).
-	GlyphRight    = "→"
+	GlyphRight    = ">"
 	GlyphUp       = "↑"
-	GlyphMove     = "⇒"
-	GlyphOpenFile = "⧋"
+	GlyphMove     = ">>"
+	GlyphOpenFile = "⧐"
 
 	// GlyphCheck — проверь перед действием: не та раскладка, Caps Lock
 	// (меню авторизации neugier-guard). Оранжевый.

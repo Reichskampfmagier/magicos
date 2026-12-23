@@ -1,14 +1,10 @@
 package main
 
 import (
-	"errors"
 	"os"
-	"path/filepath"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
-	"magicos/internal/polkit"
 )
 
 // Удаление архива — в настройках, строка delete archive. X ставит у строки
@@ -22,7 +18,8 @@ import (
 //  3. cryptsetup erase затирает слоты ключей в заголовке: на SSD блоки
 //     удалённого файла могут пережить удаление, но без слотов их не
 //     открыть даже паролем;
-//  4. файл архива удаляется, ссылка ~/Depot — тоже, если она наша.
+//  4. файл архива удаляется, ссылка ~/Depot — тоже, если она наша. Archive.img
+//     — ссылка (архив на другом диске) — удаляются и она, и сам файл.
 //
 // Бэкапы (~/arkancrypt-*.tar.zst) остаются: из них архив восстанавливается
 // (R) — со старым паролем.
@@ -48,78 +45,50 @@ type deletedMsg struct {
 
 // deleteArchive — проверить пароль, закрыть (closeArchive), затереть ключи,
 // удалить файл и ссылку ~/Depot.
-func deleteArchive(p paths, closeArchive func() (archState, error), pass []byte) deletedMsg {
-	archive := p.Archive()
-	if looksLikeKey(pass) {
-		return deletedMsg{err: errKeyAsPass}
-	}
-	if _, err := passSlot(archive, pass); err != nil {
+func deleteArchive(p paths, closeArchive func() doneMsg, pass []byte) deletedMsg {
+	file := p.realArchive()
+	if err := notTheKey(file, pass); err != nil {
 		return deletedMsg{err: err}
 	}
-	if s, err := closeArchive(); err != nil {
-		msg := deletedMsg{err: err}
-		if errors.Is(err, errBusy) {
-			msg.holders = holders(s.Mount)
-		}
-		return msg
-	}
-	if _, err := cryptsetup(nil, nil, "erase", "--batch-mode", archive); err != nil {
+	if _, err := passSlot(file, pass); err != nil {
 		return deletedMsg{err: err}
 	}
-	if err := os.Remove(archive); err != nil {
+	if done := closeArchive(); done.err != nil {
+		return deletedMsg{holders: done.holders, err: done.err}
+	}
+	if _, err := cryptsetup(nil, nil, "erase", "--batch-mode", file); err != nil {
 		return deletedMsg{err: err}
+	}
+	err := os.Remove(file)
+	if err == nil && file != p.Archive() && p.exists() {
+		err = os.Remove(p.Archive())
+	}
+	if err != nil {
+		return deletedMsg{err: plainf("keys erased, delete the file yourself · %s", tilde(p, file))}
 	}
 	unlinkDepot(p)
 	return deletedMsg{}
 }
 
-// closeWith — закрыть архив, как F: через агент polkit, если он есть.
-func closeWith(u udisks, p paths, agent *polkit.Agent) func() (archState, error) {
-	return func() (s archState, err error) {
-		do := func() error {
-			s, err = u.close(p)
-			return nil
-		}
-		if agent != nil {
-			agent.With(do)
-		} else {
-			do()
-		}
-		return s, err
-	}
-}
-
-// unlinkDepot — убрать ~/Depot, если это наша ссылка на архив; чужое не
-// трогаем.
-func unlinkDepot(p paths) {
-	if cur, err := os.Readlink(p.Depot()); err == nil && cur == filepath.Join(p.MountLink(), "depot") {
-		os.Remove(p.Depot())
-	}
-}
-
 // openDelete — X на строке delete archive: вопрос, отсчёт и поле пароля.
 func (m model) openDelete() (tea.Model, tea.Cmd) {
-	m.status = ""
-	mm, cmd := m.openForm(formDelete)
-	m = mm.(model)
 	m.delAt = time.Now()
-	return m, cmd
+	return m.openForm(formDelete)
 }
 
 // startDelete — пароль введён, отсчёт прошёл: удалить в фоне.
 func (m model) startDelete() (tea.Model, tea.Cmd) {
 	pass := m.old.bytes()
 	m.dropForm()
-	m.status, m.working = "", "deleting"
-	u, p, agent := m.u, m.p, m.agent
-	run := func() tea.Msg {
+	m.begin("deleting")
+	u, p := m.u, m.p
+	return m, m.jobs.do(func() tea.Msg {
 		defer clear(pass)
-		lock, err := lockState(p, "deleting")
+		lock, err := lockWait(p, "deleting", LockWait)
 		if err != nil {
 			return deletedMsg{err: err}
 		}
 		defer lock.Close()
-		return deleteArchive(p, closeWith(u, p, agent), pass)
-	}
-	return m, tea.Batch(run, m.tick())
+		return deleteArchive(p, func() doneMsg { return closeWith(u, p) }, pass)
+	})
 }

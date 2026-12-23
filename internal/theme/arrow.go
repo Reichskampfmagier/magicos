@@ -115,68 +115,69 @@ func FoldMark(w, h int, c color.Color, open bool) []byte {
 	})
 }
 
-// Dir — куда смотрит стрелка.
-type Dir int
-
-const (
-	DirRight Dir = iota
-	DirUp
-)
-
-// LineArrow — стрелка тонкой линией картинкой на две клетки w×h пикселей
-// (PNG, 2w×h): вправо — курсор дерева, вверх — слой под своим файлом.
-// double — с двойным древком (⇒): перемещение. Без картинок — GlyphRight,
-// GlyphUp, GlyphMove.
-func LineArrow(w, h int, c color.Color, dir Dir, double bool) []byte {
+// Chevron — уголок «>» картинкой на две клетки w×h пикселей (PNG, 2w×h):
+// курсор дерева; double — «>>», перемещение. Без картинок — GlyphRight,
+// GlyphMove.
+func Chevron(w, h int, c color.Color, double bool) []byte {
 	p := NewPicture(2*w, h)
-	drawArrow(p, float64(w)*MarkMidX, float64(h)*MarkMid, markSide(w, h), c, dir, double)
+	drawChevron(p, float64(w)*MarkMidX, float64(h)*MarkMid, markSide(w, h), c, double)
 	return encode(p)
 }
 
-// DropLine — место между двумя строками, куда ляжет перетаскиваемое:
-// двойная стрелка у левого края и линия от клетки from до правого, всего
-// cells клеток (PNG, высота — одна клетка). Кладётся поверх кадра серединой на границу строк
-// (ImageBetween).
-func DropLine(w, h, cells, from int, c color.Color) []byte {
-	p := NewPicture(w*cells, h)
-	side, cx, cy := markSide(w, h), float64(w)*MarkMidX, float64(h)/2
-	drawArrow(p, cx, cy, side, c, DirRight, true)
-	t := math.Max(side*MarkStroke, 1.2)
-	p.Line(float64(w*from), cy, float64(w*cells), cy, t, 0, c)
-	return encode(p)
-}
-
-// drawArrow кладёт на p стрелку длиной side серединой в (cx, cy).
-func drawArrow(p *Picture, cx, cy, side float64, c color.Color, dir Dir, double bool) {
+// UpArrow — стрелка вверх тонкой линией картинкой на две клетки w×h
+// пикселей (PNG, 2w×h): слой под своим файлом. Без картинок — GlyphUp.
+func UpArrow(w, h int, c color.Color) []byte {
+	side := markSide(w, h)
+	cx, cy := float64(w)*MarkMidX, float64(h)*MarkMid
 	t := math.Max(side*MarkStroke, 1.2) / 2 // половина толщины линии
-	l := side/2 - t                         // остриё
-	head := side * ArrowHeadSize
-	gap := 0.0 // от середины до каждого древка
-	if double {
-		gap = math.Max(side*0.16, 2*t)
-	}
-	fillShape(p, c, 0, 0, float64(p.W), float64(p.H), func(x, y float64) bool {
-		u, v := x-cx, math.Abs(y-cy)
-		if dir == DirUp {
-			u, v = cy-y, math.Abs(x-cx)
-		}
-		return segDist(u, v, l, 0, l-head, head) <= t || // наконечник
-			segDist(u, v, -l, gap, l-gap, gap) <= t // древко
+	l, head := side/2-t, side*UpArrowHead
+	return triangle(2*w, h, c, 0, 0, float64(2*w), float64(h), func(x, y float64) bool {
+		u, v := cy-y, math.Abs(x-cx)
+		return segDist(u, v, l, 0, l-head, head) <= t || segDist(u, v, -l, 0, l, 0) <= t
 	})
 }
 
-// OpenMark — знак открытого файла (⧋, GlyphOpenFile) картинкой на две
-// клетки w×h пикселей (PNG, 2w×h): контур треугольника и черта под ним.
+// DropLine — место между двумя строками, куда ляжет перетаскиваемое:
+// «>>» у левого края и линия от клетки from до правого, всего cells клеток
+// (PNG, высота — одна клетка). Кладётся поверх кадра серединой на границу
+// строк (ImageBetween).
+func DropLine(w, h, cells, from int, c color.Color) []byte {
+	p := NewPicture(w*cells, h)
+	side, cy := markSide(w, h), float64(h)/2
+	drawChevron(p, float64(w)*MarkMidX, cy, side, c, true)
+	p.Line(float64(w*from), cy, float64(w*cells), cy, math.Max(side*MarkStroke, 1.2), 0, c)
+	return encode(p)
+}
+
+// drawChevron кладёт на p уголок «>» (double — два подряд) серединой в
+// (cx, cy).
+func drawChevron(p *Picture, cx, cy, side float64, c color.Color, double bool) {
+	t := math.Max(side*MarkStroke, 1.2) / 2
+	a := side * ChevronSize // половина высоты и ширина уголка
+	shift := 0.0            // от середины до каждого из двух
+	if double {
+		shift = side * 0.22
+	}
+	fillShape(p, c, 0, 0, float64(p.W), float64(p.H), func(x, y float64) bool {
+		u, v := x-cx, math.Abs(y-cy)
+		return segDist(u-shift, v, a/2, 0, -a/2, a) <= t || segDist(u+shift, v, a/2, 0, -a/2, a) <= t
+	})
+}
+
+// OpenMark — знак открытого файла картинкой на две клетки w×h пикселей
+// (PNG, 2w×h): ⧋, повёрнутый остриём вправо, — черта и контур
+// треугольника.
 func OpenMark(w, h int, c color.Color) []byte {
 	side := markSide(w, h)
 	cx, cy := float64(w)*MarkMidX, float64(h)*MarkMid
 	t := math.Max(side*MarkStroke, 1.2) / 2
 	a := side/2 - t
-	top, bar := cy-side/2+t, cy+side/2-t
-	base := bar - 4.2*t
+	bar, tip := cx-side/2+t, cx+side/2-t
+	base := bar + 4.2*t
 	return triangle(2*w, h, c, 0, 0, float64(2*w), float64(h), func(x, y float64) bool {
-		return segDist(x, y, cx-a, base, cx+a, base) <= t || segDist(x, y, cx-a, base, cx, top) <= t ||
-			segDist(x, y, cx+a, base, cx, top) <= t || segDist(x, y, cx-a, bar, cx+a, bar) <= t
+		v := math.Abs(y - cy)
+		return segDist(x, v, base, 0, base, a) <= t || segDist(x, v, base, a, tip, 0) <= t ||
+			segDist(x, v, bar, 0, bar, a) <= t
 	})
 }
 
@@ -189,12 +190,13 @@ func markSide(w, h int) float64 { return math.Min(float64(w)*MarkSize, float64(h
 // (как у строчных букв), MarkStroke — толщина линии в долях стороны.
 // Пробные.
 const (
-	MarkSize      = 1.3
-	MarkMidX      = 0.75
-	MarkMid       = 0.52
-	MarkStroke    = 0.13
-	ArrowHeadSize = 0.36
-	FoldSize      = 1.0
+	MarkSize    = 1.3
+	MarkMidX    = 0.75
+	MarkMid     = 0.52
+	MarkStroke  = 0.13
+	UpArrowHead = 0.36
+	ChevronSize = 0.34
+	FoldSize    = 0.8
 )
 
 // segDist — расстояние от точки до отрезка.

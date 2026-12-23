@@ -108,3 +108,54 @@ func TestSubject(t *testing.T) {
 		t.Fatalf("%v", d)
 	}
 }
+
+// Ответ на запрос, которого уже нет (polkitd передумал, окно закрывается),
+// не ждёт вечно, а пароль затирается; живой запрос отвечает итогом.
+func TestRequestDone(t *testing.T) {
+	gone := Request{Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
+	close(gone.Done)
+	pass := []byte("s3cret")
+	if err := gone.Answer(pass); err != ErrCanceled {
+		t.Errorf("answer to a finished request: %v", err)
+	}
+	if string(pass) != "\x00\x00\x00\x00\x00\x00" {
+		t.Errorf("password left in memory: %q", pass)
+	}
+	gone.Cancel()
+
+	live := Request{Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
+	go func() {
+		<-live.Reply
+		live.Result <- ErrWrongPassword
+		if p := <-live.Reply; p != nil {
+			t.Errorf("cancel sent %q", p)
+		}
+		close(live.Done)
+	}()
+	if err := live.Answer([]byte("x")); err != ErrWrongPassword {
+		t.Errorf("answer: %v", err)
+	}
+	live.Cancel()
+	<-live.Done
+
+	// Итог и конец запроса — в один миг: итог не теряется.
+	for range 100 {
+		both := Request{Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
+		go func() { <-both.Reply; both.Result <- nil; close(both.Done) }()
+		if err := both.Answer([]byte("x")); err != nil {
+			t.Fatalf("result lost: %v", err)
+		}
+	}
+}
+
+// Stop: запрос, который ждёт пароля, получает отказ, как и новые.
+func TestStop(t *testing.T) {
+	a := &Agent{actions: map[string]bool{}, requests: make(chan Request), canceled: map[string]chan struct{}{}, stop: make(chan struct{})}
+	a.Stop()
+	a.Stop() // повторно — ничего
+	select {
+	case <-a.stop:
+	default:
+		t.Error("not stopped")
+	}
+}

@@ -25,7 +25,7 @@ func same(a, b color.Color) bool { return hex(a) == hex(b) }
 func TestAnimOpening(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
-	m.snap = snapshot{exists: true, s: archState{Stage: stClosed}}
+	m.snap = snapshot{exists: true, free: MinFree, s: archState{Stage: stClosed}}
 	m = key(m, tea.KeyEnter, "")
 	if !m.asking || m.anim.dir != "opening" {
 		t.Fatalf("password field must start the opening animation, got %q", m.anim.dir)
@@ -61,7 +61,7 @@ func TestAnimOpening(t *testing.T) {
 	// Отмена: Esc в поле пароля — архив как был, ядро не поворачивается.
 	m = newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
-	m.snap = snapshot{exists: true, s: archState{Stage: stClosed}}
+	m.snap = snapshot{exists: true, free: MinFree, s: archState{Stage: stClosed}}
 	m = key(key(m, tea.KeyEnter, ""), tea.KeyEscape, "")
 	if m.anim.dir != "" || m.ending.dir != "opening" {
 		t.Fatal("esc must stop the animation and wait for the result")

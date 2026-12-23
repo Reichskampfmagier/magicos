@@ -42,16 +42,53 @@ const (
 // ErrWrongPassword — пароль не подошёл.
 var ErrWrongPassword = errors.New("wrong password")
 
+// ErrCanceled — запрос закрыт раньше ответа: polkitd передумал или агент
+// остановлен (Stop).
+var ErrCanceled = errors.New("canceled")
+
 // HelperSocket — сокет штатного помощника polkit (тесты подменяют).
 var HelperSocket = "/run/polkit/agent-helper.socket"
 
 // Request — polkitd просит пароль системы. Модель отвечает в Reply
-// (nil — отмена) и узнаёт итог попытки из Result.
+// (nil — отмена) и узнаёт итог попытки из Result; Done закрывается, когда
+// запрос кончился — принят, отменён или polkitd передумал. Проще —
+// методами Answer и Cancel: они не ждут запроса, которого уже нет.
 type Request struct {
 	User    string
 	Message string
 	Reply   chan []byte
 	Result  chan error
+	Done    chan struct{}
+}
+
+// Answer отвечает паролем и ждёт итога попытки. Запрос уже кончился —
+// ErrCanceled; пароль затирается в любом случае.
+func (r Request) Answer(pass []byte) error {
+	select {
+	case r.Reply <- pass: // агент затрёт пароль после проверки
+	case <-r.Done:
+		clear(pass)
+		return ErrCanceled
+	}
+	select {
+	case err := <-r.Result:
+		return err
+	case <-r.Done:
+	}
+	select { // итог мог прийти в тот же миг, что и конец запроса
+	case err := <-r.Result:
+		return err
+	default:
+		return ErrCanceled
+	}
+}
+
+// Cancel — отказ: пароля не будет.
+func (r Request) Cancel() {
+	select {
+	case r.Reply <- nil:
+	case <-r.Done:
+	}
 }
 
 // Identity — кто может подтвердить (unix-user или unix-group).
@@ -70,6 +107,9 @@ type Agent struct {
 	mu       sync.Mutex
 	canceled map[string]chan struct{} // cookie → отмена от polkitd
 
+	stop     chan struct{} // агент остановлен (Stop)
+	stopOnce sync.Once
+
 	busy sync.Mutex // агент регистрируется на одно действие за раз
 }
 
@@ -77,7 +117,7 @@ type Agent struct {
 // утилиты свой), отвечает только на действия actions.
 func New(conn *dbus.Conn, path dbus.ObjectPath, actions ...string) (*Agent, error) {
 	a := &Agent{conn: conn, path: path, actions: map[string]bool{},
-		requests: make(chan Request), canceled: map[string]chan struct{}{}}
+		requests: make(chan Request), canceled: map[string]chan struct{}{}, stop: make(chan struct{})}
 	for _, x := range actions {
 		a.actions[x] = true
 	}
@@ -86,6 +126,10 @@ func New(conn *dbus.Conn, path dbus.ObjectPath, actions ...string) (*Agent, erro
 
 // Next ждёт следующий запрос пароля системы.
 func (a *Agent) Next() Request { return <-a.requests }
+
+// Stop — утилита закрывается: отвечать больше некому. Все запросы, что
+// ждут пароля, и все новые получают отказ — действие (With) кончается само.
+func (a *Agent) Stop() { a.stopOnce.Do(func() { close(a.stop) }) }
 
 // Subject — наш процесс как субъект polkit: pid и время старта (из
 // /proc/self/stat, поле 22 — так его считает и polkitd).
@@ -160,10 +204,13 @@ func (a *Agent) BeginAuthentication(sender dbus.Sender, action, message, icon st
 		a.mu.Unlock()
 	}()
 
-	req := Request{User: name, Message: message, Reply: make(chan []byte), Result: make(chan error, 1)}
+	req := Request{User: name, Message: message, Reply: make(chan []byte), Result: make(chan error, 1), Done: make(chan struct{})}
+	defer close(req.Done)
 	select {
 	case a.requests <- req:
 	case <-stop:
+		return authCanceled
+	case <-a.stop:
 		return authCanceled
 	case <-time.After(5 * time.Second): // модель не слушает — значит, не ждёт
 		return authCanceled
@@ -172,14 +219,14 @@ func (a *Agent) BeginAuthentication(sender dbus.Sender, action, message, icon st
 		select {
 		case <-stop:
 			return authCanceled
+		case <-a.stop:
+			return authCanceled
 		case pass := <-req.Reply:
 			if pass == nil {
 				return authCanceled
 			}
 			err := CheckPassword(name, cookie, pass)
-			for i := range pass {
-				pass[i] = 0
-			}
+			clear(pass)
 			req.Result <- err
 			if err == nil {
 				return nil
@@ -259,11 +306,10 @@ func CheckPassword(name, cookie string, pass []byte) error {
 				return ErrWrongPassword // спрашивает ещё раз — первый не подошёл
 			}
 			sent = true
-			buf := append(append([]byte{}, pass...), '\n')
+			buf := make([]byte, 0, len(pass)+1) // место сразу: копия пароля одна, и она затирается
+			buf = append(append(buf, pass...), '\n')
 			_, err := c.Write(buf)
-			for i := range buf {
-				buf[i] = 0
-			}
+			clear(buf)
 			if err != nil {
 				return err
 			}

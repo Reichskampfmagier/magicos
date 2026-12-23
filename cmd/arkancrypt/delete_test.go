@@ -60,7 +60,7 @@ func TestDeleteCountdown(t *testing.T) {
 func TestDeleteArchive(t *testing.T) {
 	f := testLuks(t, "pass")
 	p := paths{Data: filepath.Dir(f), Runtime: t.TempDir(), Home: t.TempDir()}
-	closed := func() (archState, error) { return archState{}, nil }
+	closed := func() doneMsg { return doneMsg{closing: true} }
 	if msg := deleteArchive(p, closed, []byte("wrong")); !errors.Is(msg.err, errWrongPass) {
 		t.Fatalf("wrong pass: %v", msg.err)
 	}
@@ -71,7 +71,7 @@ func TestDeleteArchive(t *testing.T) {
 	if msg := deleteArchive(p, closed, key); !errors.Is(msg.err, errKeyAsPass) {
 		t.Fatalf("key as pass: %v", msg.err)
 	}
-	busy := func() (archState, error) { return archState{Stage: stMounted}, errBusy }
+	busy := func() doneMsg { return doneMsg{closing: true, s: archState{Stage: stMounted}, err: errBusy} }
 	if msg := deleteArchive(p, busy, []byte("pass")); !errors.Is(msg.err, errBusy) {
 		t.Fatalf("busy: %v", msg.err)
 	}

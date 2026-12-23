@@ -2,14 +2,13 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,25 +33,90 @@ import (
 //
 // Второй вызов arkancrypt panic — новый процесс: он находит открытое окно
 // через сокет и передаёт нажатие ему, правило PanicGap проверяет окно.
-// Убиваются только свои процессы, держащие файлы архива (holders), —
-// других процесс не видит и не может убить.
+// Нажатие не теряется никогда: окно подтверждает, что взяло его на себя
+// (идёт другая работа — закроет сразу после неё, а открытие отменит); не
+// ответило за AckWait — закрывает сам процесс; окно не показать (нет kitty,
+// sway завис) — второе нажатие действует и без него.
+//
+// Ещё нажатие — отметка «тревога» в файле alarm (такую же ставит служба
+// автозакрытия, когда закрывает принудительно). По ней окна — и те, что
+// открыты в терминалах, — убирают с экрана пароли и ключ восстановления, а
+// начатое открытие архива отменяется, кто бы его ни вёл.
+//
+// Убиваются только свои процессы, держащие файлы архива (holders); если этого
+// мало — ещё те, кто прячет свои файлы, и те, у кого архив смонтирован отдельно
+// (forceClose). Чужих и root процесс не видит и не может убить.
 
 const (
-	PanicGap = 1500 * time.Millisecond // второе нажатие — не раньше
-	TermWait = time.Second             // после SIGTERM — до SIGKILL
-	GoneWait = time.Second             // после SIGKILL — ждём, пока процессы уйдут
+	PanicGap   = 1500 * time.Millisecond // второе нажатие — не раньше
+	PanicAgain = 10 * time.Second        // …и не позже, если окна с вопросом нет
+	AckWait    = 1500 * time.Millisecond // сколько ждать ответа окна
+	TermWait   = time.Second             // после SIGTERM — до SIGKILL
+	GoneWait   = time.Second             // после SIGKILL — ждём, пока процессы уйдут
+	OpenWait   = 15 * time.Second        // другой экземпляр как раз открывает архив: расшифровка — секунды
+	KillRounds = 5                       // вместо убитых могли появиться новые, а за одной помехой бывает другая
 )
 
 func (p paths) PanicSock() string { return filepath.Join(p.Runtime, "panic.sock") }
+func (p paths) AlarmFile() string { return filepath.Join(p.Runtime, "alarm") }
 
-type (
-	panicMsg    struct{ popped bool } // нажали тревожную кнопку; popped — окно открыто ради неё
-	panicAskMsg struct{ s snapshot }  // держатели есть — вопрос «kill?»
-	closeMsg    struct{}              // пора закрыть окно (closeLater)
+// Кто поднял тревогу.
+const (
+	alarmPanic = "panic" // тревожная кнопка
+	alarmForce = "force" // служба автозакрытия: сон, конец сеанса
 )
 
-// listenPanic — окно слушает нажатия тревожной кнопки. Если уже слушает
-// другое окно — nil: нажатия идут ему.
+// raiseAlarm ставит отметку «тревога».
+func raiseAlarm(p paths, who string) {
+	if os.MkdirAll(p.Runtime, 0o700) == nil {
+		os.WriteFile(p.AlarmFile(), []byte(who), 0o600)
+	}
+}
+
+// lastAlarm — когда тревога была в прошлый раз и кто её поднял (ноль — не
+// было).
+func lastAlarm(p paths) (at time.Time, who string) {
+	fi, err := os.Stat(p.AlarmFile())
+	if err != nil {
+		return time.Time{}, ""
+	}
+	b, _ := os.ReadFile(p.AlarmFile())
+	return fi.ModTime(), string(b)
+}
+
+type (
+	// panicMsg — нажали тревожную кнопку; popped — окно открыто ради неё.
+	// ack закрывает окно, когда взяло нажатие на себя.
+	panicMsg struct {
+		popped bool
+		ack    chan struct{}
+	}
+	toggleMsg struct{ ack chan struct{} } // win+shift+a при открытом окне
+	// panicAskMsg — закрыть не дали, но есть кого убить — вопрос «kill?». Кто
+	// держит файлы — в снимке; никто, и мешает другое — held.
+	panicAskMsg struct {
+		s    snapshot
+		held []holder
+	}
+	closeMsg struct{} // пора закрыть окно (closeLater)
+)
+
+// list — кого убивать.
+func (a panicAskMsg) list() []holder {
+	if len(a.s.holders) > 0 {
+		return a.s.holders
+	}
+	return a.held
+}
+
+func accept(ack chan struct{}) {
+	if ack != nil {
+		close(ack)
+	}
+}
+
+// listenPanic — окно слушает нажатия клавиш. Если уже слушает другое окно —
+// nil: нажатия идут ему.
 func listenPanic(p paths) net.Listener {
 	if os.MkdirAll(p.Runtime, 0o700) != nil {
 		return nil
@@ -70,153 +134,228 @@ func listenPanic(p paths) net.Listener {
 	return l
 }
 
-// servePanic передаёт окну каждое нажатие, пришедшее в сокет.
-func servePanic(l net.Listener, prog *tea.Program) {
+// servePanic передаёт окну каждое нажатие, пришедшее в сокет, и отвечает
+// «ok», когда окно взяло его на себя.
+func servePanic(l net.Listener, send func(tea.Msg)) {
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
-		line, _ := bufio.NewReader(c).ReadString('\n')
-		c.Close()
-		switch line {
-		case "panic\n":
-			prog.Send(panicMsg{})
-		case "popped\n":
-			prog.Send(panicMsg{popped: true})
-		}
+		go func() {
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(AckWait))
+			line, _ := bufio.NewReader(io.LimitReader(c, 64)).ReadString('\n')
+			ack := make(chan struct{})
+			var msg tea.Msg
+			switch line {
+			case "panic\n":
+				msg = panicMsg{ack: ack}
+			case "popped\n":
+				msg = panicMsg{popped: true, ack: ack}
+			case "toggle\n":
+				msg = toggleMsg{ack}
+			default:
+				return
+			}
+			go send(msg) // зависшее окно задержит только этот вызов
+			select {
+			case <-ack:
+				c.Write([]byte("ok\n"))
+			case <-time.After(AckWait):
+			}
+		}()
 	}
 }
 
-// sendPanic — передать нажатие открытому окну; false — окна нет.
-func sendPanic(p paths) bool { return sendLine(p, "panic\n") }
-
-// sendLine — строка в сокет окна; false — окна нет.
-func sendLine(p paths, line string) bool {
-	c, err := net.DialTimeout("unix", p.PanicSock(), time.Second)
+// tell — передать нажатие открытому окну; false — окна нет или оно не
+// ответило.
+func tell(p paths, line string) bool {
+	c, err := net.DialTimeout("unix", p.PanicSock(), AckWait)
 	if err != nil {
 		return false
 	}
 	defer c.Close()
-	_, err = c.Write([]byte(line))
-	return err == nil
+	c.SetDeadline(time.Now().Add(AckWait))
+	if _, err := c.Write([]byte(line)); err != nil {
+		return false
+	}
+	answer, _ := bufio.NewReader(io.LimitReader(c, 16)).ReadString('\n')
+	return answer == "ok\n"
 }
 
 // runPanic — arkancrypt panic.
 func runPanic(p paths) {
-	if sendPanic(p) {
+	prev, who := lastAlarm(p)
+	if who != alarmPanic {
+		prev = time.Time{} // это была не кнопка
+	}
+	raiseAlarm(p, alarmPanic)
+	if tell(p, "panic\n") {
 		return // окно открыто — решает оно
 	}
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
-		fail(err)
+		failLoud(err)
 	}
 	defer conn.Close()
-	u := udisks{conn}
-	s, err := u.find(p.Archive())
-	if err != nil {
-		fail(err)
+	if err := panicAlone(udisks{conn}, p, prev, func() error { return popPanic(p) }); err != nil {
+		failLoud(err)
 	}
-	if s.Stage == stClosed {
-		return // закрыт — делать нечего
+}
+
+// panicAlone — тревожная кнопка, когда окна нет: закрыть, а держат файлы —
+// показать окно с вопросом (pop). Окно не показать — второе нажатие (прошлое
+// было в prev) убивает держателей и так.
+func panicAlone(u udisks, p paths, prev time.Time, pop func() error) error {
+	msg := panicFirst(u, p)
+	if done, ok := msg.(doneMsg); ok && done.err == nil {
+		return nil
 	}
-	if s.Stage != stMounted || len(holders(s.Mount)) == 0 {
-		// Никто не держит — закрыть сразу.
-		lock, err := lockState(p, "closing")
-		if err == nil {
-			_, err = u.close(p)
-			lock.Close()
-		}
-		if err == nil {
-			return
-		}
-		// Не вышло (заняли в этот миг, держит чужой процесс) — окно скажет почему.
+	if pop() == nil {
+		return nil // окно спросит «kill?» или скажет, почему не закрылось
 	}
-	if err := popPanic(p); err != nil {
-		fail(err)
+	ask, ok := msg.(panicAskMsg)
+	if !ok {
+		return msg.(doneMsg).err
 	}
+	if ago := time.Since(prev); ago >= PanicGap && ago <= PanicAgain {
+		return forceClose(u, p, true, OpenWait).err
+	}
+	return plainf("%s · %s · press again to kill", errBusy, fitNames(holderNames(ask.list()), 60))
 }
 
 // popPanic открывает окно arkancrypt и передаёт ему нажатие.
 func popPanic(p paths) error {
-	exec.Command("systemctl", "--user", "reset-failed", WindowUnit).Run()
-	if err := exec.Command("systemctl", "--user", "start", WindowUnit).Run(); err != nil {
+	systemctl("reset-failed", WindowUnit)
+	if err := systemctl("start", WindowUnit); err != nil {
 		return err
 	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if sendLine(p, "popped\n") {
+		if tell(p, "popped\n") {
 			return nil
 		}
 	}
 	return errors.New("window did not start")
 }
 
-// panicFirst — первое нажатие в окне: никто не держит — закрыть, держат —
-// вопрос «kill?».
+// panicLock — замок для закрытия, которое нельзя отложить. Занят — подождать
+// не дольше d и закрывать без него (nil). Смену пароля и ключа не ждём: она
+// меняет только заголовок файла, закрытию не мешает.
+func panicLock(p paths, d time.Duration) *stateLock {
+	for deadline := time.Now().Add(d); ; time.Sleep(50 * time.Millisecond) {
+		l, err := lockState(p, "closing")
+		if err == nil {
+			return l
+		}
+		if !errors.Is(err, errLocked) || peekLock(p) == "updating" || time.Now().After(deadline) {
+			return nil
+		}
+	}
+}
+
+// panicFirst — первое нажатие: никто не держит — закрыть, держат — вопрос
+// «kill?». Вопрос и тогда, когда среди держателей никого, а закрыть всё равно
+// не дали, но есть кого убить или что отцепить: второе нажатие сделает это.
 func panicFirst(u udisks, p paths) tea.Msg {
-	lock, err := lockState(p, "closing")
+	defer panicLock(p, OpenWait).Close()
+	s, err := u.find(p.Archive())
 	if err != nil {
 		return doneMsg{closing: true, err: err}
 	}
-	defer lock.Close()
-	s, err := u.find(p.Archive())
-	if err != nil {
-		return doneMsg{closing: true, s: s, err: err}
+	var hs, held []holder
+	if s.Stage == stMounted && !s.Other {
+		hs = holders(s.Mount)
 	}
-	if s.Stage == stMounted {
-		if hs := holders(s.Mount); len(hs) > 0 {
-			sn := look(u, p)
-			sn.holders = hs
-			return panicAskMsg{sn}
+	if len(hs) == 0 {
+		msg := closeWith(u, p)
+		if msg.err == nil || len(msg.holders) == 0 {
+			return msg
+		}
+		if held = msg.holders; errors.Is(msg.err, errBusy) {
+			hs = held
 		}
 	}
-	msg := doneMsg{closing: true}
-	msg.s, msg.err = u.close(p)
-	if errors.Is(msg.err, errBusy) {
-		msg.holders = holders(msg.s.Mount)
-	}
-	return msg
+	sn := look(u, p)
+	sn.holders, sn.doing = hs, "" // замок — наш
+	return panicAskMsg{sn, held}
 }
 
-// killAndClose — убить держателей и закрыть архив. soft — сначала SIGTERM
-// и TermWait на то, чтобы выйти самим.
-func killAndClose(u udisks, p paths, soft bool) tea.Msg {
-	lock, err := lockState(p, "closing")
-	if err != nil {
-		return doneMsg{closing: true, err: err}
-	}
-	defer lock.Close()
-	s, err := u.find(p.Archive())
-	if err != nil {
-		return doneMsg{closing: true, s: s, err: err}
-	}
-	if s.Stage == stMounted {
+// forceClose — закрыть архив, что бы ни держало файлы: убить держателей и
+// закрыть. soft — сначала SIGTERM и TermWait на то, чтобы выйти самим; wait —
+// сколько ждать замок. Не вышло — смотря почему: заняли снова — ещё раз; внутри
+// что-то смонтировано — убрать и это (detach); своих держателей нет, а архив
+// занят — те, кто прячет свои файлы (hidden); отмонтирован, а ключ в памяти —
+// те, у кого он смонтирован отдельно (pinners). Держит root или другой
+// пользователь — больше сделать нечего.
+func forceClose(u udisks, p paths, soft bool, wait time.Duration) doneMsg {
+	defer panicLock(p, wait).Close()
+	kill := func(list func() []holder) {
 		if soft {
-			signalHolders(s.Mount, unix.SIGTERM)
-			waitGone(s.Mount, TermWait)
+			signalAll(list, unix.SIGTERM)
+			waitGone(list, TermWait)
 		}
-		signalHolders(s.Mount, unix.SIGKILL)
-		waitGone(s.Mount, GoneWait)
+		signalAll(list, unix.SIGKILL)
+		waitGone(list, GoneWait)
 	}
-	msg := doneMsg{closing: true}
-	msg.s, msg.err = u.close(p)
-	if errors.Is(msg.err, errBusy) {
-		msg.holders = holders(msg.s.Mount)
+	for round := 1; ; round++ {
+		s, err := u.find(p.Archive())
+		if err != nil {
+			return doneMsg{closing: true, err: err}
+		}
+		if s.Other {
+			return doneMsg{closing: true, s: s, err: errOtherUser} // чужой архив: и держателей не трогаем
+		}
+		if s.Stage == stMounted {
+			kill(func() []holder { return holders(s.Mount) })
+		}
+		msg := closeWith(u, p)
+		if msg.err == nil || len(msg.holders) == 0 || round == KillRounds {
+			return msg
+		}
+		switch { // держателей (errBusy) убьёт следующий круг
+		case errors.Is(msg.err, errNested):
+			u.detach(msg.s.Mount, kill)
+		case errors.Is(msg.err, errHeldOthers):
+			since := openedAt(p, msg.s.Mount)
+			kill(func() []holder { return suspects(since) })
+		case errors.Is(msg.err, errKeyInRAM):
+			kill(func() []holder { return pinned(msg.s.Names) })
+		}
 	}
-	return msg
 }
 
-// signalHolders — сигнал тем, кто держит файлы под mount прямо сейчас:
-// список читается заново перед сигналом.
+// signalAll — сигнал процессам из list прямо сейчас: список читается заново
+// перед сигналом. Номер процесса мог за это время достаться другому, поэтому
+// процесс сначала удерживается (pidfd), потом проверяется ещё раз, и сигнал
+// получает именно он.
 // Свои предки (оболочка, из которой запущено окно, kitty) не трогаются:
 // вместе с ними умерло бы и окно посреди закрытия. Если такой предок держит
 // файлы, закрытие скажет «files in use».
-func signalHolders(mount string, sig unix.Signal) {
+func signalAll(list func() []holder, sig unix.Signal) {
 	mine := ancestors("/proc", os.Getpid())
-	for _, h := range holders(mount) {
-		if !mine[h.PID] {
-			unix.Kill(h.PID, sig)
+	type target struct{ pid, fd int }
+	var targets []target
+	for _, h := range list() {
+		if mine[h.PID] {
+			continue
 		}
+		if fd, err := unix.PidfdOpen(h.PID, 0); err == nil {
+			targets = append(targets, target{h.PID, fd})
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	still := map[int]bool{}
+	for _, h := range list() {
+		still[h.PID] = true
+	}
+	for _, t := range targets {
+		if still[t.pid] {
+			unix.PidfdSendSignal(t.fd, sig, nil, 0)
+		}
+		unix.Close(t.fd)
 	}
 }
 
@@ -225,12 +364,7 @@ func ancestors(proc string, pid int) map[int]bool {
 	res := map[int]bool{}
 	for pid > 1 && !res[pid] {
 		res[pid] = true
-		b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "stat"))
-		if err != nil {
-			break
-		}
-		// pid (comm) state ppid …: имя может содержать скобки — берём после последней.
-		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		f := procStat(filepath.Join(proc, strconv.Itoa(pid)))
 		if len(f) < 2 {
 			break
 		}
@@ -239,10 +373,10 @@ func ancestors(proc string, pid int) map[int]bool {
 	return res
 }
 
-// waitGone ждёт, пока держателей не останется, но не дольше d.
-func waitGone(mount string, d time.Duration) {
+// waitGone ждёт, пока в list никого не останется, но не дольше d.
+func waitGone(list func() []holder, d time.Duration) {
 	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if len(holders(mount)) == 0 {
+		if len(list()) == 0 {
 			return
 		}
 	}
@@ -256,16 +390,13 @@ func closeLater() tea.Cmd {
 }
 
 // panicKey — клавиша на экране тревоги: Enter — убить сразу (SIGKILL) и
-// закрыть, любая другая — отмена. Модификаторы не в счёт: повторная
-// ctrl+win+a сначала присылает окну нажатие ctrl.
-func (m model) panicKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
-	if msg.Code >= tea.KeyLeftShift && msg.Code <= tea.KeyIsoLevel5Shift {
-		return m, nil
-	}
-	if k == "enter" && m.snap.s.Stage == stMounted {
+// закрыть, любая другая — отмена. Модификаторы не в счёт (modifier):
+// повторная ctrl+win+a сначала присылает окну нажатие ctrl.
+func (m model) panicKey(k string) (tea.Model, tea.Cmd) {
+	if k == "enter" && m.snap.s.Stage != stClosed {
 		return m.kill(false)
 	}
-	m.panicAt, m.panicView, m.status = time.Time{}, false, ""
+	m.panicAt, m.panicView, m.held, m.status = time.Time{}, false, nil, ""
 	if m.panicPopped {
 		return m.exit()
 	}
@@ -289,13 +420,12 @@ const PanicMark = "magicos-arkancrypt-panic"
 // рабочий стол в фокусе, по центру, с фокусом; закрылся — снять метку,
 // окно остаётся где есть.
 func pinPanic(on bool) tea.Cmd {
-	c := `[con_mark="` + PanicMark + `"] unmark ` + PanicMark
+	c := fmt.Sprintf(`[con_mark="%s"] unmark %s`, PanicMark, PanicMark)
 	if on {
-		c = `[app_id="` + AppID + `"] mark --add ` + PanicMark +
-			`, move container to workspace current, move position center, focus`
+		c = fmt.Sprintf(`[app_id="%s"] mark --add %s, move container to workspace current, move position center, focus`, AppID, PanicMark)
 	}
 	return func() tea.Msg {
-		exec.Command("swaymsg", c).Run() // нет sway — окно просто остаётся где есть
+		swaymsg(c) // нет sway — окно просто остаётся где есть
 		return nil
 	}
 }

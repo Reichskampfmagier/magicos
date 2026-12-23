@@ -163,6 +163,10 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/lib/systemd/system" \
 		dist/systemd/system/magicos-autosleep.service dist/systemd/system/magicos-autosleep-once.service
 
+	# arkancrypt: перед сном и выключением logind ждёт, пока архив закроется, до 15 секунд, а не 5.
+	install -Dm644 dist/systemd/logind.conf.d/50-magicos.conf \
+		"$pkgdir/usr/lib/systemd/logind.conf.d/50-magicos.conf"
+
 	# База стран для карты vpn в wifi: обновлялка от своего пользователя
 	# пишет /var/lib/magicos-geoip. Таймер включён пакетом (ссылка в
 	# timers.target.wants, как у man-db), а запускает его при установке хук

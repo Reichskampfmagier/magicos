@@ -1,8 +1,7 @@
 package main
 
 import (
-	"fmt"
-	"os"
+	"context"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,7 +21,8 @@ import (
 //
 // Новый ключ восстановления показывается один раз — на весь экран
 // (в строчном окне — alt-screen: в прокрутку терминала он не попадает).
-// Enter — записал, экран закрывается, ключ затирается в памяти.
+// Enter — записал, экран закрывается, ключ затирается в памяти. Архив
+// закрылся или нажали тревожную кнопку — ключ с экрана убирается сразу.
 
 const (
 	formNone = iota
@@ -31,6 +31,11 @@ const (
 	formDelKey
 	formDelete // удалить архив (delete.go)
 )
+
+// keyUnseen — ключ добавлен, но на экране его уже нет (или и не было).
+const keyUnseen = "recovery key was not shown to the end · remove it, add a new one"
+
+const errSmall = plain("make the window bigger first")
 
 type (
 	// keyMsg — чем кончилась смена пароля или ключа.
@@ -55,6 +60,11 @@ func slotCount(p paths) int {
 	return len(s)
 }
 
+func (m model) countSlots() tea.Cmd {
+	p := m.p
+	return func() tea.Msg { return slotsMsg(slotCount(p)) }
+}
+
 // formFields — подписи полей формы f.
 func formFields(f int) []string {
 	if f == formPass {
@@ -76,8 +86,13 @@ func (m *model) formField(i int) *secretField {
 
 func (m model) openForm(f int) (tea.Model, tea.Cmd) {
 	m.dropForm()
+	if f == formAddKey && !m.keyFits() {
+		m.fail(errSmall) // ключ показывается один раз: он должен влезть целиком
+		return m, nil
+	}
 	m.form, m.field, m.picked = f, 0, time.Now()
-	return m, tea.Batch(m.tick(), func() tea.Msg { return layoutMsg(swayLayout()) })
+	cmd := m.watchLayout()
+	return m, cmd
 }
 
 // dropForm убирает форму и затирает её поля.
@@ -89,46 +104,41 @@ func (m *model) dropForm() {
 }
 
 func (m model) formKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
-	n := len(formFields(m.form))
-	pick := func(i int) {
-		if i != m.field {
-			m.field, m.picked = i, time.Now()
+	last := len(formFields(m.form)) - 1
+	next := func() {
+		if m.form == formPass && m.field == 1 {
+			m.warnWeak(m.pass)
 		}
+		m.pickField(min(m.field+1, last))
 	}
 	switch k {
 	case "esc", "ctrl+c":
 		m.dropForm()
-		return m, nil
+		m.status = ""
 	case "up", "shift+tab":
-		pick(max(m.field-1, 0))
-		return m, nil
+		m.pickField(max(m.field-1, 0))
 	case "down", "tab":
-		pick(min(m.field+1, n-1))
-		return m, nil
+		next()
 	case "enter":
-		if len(m.formField(m.field).text) == 0 {
-			return m, nil
-		}
-		if m.field < n-1 {
-			pick(m.field + 1)
-			return m, nil
-		}
-		if m.form == formDelete && deleteLeft(m.delAt, time.Now()) > 0 {
-			return m, nil // отсчёт ещё идёт: Enter ничего не делает
-		}
-		if m.form == formPass && !equalRunes(m.pass.text, m.repeat.text) {
-			m.statusS, m.status = theme.Error, "passwords differ"
+		switch {
+		case len(m.formField(m.field).text) == 0:
+		case m.field < last:
+			next()
+		case m.form == formDelete && deleteLeft(m.delAt, time.Now()) > 0:
+			// отсчёт ещё идёт: Enter ничего не делает
+		case m.form == formPass && (len(m.old.text) == 0 || len(m.pass.text) == 0):
+			m.pickField(0) // дошли сюда стрелками, пропустив поле
+			if len(m.old.text) > 0 {
+				m.pickField(1)
+			}
+		case m.form == formPass && !equalRunes(m.pass.text, m.repeat.text):
 			m.repeat.wipe()
-			return m, nil
+			m.fail(errDiffer)
+		default:
+			return m.runForm()
 		}
-		return m.runForm()
-	}
-	f := m.formField(m.field)
-	if text, ok := theme.EditText(msg, f.text, PassLimit); ok {
-		f.text = text
-		if m.statusS == theme.Error {
-			m.status = ""
-		}
+	default:
+		m.typed(m.formField(m.field), msg)
 	}
 	return m, nil
 }
@@ -138,92 +148,69 @@ func (m model) runForm() (tea.Model, tea.Cmd) {
 	if m.form == formDelete {
 		return m.startDelete()
 	}
-	form, archive, p := m.form, m.p.Archive(), m.p
+	form, p := m.form, m.p
 	old, pass := m.old.bytes(), []byte(nil)
 	if form == formPass {
 		pass = m.pass.bytes()
 	}
 	m.dropForm()
-	m.status, m.working = "", "updating"
-	run := func() tea.Msg {
+	m.begin("updating")
+	m.hush = false
+	return m, m.jobs.do(func() tea.Msg {
 		defer clear(old)
 		defer clear(pass)
-		lock, err := lockState(p, "updating")
+		msg := keyMsg{form: form}
+		lock, err := lockWait(p, "updating", LockWait)
 		if err != nil {
-			return keyMsg{form: form, err: err}
+			msg.err = err
+			return msg
 		}
 		defer lock.Close()
-		msg := keyMsg{form: form}
 		switch form {
 		case formPass:
-			msg.err = changePass(archive, old, pass)
+			msg.err = changePass(p.Archive(), old, pass)
 		case formAddKey:
-			msg.key, msg.err = addRecoveryKey(archive, old)
+			msg.key, msg.err = addRecoveryKey(p.Archive(), old)
 		case formDelKey:
-			msg.err = removeRecoveryKey(archive, old)
+			msg.err = removeRecoveryKey(p.Archive(), old)
 		}
 		return msg
-	}
-	return m, tea.Batch(run, m.tick())
+	})
 }
 
-// secretsUpdate — сообщения форм, бэкапа и восстановления; ok — сообщение
-// было из них.
-func (m model) secretsUpdate(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case keyMsg:
-		m.working = ""
-		m.slots = slotCount(m.p)
-		if msg.err != nil {
-			m.statusS, m.status = theme.Error, explain(msg.err)
-			return m, m.refresh(), true
-		}
-		m.statusS = theme.Inactive
-		switch msg.form {
-		case formPass:
-			m.status = "password changed · old backups open with the old one"
-		case formAddKey:
-			m.shownKey, m.status = msg.key, "recovery key added"
-		case formDelKey:
-			m.status = "recovery key removed · old backups still open with it"
-		}
-		return m, m.refresh(), true
-	case deletedMsg:
-		m.working = ""
-		m.slots = slotCount(m.p)
-		switch {
-		case len(msg.holders) > 0:
-			m.snap.holders = msg.holders
-			m.statusS, m.status = theme.Busy, "files in use · not deleted"
-		case msg.err != nil:
-			m.statusS, m.status = theme.Error, explain(msg.err)
-		default:
-			m.settings, m.snap.holders = false, nil
-			m.statusS, m.status = theme.Inactive, "archive deleted · backups stay"
-		}
-		return m, m.refresh(), true
-	case backupMsg:
-		m.working = ""
-		m.statusS, m.status = theme.Inactive, "backup · "+tilde(m.p, msg.path)
-		if msg.err != nil {
-			m.statusS, m.status = theme.Error, explain(msg.err)
-		}
-		return m, m.refresh(), true
-	case restoreMsg:
-		m.working = ""
-		m.statusS, m.status = theme.Inactive, "restored"
-		if msg.err != nil {
-			m.statusS, m.status = theme.Error, explain(msg.err)
-		}
-		return m, m.refresh(), true
+// keyDone — пароль или ключ сменили (или нет).
+func (m model) keyDone(msg keyMsg) (tea.Model, tea.Cmd) {
+	cmd := tea.Batch(m.ended("updating"), m.countSlots())
+	switch {
+	case msg.err != nil:
+		m.fail(msg.err)
+	case msg.form == formPass:
+		m.say(theme.Inactive, "password changed · old backups open with the old one")
+	case msg.form == formDelKey:
+		m.say(theme.Inactive, "recovery key removed · old backups still open with it")
+	case m.hush || m.snap.s.Stage != stMounted: // тревога: на экране ему не место
+		clear(msg.key)
+		m.say(theme.Paused, keyUnseen)
+	default:
+		m.shownKey = msg.key
+		m.say(theme.Inactive, "recovery key added")
 	}
-	return m, nil, false
+	m.hush = false
+	return m.after(cmd)
 }
 
 // hideKey — ключ записан: экран закрыть, ключ затереть.
 func (m *model) hideKey() {
 	clear(m.shownKey)
 	m.shownKey = nil
+}
+
+// concealKey — убрать ключ с экрана, не дожидаясь Enter.
+func (m *model) concealKey() {
+	if m.shownKey != nil {
+		m.hideKey()
+		m.say(theme.Paused, keyUnseen)
+	}
 }
 
 // formLines — поля формы шириной w (раскладка — keysLine).
@@ -255,23 +242,70 @@ func (m model) formHints() []theme.KeyHint {
 	return append(hs, h("esc", "cancel"))
 }
 
-// keyRows — экран нового ключа восстановления.
-func (m model) keyRows(st theme.Styles) []string {
-	return []string{
-		"  " + st.Header.Render("recovery key"),
-		"",
-		"    " + fg(st.Gray[3], string(m.shownKey)),
-		"",
-		"  " + fg(st.Color(theme.Paused), theme.GlyphCheck+" write it down · it is shown once"),
-		"  " + st.Dim.Render("it opens the archive like a password"),
-		"  " + st.Dim.Render("letters or dashes may be typed any way"),
+// Экран ключа: в одну строку, а в узком окне — группами в несколько строк:
+// обрезанный ключ хуже, чем никакого.
+const (
+	keyIndent = 4
+	keyRowsN  = 7 // строк на экране ключа, когда он в одну строку
+)
+
+// keyWrap — строки ключа шириной не больше w; nil — не влезает и группа.
+func keyWrap(key string, w int) []string {
+	perRow := (w - keyIndent + 1) / (KeyGroup + 1)
+	if perRow < 1 {
+		return nil
 	}
+	groups := strings.Split(key, "-")
+	var out []string
+	for i := 0; i < len(groups); i += perRow {
+		row := strings.Join(groups[i:min(i+perRow, len(groups))], "-")
+		if i+perRow < len(groups) {
+			row += "-"
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
-// canBackup — бэкап (B): архив есть и полностью закрыт.
+// keyFits — новый ключ влезет на экран целиком.
+func (m model) keyFits() bool {
+	iw, ih := m.frameSize()
+	if !m.window && m.height > 0 {
+		ih = min(ih, m.height-2)
+	}
+	sample := strings.Repeat("0000-", KeyGroups-1) + "0000"
+	rows := keyWrap(sample, iw-1)
+	return rows != nil && len(rows)+1 <= ih
+}
+
+// keyRows — экран нового ключа восстановления, не больше n строк шириной w.
+func (m model) keyRows(st theme.Styles, w, n int) []string {
+	key := keyWrap(string(m.shownKey), w-1)
+	if key == nil || len(key)+1 > n {
+		return []string{"  " + fg(st.Color(theme.Paused), theme.GlyphCheck+" make the window bigger")}
+	}
+	out := []string{"  " + st.Header.Render("recovery key")}
+	pad := len(key)+keyRowsN-1 <= n // есть место на пустые строки
+	if pad {
+		out = append(out, "")
+	}
+	for _, r := range key {
+		out = append(out, strings.Repeat(" ", keyIndent)+fg(st.Gray[3], r))
+	}
+	if pad {
+		out = append(out, "")
+	}
+	out = append(out, m.note(st, theme.Paused, "write it down · it is shown once", w)...)
+	for _, l := range append(wrap("it opens the archive like a password", w-3), wrap("letters or dashes may be typed any way", w-3)...) {
+		out = append(out, "  "+st.Dim.Render(l))
+	}
+	return out[:min(len(out), n)]
+}
+
+// canBackup — бэкап (B): архив есть, цел и полностью закрыт.
 func (m model) canBackup() bool {
 	sn := m.snap
-	return m.loaded && sn.err == nil && sn.exists && sn.s.Stage == stClosed && sn.doing == ""
+	return m.loaded && sn.err == nil && sn.exists && sn.fault == "" && sn.s.Stage == stClosed && sn.doing == ""
 }
 
 // canRestore — восстановление (R): архива нет.
@@ -281,91 +315,69 @@ func (m model) canRestore() bool {
 }
 
 func (m model) startBackup() (tea.Model, tea.Cmd) {
-	m.status, m.working = "", "backing up"
 	u, p := m.u, m.p
-	run := func() tea.Msg {
-		lock, err := lockState(p, "backing up")
-		if err != nil {
-			return backupMsg{err: err}
-		}
-		defer lock.Close()
-		s, err := u.find(p.Archive())
-		if err != nil {
-			return backupMsg{err: err}
-		}
-		if s.Stage != stClosed {
-			return backupMsg{err: errBackupOpen}
-		}
-		path, err := makeBackup(p, time.Now())
-		return backupMsg{path: path, err: err}
-	}
-	return m, tea.Batch(run, m.tick())
+	cmd := m.run("backing up", func(ctx context.Context) tea.Msg {
+		path, err := backupNow(ctx, u, p)
+		return backupMsg{path, err}
+	})
+	return m, cmd
 }
 
 // openRestore — R: список бэкапов из домашней папки.
 func (m model) openRestore() (tea.Model, tea.Cmd) {
 	m.backups, m.pick = listBackups(m.p), 0
 	if len(m.backups) == 0 {
-		m.statusS, m.status = theme.Error, errNoBackups.Error()
+		m.fail(errNoBackups)
 		return m, nil
 	}
 	m.choosing, m.status = true, ""
 	return m, nil
 }
 
-func (m model) chooseKey(k string) (tea.Model, tea.Cmd) {
+func (m model) chooseKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc", "backspace", "q":
 		m.choosing = false
 	case "ctrl+c":
 		return m.exit()
 	case "h":
-		m.help = true
+		m.toggleHelp(msg)
 	case "up", "k":
 		m.pick = max(m.pick-1, 0)
 	case "down", "j":
 		m.pick = min(m.pick+1, len(m.backups)-1)
 	case "enter", "f":
-		file := m.backups[m.pick]
-		m.choosing, m.status, m.working = false, "", "restoring"
+		file := m.backups[m.pick].Path
+		m.choosing = false
 		u, p := m.u, m.p
-		run := func() tea.Msg {
-			lock, err := lockState(p, "restoring")
-			if err != nil {
-				return restoreMsg{err}
-			}
-			defer lock.Close()
-			s, err := u.find(p.Archive())
-			if err != nil {
-				return restoreMsg{err}
-			}
-			if s.Stage != stClosed {
-				return restoreMsg{errBackupOpen}
-			}
-			return restoreMsg{restoreBackup(p, file)}
-		}
-		return m, tea.Batch(run, m.tick())
+		cmd := m.run("restoring", func(ctx context.Context) tea.Msg { return restoreMsg{restoreNow(ctx, u, p, file)} })
+		return m, cmd
 	}
 	return m, nil
 }
 
-// restoreRows — список бэкапов: новые сверху, у каждого — размер. Не
-// влезают — окно n строк вокруг выбранного.
+// restoreRows — список бэкапов: новые сверху, у каждого — когда сделан (из
+// имени файла: «arkancrypt-» и «.tar.zst» есть у всех) и размер. Не влезают —
+// окно n строк вокруг выбранного.
 func (m model) restoreRows(st theme.Styles, n int) []string {
 	out := []string{"  " + st.Header.Render("restore from ~"), ""}
 	n = max(n-len(out), 1)
 	first := min(max(m.pick-n/2, 0), max(len(m.backups)-n, 0))
+	short := func(b backup) string {
+		before, after, _ := strings.Cut(BackupGlob, "*")
+		return theme.Safe(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(b.Path), before), after))
+	}
+	nameW := 0
+	for _, b := range m.backups {
+		nameW = max(nameW, width(short(b)))
+	}
 	for i := first; i < len(m.backups) && i < first+n; i++ {
-		f := m.backups[i]
-		size := ""
-		if fi, err := os.Stat(f); err == nil {
-			size = strings.TrimSpace(humanSize(uint64(fi.Size())))
-		}
+		b := m.backups[i]
 		cur, name := "  ", st.Row
 		if i == m.pick {
 			cur, name = fg(st.Gray[3], theme.GlyphCursor)+" ", st.Selected
 		}
-		out = append(out, cur+name.Render(filepath.Base(f))+st.Dim.Render(fmt.Sprintf("  %s", size)))
+		out = append(out, cur+name.Render(pad(short(b), nameW))+st.Dim.Render("  "+humanSize(uint64(b.Size))))
 	}
 	return out
 }

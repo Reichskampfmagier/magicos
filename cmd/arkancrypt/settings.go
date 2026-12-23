@@ -1,9 +1,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -23,8 +21,9 @@ import (
 //   - password: Enter — поля current, new, repeat (secrets.go);
 //   - recovery key: одно состояние (без фона), а не выключатель: «○ none» —
 //     ключа нет, Enter добавляет (пароль, потом экран с ключом); «● added»
-//     — есть, X ставит «remove key?» и поле пароля, Enter с паролем
-//     удаляет;
+//     — есть, X ставит «remove?» и поле пароля, Enter с паролем
+//     удаляет. Ключей несколько (добавляли через cryptsetup) — «● 2 keys», и
+//     удаляются все: какой из них наш, по заголовку не видно;
 //   - delete archive: X ставит «delete?» с отсчётом и поле пароля, Enter —
 //     только после отсчёта (delete.go).
 //
@@ -56,7 +55,7 @@ var idleCells = [2]idleCell{
 	{59, "m", "minutes idle before the archive closes"},
 }
 
-var errZeroIdle = errors.New("can't be zero")
+const errZeroIdle = plain("can't be zero")
 
 // idleField — правка времени простоя в строке.
 type idleField struct {
@@ -96,15 +95,16 @@ func (f *idleField) digit(d int) {
 func (f *idleField) minutes() int { return f.v[0]*60 + f.v[1] }
 
 // canSettings — настройки доступны только на открытом архиве: закрытым он
-// никому не виден, и менять в нём нечего.
+// никому не виден, и менять в нём нечего. Файл архива удалили — тоже нечего.
 func (m model) canSettings() bool {
-	return m.loaded && m.snap.s.Stage == stMounted && !m.snap.s.Other
+	s := m.snap.s
+	return m.loaded && s.Stage == stMounted && !s.Other && !s.Gone
 }
 
 func (m model) openSettings() (tea.Model, tea.Cmd) {
 	m.settings, m.setSel, m.conf, m.status = true, 0, loadConf(m.p), ""
-	m.slots = slotCount(m.p)
-	return m, nil
+	m.slots = 0 // узнает cryptsetup, в фоне
+	return m, m.countSlots()
 }
 
 func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
@@ -121,7 +121,7 @@ func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m.exit()
 	case "h":
-		m.help = true
+		m.toggleHelp(msg)
 	case "up", "k":
 		m.setSel = max(m.setSel-1, 0)
 	case "down", "j":
@@ -135,7 +135,6 @@ func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			return m.saveSettings(c)
 		case setIdleTime:
 			m.edit = newIdleField(m.conf.idleMinutes())
-			return m, m.tick()
 		case setPassword:
 			return m.openForm(formPass)
 		case setRecovery:
@@ -144,8 +143,8 @@ func (m model) settingsKey(msg tea.KeyPressMsg, k string) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "x":
+		m.status = ""
 		if m.setSel == setRecovery && m.slots > 1 {
-			m.status = ""
 			return m.openForm(formDelKey)
 		}
 		if m.setSel == setDelete {
@@ -174,7 +173,7 @@ func (m model) editKey(k string) (tea.Model, tea.Cmd) {
 		f.step(-1)
 	case "enter", "f":
 		if f.minutes() == 0 {
-			m.statusS, m.status = theme.Error, errZeroIdle.Error()
+			m.fail(errZeroIdle)
 			return m, nil
 		}
 		c := m.conf
@@ -191,7 +190,7 @@ func (m model) editKey(k string) (tea.Model, tea.Cmd) {
 
 func (m model) saveSettings(c conf) (tea.Model, tea.Cmd) {
 	if err := saveConf(m.p, c); err != nil {
-		m.statusS, m.status = theme.Error, firstLine(err.Error())
+		m.fail(err)
 		return m, nil
 	}
 	m.conf, m.status = c, ""
@@ -251,9 +250,17 @@ func (m model) settingRow(st theme.Styles, i, w int) string {
 	case setRecovery:
 		switch {
 		case m.slots < 1:
-			row += bg.Render(" ") + bg.Foreground(st.Gray[1]).Render("unknown")
+			word := "checking"
+			if m.slots < 0 {
+				word = "unknown"
+			}
+			row += bg.Render(" ") + bg.Foreground(st.Gray[1]).Render(word)
 		case m.slots > 1: // состояние — цветом и глифом, без фона
-			row += bg.Render(" ") + bg.Foreground(st.Color(theme.Active)).Render(theme.GlyphActive+" added")
+			word := "added"
+			if m.slots > 2 { // ключи добавляли и мимо arkancrypt: какой из них его, не видно
+				word = fmt.Sprintf("%d keys", m.slots-1)
+			}
+			row += bg.Render(" ") + bg.Foreground(st.Color(theme.Active)).Render(theme.GlyphActive+" "+word)
 		default:
 			row += bg.Render(" ") + bg.Foreground(st.Gray[2]).Render(theme.GlyphInactive+" none")
 		}
@@ -261,7 +268,7 @@ func (m model) settingRow(st theme.Styles, i, w int) string {
 		case formAddKey:
 			row += bg.Render("  ") + st.Chip(theme.Progress, "add key?")
 		case formDelKey:
-			row += bg.Render("  ") + st.Chip(theme.Alert, "remove key?")
+			row += bg.Render("  ") + st.Chip(theme.Alert, "remove?")
 		}
 	case setDelete:
 		if m.form == formDelete {
@@ -301,10 +308,4 @@ func (m model) settingsHints() []theme.KeyHint {
 		hs = append(hs, h("x", "delete"))
 	}
 	return append(hs, h("s", "done"))
-}
-
-// fileExists — есть ли файл (отметки службы watch).
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

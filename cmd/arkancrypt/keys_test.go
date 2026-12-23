@@ -1,7 +1,7 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // Ключ восстановления: 8 групп по 4 знака Crockford base32; набранный как
@@ -43,6 +45,11 @@ func TestParseSlots(t *testing.T) {
 	s, err := parseSlots(`{"keyslots":{"0":{"type":"luks2"},"3":{"type":"luks2"}},"tokens":{}}`)
 	if err != nil || len(s) != 2 {
 		t.Fatalf("%v %v", s, err)
+	}
+	// Слот жетона (FIDO2, TPM) — не наш: его не видно и он не удаляется.
+	s, err = parseSlots(`{"keyslots":{"0":{},"1":{},"3":{}},"tokens":{"0":{"type":"systemd-fido2","keyslots":["1"]}}}`)
+	if err != nil || len(s) != 2 || s[0] != 0 || s[1] != 3 {
+		t.Fatalf("token slot counted: %v %v", s, err)
 	}
 }
 
@@ -123,25 +130,25 @@ func TestBackupRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 18, 9, 5, 0, 0, time.Local)
-	b, err := makeBackup(p, now)
+	b, err := makeBackup(context.Background(), p, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if filepath.Base(b) != "arkancrypt-2026-12-18-0905.tar.zst" {
 		t.Errorf("name %s", b)
 	}
-	if _, err := makeBackup(p, now); !errors.Is(err, errBackupExists) {
+	if _, err := makeBackup(context.Background(), p, now); !errors.Is(err, errBackupExists) {
 		t.Errorf("same minute: %v", err)
 	}
-	if bs := listBackups(p); len(bs) != 1 || bs[0] != b {
+	if bs := listBackups(p); len(bs) != 1 || bs[0].Path != b || bs[0].Size == 0 {
 		t.Errorf("list %v", bs)
 	}
-	if err := restoreBackup(p, b); !errors.Is(err, errExists) {
+	if err := restoreBackup(context.Background(), p, b); !errors.Is(err, errExists) {
 		t.Errorf("restore over an archive: %v", err)
 	}
 	orig, _ := os.ReadFile(p.Archive())
 	os.Remove(p.Archive())
-	if err := restoreBackup(p, b); err != nil {
+	if err := restoreBackup(context.Background(), p, b); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p.Archive())
@@ -158,7 +165,7 @@ func TestBackupRestore(t *testing.T) {
 	os.Remove(p.Archive())
 	junk := filepath.Join(p.Home, "arkancrypt-junk.tar.zst")
 	os.WriteFile(junk, []byte("junk"), 0o600)
-	if err := restoreBackup(p, junk); err == nil || p.exists() {
+	if err := restoreBackup(context.Background(), p, junk); err == nil || p.exists() {
 		t.Errorf("junk restored: %v", err)
 	}
 }

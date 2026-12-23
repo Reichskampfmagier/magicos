@@ -180,7 +180,8 @@ func key(m model, code rune, text string) model {
 	return next.(model)
 }
 
-// close? снимается любой клавишей, кроме Enter; повторное C ничего не делает.
+// close? снимается любой клавишей, кроме Enter; повторное F ничего не меняет,
+// а shift и ctrl сами по себе — не нажатие.
 func TestCloseConfirm(t *testing.T) {
 	m := newModel(testPaths(t), udisks{}, nil)
 	m.loaded = true
@@ -190,10 +191,12 @@ func TestCloseConfirm(t *testing.T) {
 		t.Fatal("f did not ask close?")
 	}
 	m = key(m, 'f', "f")
-	if m.confirm != "" || m.working != "" {
-		t.Fatal("second f must only drop the question")
+	if m.confirm != "close" || m.working != "" {
+		t.Fatal("second f must change nothing")
 	}
-	m = key(m, 'f', "f")
+	if m = key(m, tea.KeyLeftShift, ""); m.confirm != "close" {
+		t.Fatal("shift alone must not drop the question")
+	}
 	m = key(m, tea.KeyEscape, "")
 	if m.confirm != "" || m.quit {
 		t.Fatal("esc must only drop the question")
@@ -301,7 +304,10 @@ func TestWindowFits(t *testing.T) {
 		withKey := m
 		withKey.shownKey = []byte("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789")
 		choosing := m
-		choosing.choosing, choosing.backups = true, []string{"/h/arkancrypt-2026-12-18-0905.tar.zst", "/h/b", "/h/c", "/h/d", "/h/e", "/h/f", "/h/g", "/h/i", "/h/j", "/h/k"}
+		choosing.choosing = true
+		for _, f := range []string{"/h/arkancrypt-2026-12-18-0905.tar.zst", "/h/b", "/h/c", "/h/d", "/h/e", "/h/f", "/h/g", "/h/i", "/h/j", "/h/k"} {
+			choosing.backups = append(choosing.backups, backup{Path: f, Size: 1 << 30})
+		}
 		form := key(m, 's', "s")
 		if form.settings {
 			form.setSel = setPassword

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -25,10 +26,11 @@ import (
 //	│  home free:       48.1 GB             │     значок     │ │
 //	│  password  ••••▏         us  ○ caps   │                │ │
 //	│  repeat                               │                │ │
-//	│  lost password = lost data · key: s   └────────────────┘ │
-//	└─ enter next · ↑↓ field · esc cancel ───────── too short ─┘
+//	│  lost password = lost data            └────────────────┘ │
+//	└─ enter next · ↑↓ field · esc cancel ── passwords differ ─┘
 //
-// Сообщение — справа в нижней линии, как в строчном виде. Экран тревожной
+// Сообщение — справа в нижней линии, как в строчном виде; длинное (ошибка) —
+// строками над полями (longStatus). Экран тревожной
 // кнопки — то же окно: состояние, под ним линия, под ней — кто держит
 // файлы (держателей больше, чем строк, — последняя «+N more»). Пароль
 // может быть длиннее поля: точки всё равно ничего не говорят, видны
@@ -79,10 +81,9 @@ func (m model) framed(st theme.Styles) (top string, rows []string, bottom string
 
 	// Сообщение — справа в нижней линии, подсказкам — остальное место.
 	tail, tailW := "", 0
-	if m.status != "" {
-		msg := ansi.Truncate(m.status, max(iw/2, 1), "…")
-		tail = " " + fg(m.statusColor(st), msg) + " " + st.FrameLine(1)
-		tailW = lipgloss.Width(msg) + 3
+	if m.status != "" && m.statusFits(iw) {
+		tail = " " + fg(m.statusColor(st), m.status) + " " + st.FrameLine(1)
+		tailW = lipgloss.Width(m.status) + 3
 	}
 	hints := m.hints()
 	bar, fits := theme.HintBar(hints, max(iw-4-tailW, 0))
@@ -110,43 +111,53 @@ func (m model) framed(st theme.Styles) (top string, rows []string, bottom string
 }
 
 // windowRows — ih строк шириной iw: текст слева, значок справа. Поля
-// паролей — внизу; раскладка и Caps Lock — над ними, а если строки нет —
-// справа в первом поле.
+// паролей — внизу, над ними — длинное сообщение; раскладка и Caps Lock — над
+// полями, а если строки нет — справа в первом поле. Сообщению и полям место
+// есть всегда, остальному — сколько осталось.
 func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 	box := m.iconBox()
 	box.rows = ih
 	tw := iw - box.cols
+	long := m.longStatus(st, iw, tw)
+	long = long[:min(len(long), max(ih-1, 0))]
 
 	var text, bottom []string
+	var notes [][]string
 	var fields func(w int) []string // поля паролей шириной w
 	switch {
 	case m.panicView:
-		text, bottom = m.panicRows(st, tw, ih), m.fieldLines(st, tw)
+		text, bottom = m.panicRows(st, tw, ih-len(long)), m.fieldLines(st, tw)
 	case m.shownKey != nil:
-		text = m.keyRows(st)
+		text = m.keyRows(st, tw, ih)
+		long = nil // ключ — целиком, что бы ни случилось
 	case m.choosing:
-		text = m.restoreRows(st, ih)
+		text = m.restoreRows(st, ih-len(long))
 	case m.settings:
 		text = m.settingsRows(st, tw)
 		if m.form != formNone {
 			fields = func(w int) []string { return m.formLines(st, w) }
+		} else if m.auth != nil {
+			bottom = m.fieldLines(st, tw)
 		}
 	default:
-		head, notes := m.parts(st, tw)
-		text, fields = append(head, notes...), func(w int) []string { return m.fieldLines(st, w) }
+		text, notes = m.parts(st, tw)
+		fields = func(w int) []string { return m.fieldLines(st, w) }
 	}
 	if fields != nil {
 		bottom = fields(tw)
 	}
+	field := len(long) // где в bottom первое поле
+	bottom = append(long, bottom...)
+	text = append(text, fitNotes(st, notes, ih-len(bottom)-len(text), tw)...)
 	text = text[:min(len(text), max(ih-len(bottom), 0))]
 	// Раскладка и Caps Lock — строкой над полями, а нет места — справа в
 	// первом поле (оно короче).
-	if m.keysNeeded() && len(bottom) > 0 {
+	if m.keysNeeded() && field < len(bottom) {
 		keys := m.keys(st)
 		if len(text)+len(bottom) < ih {
-			bottom = append([]string{m.keysLine(st, tw-1)}, bottom...)
+			bottom = slices.Insert(bottom, field, m.keysLine(st, tw-1))
 		} else {
-			bottom[0] = rightIn(fields(tw - 1 - lipgloss.Width(keys) - 2)[0], keys, tw-1)
+			bottom[field] = rightIn(fields(tw - 1 - lipgloss.Width(keys) - 2)[0], keys, tw-1)
 		}
 	}
 	for len(text)+len(bottom) < ih {
@@ -155,13 +166,13 @@ func (m model) windowRows(st theme.Styles, iw, ih int) []string {
 	text = append(text, bottom...)
 
 	icon := m.iconRows(st, box)
-	rows := make([]string, ih)
+	rows := make([]string, max(ih, 0))
 	for i := range rows {
 		t := ""
 		if i < len(text) {
 			t = ansi.Truncate(text[i], tw, "…")
 		}
-		rows[i] = t + strings.Repeat(" ", max(tw-lipgloss.Width(t), 0)) + icon[i]
+		rows[i] = pad(t, tw) + icon[i]
 	}
 	return rows
 }

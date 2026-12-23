@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,11 +15,12 @@ import (
 	"magicos/internal/theme"
 )
 
-// Сокет: первое окно слушает, второе — нет; нажатие доходит.
+// Сокет: первое окно слушает, второе — нет; нажатие доходит и подтверждается.
+// Окно зависло — подтверждения нет: нажавший узнаёт, что надо закрывать самому.
 func TestPanicSocket(t *testing.T) {
 	p := testPaths(t)
-	if sendPanic(p) {
-		t.Fatal("sent with no window")
+	if tell(p, "panic\n") {
+		t.Fatal("told with no window")
 	}
 	l := listenPanic(p)
 	if l == nil {
@@ -28,27 +30,41 @@ func TestPanicSocket(t *testing.T) {
 	if listenPanic(p) != nil {
 		t.Error("second window must not listen")
 	}
-	got := make(chan string, 1)
-	go func() { // пустые подключения (проверка «слушает ли кто») пропускаем
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
+	got := make(chan tea.Msg, 8)
+	var hung atomic.Bool
+	go servePanic(l, func(msg tea.Msg) {
+		got <- msg
+		if hung.Load() {
+			return
+		}
+		switch msg := msg.(type) {
+		case panicMsg:
+			accept(msg.ack)
+		case toggleMsg:
+			accept(msg.ack)
+		}
+	})
+	for line, want := range map[string]tea.Msg{"panic\n": panicMsg{}, "popped\n": panicMsg{popped: true}, "toggle\n": toggleMsg{}} {
+		if !tell(p, line) {
+			t.Fatalf("%q: no answer", line)
+		}
+		switch msg := (<-got).(type) {
+		case panicMsg:
+			if w, ok := want.(panicMsg); !ok || w.popped != msg.popped {
+				t.Errorf("%q: got %+v", line, msg)
 			}
-			b := make([]byte, 16)
-			n, _ := c.Read(b)
-			c.Close()
-			if n > 0 {
-				got <- string(b[:n])
-				return
+		case toggleMsg:
+			if _, ok := want.(toggleMsg); !ok {
+				t.Errorf("%q: got toggle", line)
 			}
 		}
-	}()
-	if !sendPanic(p) {
-		t.Fatal("send failed")
 	}
-	if s := <-got; s != "panic\n" {
-		t.Errorf("got %q", s)
+	if tell(p, "nonsense\n") {
+		t.Error("nonsense accepted")
+	}
+	hung.Store(true)
+	if t0 := time.Now(); tell(p, "panic\n") || time.Since(t0) > 2*AckWait {
+		t.Errorf("hung window: told, or waited %v", time.Since(t0))
 	}
 }
 
@@ -117,7 +133,7 @@ func TestPanicRows(t *testing.T) {
 }
 
 // Сигнал получают только те, кто держит файлы под mount.
-func TestSignalHolders(t *testing.T) {
+func TestSignalAll(t *testing.T) {
 	dir, other := t.TempDir(), t.TempDir()
 	in := exec.Command("sleep", "60")
 	in.Dir = dir
@@ -132,7 +148,7 @@ func TestSignalHolders(t *testing.T) {
 	done := make(chan struct{})
 	go func() { in.Wait(); close(done) }()
 
-	signalHolders(dir, unix.SIGTERM)
+	signalAll(func() []holder { return holders(dir) }, unix.SIGTERM)
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,7 +24,8 @@ import (
 //
 // Слот пароля — тот, который открывает пароль; ключ восстановления — любой
 // другой слот (он один). Удалить ключ — убрать все слоты, кроме слота
-// пароля.
+// пароля. Слоты, занятые жетонами (tokens: FIDO2, TPM — systemd-cryptenroll),
+// не наши: их не видно и они не удаляются.
 
 // Ключ восстановления: KeyGroups групп по KeyGroup знаков алфавита Crockford
 // base32 (без I, L, O, U — их не спутать), через дефис. 32 знака — 160 бит.
@@ -40,13 +43,13 @@ var (
 	pbkdfKey  = []string{"--pbkdf", "argon2id"}
 )
 
-var (
-	errKeyAsPass  = errors.New("that is the recovery key · enter the password")
-	errKeyExists  = errors.New("recovery key already exists")
-	errNoKey      = errors.New("no recovery key")
-	errSamePass   = errors.New("same as the current password")
-	errPassIsKey  = errors.New("password can't look like a recovery key")
-	errSlotUnseen = errors.New("can't tell which key slot is the password")
+const (
+	errKeyAsPass  = plain("that is the recovery key · enter the password")
+	errKeyExists  = plain("recovery key already exists")
+	errNoKey      = plain("no recovery key")
+	errSamePass   = plain("same as the current password")
+	errPassIsKey  = plain("password can't look like a recovery key")
+	errSlotUnseen = plain("can't tell which key slot is the password")
 )
 
 // newRecoveryKey — случайный ключ «XXXX-XXXX-…».
@@ -56,49 +59,51 @@ func newRecoveryKey() ([]byte, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
 	}
-	key := make([]byte, 0, KeyGroups*(KeyGroup+1))
 	for i, b := range raw {
-		if i > 0 && i%KeyGroup == 0 {
-			key = append(key, '-')
-		}
-		key = append(key, crockford[int(b)%len(crockford)]) // 256 делится на 32: без перекоса
+		raw[i] = crockford[int(b)%len(crockford)] // 256 делится на 32: без перекоса
 	}
-	return key, nil
+	return dashed(raw), nil
 }
 
-// recoveryForm — набранное как ключ восстановления в точной записи:
-// строчные — заглавными, O — 0, I и L — 1, пробелы и дефисы — как угодно.
-// Не похоже на ключ — nil.
-func recoveryForm(in []byte) []byte {
-	var plain []byte
-	for _, c := range bytes.ToUpper(in) {
-		switch {
-		case c == '-' || c == ' ':
-			continue
-		case c == 'O':
-			c = '0'
-		case c == 'I' || c == 'L':
-			c = '1'
-		}
-		if !strings.ContainsRune(crockford, rune(c)) {
-			clear(plain)
-			return nil
-		}
-		plain = append(plain, c)
-	}
-	if len(plain) != KeyGroup*KeyGroups {
-		clear(plain)
-		return nil
-	}
+// dashed — знаки ключа группами через дефис.
+func dashed(chars []byte) []byte {
 	key := make([]byte, 0, KeyGroups*(KeyGroup+1))
-	for i, c := range plain {
+	for i, c := range chars {
 		if i > 0 && i%KeyGroup == 0 {
 			key = append(key, '-')
 		}
 		key = append(key, c)
 	}
-	clear(plain)
 	return key
+}
+
+// recoveryForm — набранное как ключ восстановления в точной записи:
+// строчные — заглавными, O — 0, I и L — 1, пробелы и дефисы — как угодно.
+// Не похоже на ключ — nil. Промежуточное затирается.
+func recoveryForm(in []byte) []byte {
+	chars := make([]byte, 0, KeyGroup*KeyGroups)
+	defer func() { clear(chars[:cap(chars)]) }()
+	for _, c := range in {
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		switch c {
+		case '-', ' ':
+			continue
+		case 'O':
+			c = '0'
+		case 'I', 'L':
+			c = '1'
+		}
+		if strings.IndexByte(crockford, c) < 0 || len(chars) == cap(chars) {
+			return nil
+		}
+		chars = append(chars, c)
+	}
+	if len(chars) < cap(chars) {
+		return nil
+	}
+	return dashed(chars)
 }
 
 // looksLikeKey — набранное похоже на ключ восстановления.
@@ -111,7 +116,7 @@ func looksLikeKey(in []byte) bool {
 // cryptsetup запускает cryptsetup с секретами: cur — в fd 3, next — в stdin
 // (nil — нет). Код 2 — секрет не подошёл (errWrongPass).
 func cryptsetup(cur, next []byte, args ...string) (string, error) {
-	cmd := exec.Command("cryptsetup", args...)
+	cmd := command(context.Background(), binCryptsetup, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	feed := func(secret []byte) (*os.File, error) {
@@ -119,10 +124,11 @@ func cryptsetup(cur, next []byte, args ...string) (string, error) {
 		if err != nil {
 			return nil, err
 		}
-		go func() {
-			w.Write(secret) // не больше PassLimit знаков: в буфер трубы влезает
-			w.Close()
-		}()
+		defer w.Close()
+		if _, err := w.Write(secret); err != nil { // не больше PassLimit знаков: в буфер трубы влезает
+			r.Close()
+			return nil, err
+		}
 		return r, nil
 	}
 	if cur != nil {
@@ -147,12 +153,22 @@ func cryptsetup(cur, next []byte, args ...string) (string, error) {
 		if ee.ExitCode() == 2 {
 			return out.String(), errWrongPass
 		}
-		return out.String(), fmt.Errorf("cryptsetup: %s", firstLine(strings.TrimSpace(errb.String())))
+		return out.String(), fmt.Errorf("cryptsetup: %s", complaint(&errb, err))
 	}
 	return out.String(), err
 }
 
-// keySlots — занятые слоты ключей (из заголовка, без секретов).
+// complaint — что сказала упавшая программа: первая строка её stderr, а
+// промолчала — как она упала.
+func complaint(stderr *bytes.Buffer, err error) string {
+	if l := firstLine(strings.TrimSpace(stderr.String())); l != "" {
+		return l
+	}
+	return err.Error()
+}
+
+// keySlots — занятые слоты ключей (из заголовка, без секретов), кроме слотов
+// жетонов.
 func keySlots(archive string) ([]int, error) {
 	out, err := cryptsetup(nil, nil, "luksDump", "--dump-json-metadata", archive)
 	if err != nil {
@@ -164,9 +180,17 @@ func keySlots(archive string) ([]int, error) {
 func parseSlots(dump string) ([]int, error) {
 	var meta struct {
 		Keyslots map[string]json.RawMessage `json:"keyslots"`
+		Tokens   map[string]struct {
+			Keyslots []string `json:"keyslots"`
+		} `json:"tokens"`
 	}
 	if err := json.Unmarshal([]byte(dump), &meta); err != nil {
 		return nil, err
+	}
+	for _, t := range meta.Tokens {
+		for _, k := range t.Keyslots {
+			delete(meta.Keyslots, k)
+		}
 	}
 	var slots []int
 	for k := range meta.Keyslots {
@@ -174,6 +198,7 @@ func parseSlots(dump string) ([]int, error) {
 			slots = append(slots, n)
 		}
 	}
+	slices.Sort(slots)
 	return slots, nil
 }
 
@@ -181,28 +206,64 @@ var slotRe = regexp.MustCompile(`Key slot (\d+) unlocked`)
 
 // passSlot — какой слот открывает секрет pass.
 func passSlot(archive string, pass []byte) (int, error) {
-	out, err := cryptsetup(pass, nil, "open", "--test-passphrase", "--verbose", "--key-file=/dev/fd/3", archive)
+	test := []string{"open", "--test-passphrase", "--verbose", "--key-file=/dev/fd/3", archive}
+	out, err := cryptsetup(pass, nil, test...)
 	if err != nil {
 		return -1, err
 	}
-	m := slotRe.FindStringSubmatch(out)
-	if m == nil {
-		return -1, errSlotUnseen
+	if m := slotRe.FindStringSubmatch(out); m != nil {
+		return strconv.Atoi(m[1])
 	}
-	return strconv.Atoi(m[1])
+	// cryptsetup сказал это другими словами — спросить про каждый слот.
+	slots, err := keySlots(archive)
+	if err != nil {
+		return -1, err
+	}
+	for _, n := range slots {
+		if _, err := cryptsetup(pass, nil, append(test, "--key-slot", strconv.Itoa(n))...); err == nil {
+			return n, nil
+		}
+	}
+	return -1, errSlotUnseen
+}
+
+// notTheKey — набран пароль, а не ключ восстановления (errKeyAsPass). Пароль
+// бывает и похож на ключ — 32 знака из менеджера паролей, — поэтому решает
+// заголовок: в слоте ключ лежит только в точной записи, и к нему всегда есть
+// второй слот — пароля.
+func notTheKey(archive string, pass []byte) error {
+	key := recoveryForm(pass)
+	if key == nil {
+		return nil
+	}
+	defer clear(key)
+	if bytes.Equal(key, pass) {
+		slots, err := keySlots(archive)
+		if err == nil && len(slots) > 1 {
+			err = errKeyAsPass
+		}
+		return err
+	}
+	if _, err := passSlot(archive, pass); !errors.Is(err, errWrongPass) {
+		return err // открывает как набрано — это пароль
+	}
+	if _, err := passSlot(archive, key); err == nil {
+		return errKeyAsPass
+	}
+	return errWrongPass
 }
 
 // changePass — новый пароль вместо старого (тот же слот или новый —
 // решает cryptsetup).
 func changePass(archive string, old, pass []byte) error {
-	if looksLikeKey(old) {
-		return errKeyAsPass
-	}
 	if looksLikeKey(pass) {
 		return errPassIsKey
 	}
 	if bytes.Equal(old, pass) {
 		return errSamePass
+	}
+	if err := notTheKey(archive, old); err != nil {
+		return err
 	}
 	args := append([]string{"luksChangeKey", "--batch-mode"}, pbkdfPass...)
 	_, err := cryptsetup(old, pass, append(args, "--key-file=/dev/fd/3", archive, "-")...)
@@ -212,8 +273,8 @@ func changePass(archive string, old, pass []byte) error {
 // addRecoveryKey — новый ключ восстановления; пароль pass подтверждает.
 // Ключ уже есть — errKeyExists.
 func addRecoveryKey(archive string, pass []byte) ([]byte, error) {
-	if looksLikeKey(pass) {
-		return nil, errKeyAsPass
+	if err := notTheKey(archive, pass); err != nil {
+		return nil, err
 	}
 	slots, err := keySlots(archive)
 	if err != nil {
@@ -236,8 +297,8 @@ func addRecoveryKey(archive string, pass []byte) ([]byte, error) {
 
 // removeRecoveryKey — убрать все слоты, кроме слота пароля pass.
 func removeRecoveryKey(archive string, pass []byte) error {
-	if looksLikeKey(pass) {
-		return errKeyAsPass
+	if err := notTheKey(archive, pass); err != nil {
+		return err
 	}
 	keep, err := passSlot(archive, pass)
 	if err != nil {
@@ -249,6 +310,9 @@ func removeRecoveryKey(archive string, pass []byte) error {
 	}
 	if len(slots) < 2 {
 		return errNoKey
+	}
+	if !slices.Contains(slots, keep) {
+		return errSlotUnseen // открыл слот жетона: какой из остальных — пароль, не видно
 	}
 	for _, s := range slots {
 		if s == keep {

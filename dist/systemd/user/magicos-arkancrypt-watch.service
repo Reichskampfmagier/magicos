@@ -1,13 +1,19 @@
-# Автозакрытие arkancrypt: перед сном, при блокировке, в конце сеанса и после простоя
-# (arkancrypt watch). Запускает открытие архива; архив закрыт (кем угодно) — служба выходит сама.
-# Остановка службы (конец сеанса) закрывает архив. Простой берёт у sway (WAYLAND_DISPLAY —
-# от import-environment в /etc/sway/config.d/60-magicos-shell.conf).
+# Автозакрытие arkancrypt: перед сном и выключением, при блокировке, в конце сеанса и после простоя
+# (arkancrypt watch). Запускает открытие архива и начало сеанса sway (60-magicos-shell.conf): вдруг архив
+# остался открытым с прошлого. Архив закрыт (кем угодно) — служба выходит сама. Остановка службы (конец
+# сеанса) закрывает архив, поэтому перезапускать её нельзя — только start. Простой берёт у sway
+# (WAYLAND_DISPLAY — от import-environment в /etc/sway/config.d/60-magicos-shell.conf).
+# StartLimitIntervalSec=0 — после ошибки служба поднимается всегда, сколько бы раз ни падала: без неё архив не
+# закроется сам. Паузы растут от 2 до 30 секунд. TimeoutStopSec — больше, чем StopBudget в cmd/arkancrypt/watch.go.
 [Unit]
 Description=MagicOS arkancrypt autoclose
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 ExecStart=/usr/bin/arkancrypt watch
 Restart=on-failure
 RestartSec=2
-TimeoutStopSec=10
+RestartSteps=5
+RestartMaxDelaySec=30
+TimeoutStopSec=30

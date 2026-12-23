@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 
@@ -26,6 +25,7 @@ type statusJSON struct {
 	Health   healthJSON `json:"health"`
 	Data     string     `json:"data"`
 	Free     string     `json:"free"`
+	Place    string     `json:"place"` // где это место: home или disk (архив на другом диске)
 	Errors   []string   `json:"errors"`
 	Warnings []string   `json:"warnings"`
 }
@@ -40,8 +40,7 @@ type healthJSON struct {
 
 func runStatus(p paths, args []string) {
 	if len(args) != 1 || args[0] != "--json" {
-		fmt.Fprintln(os.Stderr, usageText)
-		os.Exit(2)
+		usage()
 	}
 	var sn snapshot
 	conn, err := dbus.ConnectSystemBus()
@@ -68,6 +67,7 @@ func statusOf(p paths, sn snapshot) statusJSON {
 		Open:   m.iconOpen(),
 		Health: healthJSON{theme.StateName(hs), theme.Glyph(hs), hw, hn},
 		Free:   strings.TrimSpace(humanSize(sn.free)),
+		Place:  sn.place(),
 	}
 	out.Data = "–"
 	if sn.hasUsed {

@@ -2,8 +2,8 @@
 // фокусом — ниже, у Connections): пока зажаты win+a — справа сверху
 // экрана в фокусе, поверх всех окон. Содержимое — как в окне arkancrypt,
 // без поля пароля: состояние (кто держит файлы — чипом, как в mnt),
-// здоровье, данные в архиве, свободно в home, предупреждения; справа —
-// значок (ArkanIcon). Данные даёт arkancrypt status --json, раз в секунду,
+// здоровье, данные в архиве, свободно на диске с архивом, предупреждения;
+// справа — значок (ArkanIcon). Данные даёт arkancrypt status --json, раз в секунду,
 // пока окошко на экране.
 //
 // win+a в sway — не команда, а сигнал (nop magicos-arkancrypt show), как у
@@ -143,9 +143,14 @@ Scope {
 					ark.data = JSON.parse(text)
 					ark.track()
 				} catch (e) {
+					ark.data = null // состояние неизвестно — прошлое не показываем
 					console.warn("arkancrypt status:", e)
 				}
 			}
+		}
+		onExited: code => {
+			if (code !== 0)
+				ark.data = null
 		}
 	}
 
@@ -193,6 +198,19 @@ Scope {
 	function label(s) {
 		return ark.part(" " + s + " ".repeat(Math.max(ark.labelW - s.length, 0)), Theme.gray1)
 	}
+	// Сообщение — строками не длиннее noteW: обрезанная ошибка ничего не говорит.
+	readonly property int noteW: 60
+	function note(glyph, text, c) {
+		const rows = [""]
+		for (const w of text.split(" ")) {
+			const last = rows[rows.length - 1]
+			if (last !== "" && last.length + 1 + w.length > ark.noteW)
+				rows.push(w)
+			else
+				rows[rows.length - 1] = last === "" ? w : last + " " + w
+		}
+		return rows.map((r, i) => [ark.part(" " + (i === 0 ? glyph : " ") + " " + r, c)])
+	}
 	readonly property var lines: {
 		const d = ark.data
 		if (!d)
@@ -209,12 +227,12 @@ Scope {
 			status,
 			health,
 			[label("data in archive:"), part(d.data, Theme.gray3)],
-			[label("home free:"), part(d.free, Theme.gray3)]
+			[label((d.place || "home") + " free:"), part(d.free, Theme.gray3)]
 		]
 		for (const e of d.errors || [])
-			out.push([part(" " + Theme.glyphError + " " + e, Theme.error)])
+			out.push(...note(Theme.glyphError, e, Theme.error))
 		for (const w of d.warnings || [])
-			out.push([part(" " + Theme.glyphCheck + " " + w, Theme.paused)])
+			out.push(...note(Theme.glyphCheck, w, Theme.paused))
 		return out
 	}
 	// Ширина текста в знаках: по самой длинной строке, не шире 70.
