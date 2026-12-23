@@ -128,7 +128,7 @@ func (m model) topLine(st theme.Styles, l layout) string {
 func (m model) bottomLine(st theme.Styles, l layout) string {
 	var tree string
 	if l.tree {
-		tree = st.FrameLine(l.treeW) + joint(st, "┴")
+		tree = items(st, nil, m.treeCounts(st), l.treeW) + joint(st, "┴")
 	}
 	if m.scr != nil {
 		if c, ok := m.scr.cmdActive(); ok {

@@ -82,14 +82,21 @@ type treeState struct {
 	sel   int       // подсвеченный пункт меню (сортировки или создания)
 
 	// Операции (treeops.go).
-	create  bool   // меню создания (Ctrl+A) открыто
-	field   *field // поле имени; nil — его нет
-	confirm string // путь, у которого вопрос «delete?»
-	cut     string // вырезанный путь (Ctrl+X)
-	press   string // строка, на которой нажали кнопку мыши
-	drag    bool   // строку тащат мышью
-	alt     bool   // при этом зажат Alt: вложить слоем
-	drop    int    // над какой строкой её сейчас держат (-1 — ниже строк)
+	create  bool     // меню создания (Ctrl+A) открыто
+	field   *field   // поле имени; nil — его нет
+	confirm string   // путь, у строки которого вопрос «delete?»
+	ask     string   // сам вопрос: «delete?», «delete 3?»
+	pend    []string // что удалит Enter
+	cut     []string // вырезанные пути (Ctrl+X)
+
+	// Выделение (select.go).
+	marked map[string]bool // выделенные пути
+	anchor string          // последняя выделенная строка: от неё — Shift+Space
+
+	press string // строка, на которой нажали кнопку мыши
+	drag  bool   // строку тащат мышью
+	alt   bool   // при этом зажат Alt: вложить слоем
+	drop  int    // над какой строкой её сейчас держат (-1 — ниже строк)
 }
 
 // treeSaved — то, что хранится в TreeFile: дерево и открытые вкладки
@@ -358,6 +365,7 @@ func (t *treeState) build() {
 		}
 	}
 	walk("", 0)
+	t.pruneMarks() // select.go
 }
 
 // index — строка курсора: его путь или ближайший видимый родитель; -1 —
@@ -670,7 +678,7 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	room := max(w-TreeGutter-2*r.depth-2, 1) // 2 — метка перед именем
 	chip := ""
 	if m.tree.confirm == r.path { // вопрос виден и без курсора
-		chip = " " + st.Chip(theme.Alert, "delete?") // как в ex
+		chip = " " + st.Chip(theme.Alert, m.tree.ask) // как в ex
 		room = max(room-ansi.StringWidth(chip), 1)
 	}
 	name = ansi.Truncate(name, room, "…")
@@ -680,14 +688,20 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	switch {
 	case cursor, d.kind == dropInto && d.path == r.path:
 		s = m.cursorStyle(st)
-	case m.tree.cut == r.path: // вырезано — подложка, как в ex
+	case slices.Contains(m.tree.cut, r.path): // вырезано — подложка, как в ex
 		s = s.Background(st.MarkBg[theme.Seen])
-	case m.isOpen(r):
+	case m.isOpen(r) && !m.tree.marked[r.path]:
 		s = m.cursorStyle(st)
-	case r.e.kind == kindOther && !r.e.dir: // папки — как заметки
-		s = st.Dim
-	case r.layer: // слой — на ступень тусклее
-		s = st.Row
+	default:
+		switch {
+		case r.e.kind == kindOther && !r.e.dir: // папки — как заметки
+			s = st.Dim
+		case r.layer: // слой — на ступень тусклее
+			s = st.Row
+		}
+		if m.tree.marked[r.path] { // выделено — серая подложка, как в ex
+			s = s.Background(st.ListSelBg)
+		}
 	}
 	return m.treeMarks(r, s, cursor) + s.Render(name+pad) + chip
 }
@@ -747,9 +761,10 @@ func (m model) treeDrag(x, y int, alt bool) model {
 // мышью.
 func (m model) treeDrop(alt bool) (model, tea.Cmd) {
 	t := &m.tree
-	from, drag, drop := t.press, t.drag, t.drop
+	from, drag, drop := t.dragged(), t.drag, t.drop
+	home := drop >= 0 && drop < len(t.rows) && t.isDragged(t.rows[drop].path)
 	t.press, t.drag = "", false
-	if !drag || drop == -2 || (drop >= 0 && drop < len(t.rows) && t.rows[drop].path == from) {
+	if !drag || drop == -2 || home {
 		return m, nil // вне дерева или вернули на место
 	}
 	t.click = time.Time{} // перетаскивание — не половина двойного клика

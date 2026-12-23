@@ -239,7 +239,6 @@ func (m model) closedFile(p string) model {
 // пропавшего закрывается. Буферы Neovim уже переименованы и закрыты
 // (followLua); закрылась текущая — показать новую текущую.
 func (m model) tabsFollow(moves [][2]string, gone []string) model {
-	under := func(f, p string) bool { return f == p || strings.HasPrefix(f, p+"/") }
 	m.tabs = slices.Clone(m.tabs)
 	for i, f := range m.tabs {
 		for _, mv := range moves {

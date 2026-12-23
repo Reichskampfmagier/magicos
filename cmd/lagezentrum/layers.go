@@ -140,40 +140,47 @@ func pruneLayers(base string, paths []string) {
 
 var errHasLayers = errors.New("has layers")
 
-// nestOp — вложить from слоем в файл parent (Alt при перетаскивании).
-func (m model) nestOp(from, parent string) (model, tea.Cmd) {
-	to := filepath.Join(parent+LayersExt, filepath.Base(from))
-	if from == parent || to == from {
-		return m, nil
-	}
-	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-		if hasLayers(base, from) {
-			return treeOpMsg{err: fmt.Errorf("%s: %w", filepath.Base(from), errHasLayers)}, nil, nil, nil
+// nestOp — вложить from слоями в файл parent (Alt при перетаскивании).
+func (m model) nestOp(from []string, parent string) (model, tea.Cmd) {
+	dir := parent + LayersExt
+	from = slices.DeleteFunc(slices.Clone(from), func(f string) bool { return parentOf(f) == dir }) // уже его слой
+	return m.eachOp(from, func(base, f string) ([]step, [][2]string, []string, error) {
+		if hasLayers(base, f) {
+			return nil, nil, nil, fmt.Errorf("%s: %w", filepath.Base(f), errHasLayers)
 		}
-		if err := moveIn(base, from, to); err != nil {
-			return treeOpMsg{err: err}, nil, nil, nil
+		to := filepath.Join(dir, filepath.Base(f))
+		if err := moveIn(base, f, to); err != nil {
+			return nil, nil, nil, err
 		}
-		return treeOpMsg{cursor: to}, []step{{Op: opMove, From: from, To: to}}, [][2]string{{from, to}}, nil
-	})
+		return []step{{Op: opMove, From: f, To: to}}, [][2]string{{f, to}}, nil, nil
+	}, treeOpMsg{})
 }
 
-// nestAt — кого и во что вложить, если отпустить from с Alt над строкой
-// drop: в файл под мышью, над слоем — в его родителя; ok — можно: слоем и
-// родителем бывают только заметки и журналы.
-func (m model) nestAt(from string, drop int) (f, parent string, ok bool) {
+// nestAt — во что вложить from, если отпустить с Alt над строкой drop: в
+// файл под мышью, над слоем — в его родителя; ok — можно: слоем и
+// родителем бывают только заметки и журналы, а сам в себя файл не ложится.
+func (m model) nestAt(from []string, drop int) (parent string, ok bool) {
 	r := m.tree.rows[drop]
 	parent = r.path
 	if r.layer {
 		parent = layerParent(r.path)
 	}
-	i := slices.IndexFunc(m.tree.rows, func(r treeRow) bool { return r.path == from })
-	return from, parent, i >= 0 && layerable(m.tree.rows[i].e) && !r.e.dir && layerName(parent)
+	for _, f := range from {
+		i := slices.IndexFunc(m.tree.rows, func(r treeRow) bool { return r.path == f })
+		if i < 0 || !layerable(m.tree.rows[i].e) || f == parent {
+			return parent, false
+		}
+	}
+	return parent, !r.e.dir && layerName(parent)
 }
 
 // treeNest — отпустили с Alt над строкой drop: вложить from.
-func (m model) treeNest(from string, drop int) (model, tea.Cmd) {
-	from, parent, ok := m.nestAt(from, drop)
-	if !ok {
+func (m model) treeNest(from []string, drop int) (model, tea.Cmd) {
+	parent, ok := m.nestAt(from, drop)
+	switch {
+	case slices.Contains(from, parent):
+		return m, nil
+	case !ok:
 		m.err = "notes and journals only"
 		return m, nil
 	}

@@ -403,6 +403,7 @@ func (m model) hints() []theme.KeyHint {
 			return h
 		}
 		h = append(h, theme.KeyHint{Key: "↑↓", Do: "move"}, theme.KeyHint{Key: "←→", Do: "fold"},
+			theme.KeyHint{Key: "space", Do: "select"},
 			theme.KeyHint{Key: "enter", Do: "open"}, theme.KeyHint{Key: "ctrl+a", Do: "new"},
 			theme.KeyHint{Key: "ctrl+n", Do: "rename"}, theme.KeyHint{Key: "alt+x", Do: "delete"},
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},

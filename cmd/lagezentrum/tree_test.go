@@ -78,6 +78,7 @@ func treeText(m model) []string {
 	var out []string
 	for _, r := range m.treeRows(m.st, m.layout()) {
 		s := ansi.Strip(r)
+		s = strings.TrimPrefix(strings.TrimPrefix(s, " "), theme.GlyphSelect) // клетка выделения
 		for _, g := range []string{"  ", "> ", ">>", "⧐ "} {
 			if rest, ok := strings.CutPrefix(s, g); ok {
 				s = " " + rest
@@ -109,7 +110,7 @@ func TestTreeView(t *testing.T) {
 	// Пустая база — «empty».
 	e := filepath.Join(t.TempDir(), "пусто")
 	os.MkdirAll(filepath.Join(e, MarkerDir), 0o700)
-	if got := treeText(treeModel(t, e)); !slices.Equal(got, []string{" empty"}) {
+	if got := treeText(treeModel(t, e)); !slices.Equal(got, []string{"empty"}) {
 		t.Errorf("пустая: %q", got)
 	}
 }
@@ -465,7 +466,7 @@ func TestTreeHover(t *testing.T) {
 	hover := func(x, y int) { t.Helper(); m = drive(t, m, tea.MouseMotionMsg{X: x, Y: y}) }
 	marked := func() (out []int) {
 		for i, r := range m.treeBody(m.st, m.layout()) {
-			if strings.HasPrefix(ansi.Strip(r), "> ") {
+			if strings.HasPrefix(ansi.Strip(r), " > ") {
 				out = append(out, i)
 			}
 		}

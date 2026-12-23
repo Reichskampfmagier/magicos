@@ -23,6 +23,7 @@ import (
 //   - Ctrl+N — переименовать (поле на месте строки);
 //   - Alt+X — удалить: у строки «delete?», подтверждает Enter;
 //   - Ctrl+X, Ctrl+V — вырезать и вставить (перенос); мышью — перетащить;
+//   - Space — выделить: удаление и перенос берут всё выделенное (select.go);
 //   - Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть отменённое.
 //
 // Эти сочетания работают и из редактора: фокус переходит на дерево.
@@ -74,10 +75,10 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		if k == "alt+x" {
 			return m, nil, true // повторное нажатие ничего не меняет
 		}
-		path := t.confirm
-		t.confirm = ""
+		paths := t.pend
+		t.confirm, t.pend = "", nil
 		if k == "enter" {
-			mm, cmd := m.trashOp(path)
+			mm, cmd := m.trashOp(paths)
 			return mm, cmd, true
 		}
 		return m, nil, true // любая другая клавиша только снимает вопрос (как в ex)
@@ -104,19 +105,15 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 			text: []rune(name), pos: len([]rune(name)), picked: time.Now()}
 		return m, m.startTick(), true
 	case "alt+x":
-		if i >= 0 {
-			t.confirm = cur.path
-		}
+		t.askDelete(i) // select.go
 	case "ctrl+x":
-		if i >= 0 {
-			t.cut = cur.path
-		}
+		t.cut = t.targets(i)
 	case "ctrl+v":
-		if t.cut == "" {
+		if len(t.cut) == 0 {
 			return m, nil, true
 		}
 		from := t.cut
-		t.cut = ""
+		t.cut = nil
 		mm, cmd := m.moveOp(from, m.targetDir(i))
 		return mm, cmd, true
 	case "ctrl+z":
@@ -126,12 +123,17 @@ func (m model) opsKey(msg tea.KeyPressMsg, k string) (model, tea.Cmd, bool) {
 		mm, cmd := m.redoOp()
 		return mm, cmd, true
 	case "esc", "backspace":
-		if t.cut == "" {
+		switch { // по одному: сначала вырезанное, потом выделение
+		case len(t.cut) > 0:
+			t.cut = nil
+		case len(t.marked) > 0:
+			t.marked, t.anchor = nil, ""
+		default:
 			return m, nil, false
 		}
-		t.cut = ""
 	default:
-		return m, nil, false
+		ok := t.selectKey(k, i) // select.go
+		return m, nil, ok
 	}
 	return m, nil, true
 }
@@ -288,42 +290,81 @@ func createIn(base, rel string, dir bool) error {
 	return err
 }
 
-// trashOp — удалить path в корзину базы. Курсор — на соседнюю строку.
-func (m model) trashOp(path string) (model, tea.Cmd) {
-	next := ""
-	if i := m.tree.index(); i >= 0 {
-		for j := i + 1; j < len(m.tree.rows); j++ { // следующая не внутри удаляемой и не её слой
-			if p := m.tree.rows[j].path; !strings.HasPrefix(p, path+"/") && !strings.HasPrefix(p, path+LayersExt+"/") {
-				next = m.tree.rows[j].path
-				break
-			}
-		}
-		if next == "" && i > 0 {
-			next = m.tree.rows[i-1].path
-		}
+// eachOp — одно действие над несколькими путями: one — над каждым, в
+// журнале — одна запись. С одним не вышло — остальные всё равно делаются
+// (как в ex), первая ошибка — словом, со счётом остальных. r — ответ; без
+// своего курсора он — на первом переехавшем.
+func (m model) eachOp(paths []string, one func(base, p string) ([]step, [][2]string, []string, error), r treeOpMsg) (model, tea.Cmd) {
+	if len(paths) == 0 {
+		return m, nil
 	}
 	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-		steps, gone, err := trashWithLayers(base, path) // вместе со слоями (layers.go)
-		if err != nil {
-			return treeOpMsg{err: err}, nil, nil, nil
+		var steps []step
+		var moves [][2]string
+		var gone []string
+		failed := 0
+		for _, p := range paths {
+			s, mv, g, err := one(base, p)
+			if err != nil {
+				if failed++; failed == 1 {
+					r.err = err
+				}
+				continue
+			}
+			steps, moves, gone = append(steps, s...), append(moves, mv...), append(gone, g...)
 		}
-		return treeOpMsg{cursor: next}, steps, nil, gone
+		if failed > 1 {
+			r.err = fmt.Errorf("%w (+%d more)", r.err, failed-1)
+		}
+		switch {
+		case len(steps) == 0:
+			r.cursor, r.expand = "", ""
+		case r.cursor == "" && len(moves) > 0:
+			r.cursor = moves[0][1]
+		}
+		return r, steps, moves, gone
 	})
 }
 
-// moveOp — перенести from в папку dir (то же имя). Та же папка — ничего.
-func (m model) moveOp(from, dir string) (model, tea.Cmd) {
-	if parentOf(from) == dir {
-		return m, nil
+// trashOp — удалить paths в корзину базы вместе со слоями. Курсор — на
+// соседнюю строку, которая остаётся.
+func (m model) trashOp(paths []string) (model, tea.Cmd) {
+	next := ""
+	stays := func(r treeRow) bool {
+		return !slices.ContainsFunc(paths, func(p string) bool { return goesWith(r.path, p) })
 	}
-	to := filepath.Join(dir, filepath.Base(from))
-	return m, m.runOp(func(base string) (treeOpMsg, []step, [][2]string, []string) {
-		steps, moves, err := moveWithLayers(base, from, to)
-		if err != nil {
-			return treeOpMsg{err: err}, nil, nil, nil
+	if i := m.tree.index(); i >= 0 {
+		rows := m.tree.rows
+		if j := slices.IndexFunc(rows[i:], stays); j >= 0 {
+			next = rows[i+j].path
+		} else {
+			for j := i - 1; j >= 0 && next == ""; j-- {
+				if stays(rows[j]) {
+					next = rows[j].path
+				}
+			}
 		}
-		return treeOpMsg{cursor: to, expand: dir}, steps, moves, nil
-	})
+	}
+	return m.eachOp(paths, func(base, p string) ([]step, [][2]string, []string, error) {
+		steps, gone, err := trashWithLayers(base, p) // layers.go
+		return steps, nil, gone, err
+	}, treeOpMsg{cursor: next})
+}
+
+// moveOp — перенести from в папку dir (имена те же). Кто уже там —
+// остаётся. Папку — в неё же саму — отказ, и не переносится ничего.
+func (m model) moveOp(from []string, dir string) (model, tea.Cmd) {
+	from = slices.DeleteFunc(slices.Clone(from), func(f string) bool { return parentOf(f) == dir })
+	for _, f := range from {
+		if under(dir, f) {
+			m.err = filepath.Base(f) + ": into itself"
+			return m, nil
+		}
+	}
+	return m.eachOp(from, func(base, f string) ([]step, [][2]string, []string, error) {
+		steps, moves, err := moveWithLayers(base, f, filepath.Join(dir, filepath.Base(f)))
+		return steps, moves, nil, err
+	}, treeOpMsg{expand: dir})
 }
 
 // undoOp — Ctrl+Z: отменить последнее действие журнала.
@@ -404,8 +445,8 @@ func (m model) runOp(op opFunc) tea.Cmd {
 			left = append(left, mv[0])
 		}
 		pruneLayers(base, left)
-		if r.err == nil && steps != nil {
-			if err := journalPush(base, steps...); err != nil {
+		if len(steps) > 0 { // и когда вышло не всё: что сделано, то можно отменить
+			if err := journalPush(base, steps...); err != nil && r.err == nil {
 				r.err = fmt.Errorf("journal: %w", err)
 			}
 		}

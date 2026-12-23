@@ -194,7 +194,7 @@ func TestTreeMove(t *testing.T) {
 	m := treeModel(t, b)
 	m = at(t, m, "а.md")
 	m = dkeys(t, m, ctrlX)
-	if m.tree.cut != "а.md" {
+	if !slices.Equal(m.tree.cut, []string{"а.md"}) {
 		t.Fatal("не вырезано")
 	}
 	m = dkeys(t, m, ctrlV) // та же папка
@@ -202,7 +202,7 @@ func TestTreeMove(t *testing.T) {
 		t.Fatal("перенос на место")
 	}
 	m = dkeys(t, m, ctrlX, tea.KeyPressMsg{Code: tea.KeyEscape})
-	if m.tree.cut != "" {
+	if m.tree.cut != nil {
 		t.Fatal("Esc не снял")
 	}
 	m = dkeys(t, m, ctrlX)
@@ -363,13 +363,13 @@ func TestTreeKeysFromEditor(t *testing.T) {
 	m := treeModel(t, b)
 	for _, k := range []tea.KeyPressMsg{ctrlA, ctrlN, altX, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}, ctrlX} {
 		m.focus = focusEditor
-		m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, ""
+		m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, nil
 		m = dkeys(t, m, k)
-		if m.focus != focusTree || !(m.tree.create || m.tree.field != nil || m.tree.confirm != "" || m.tree.menu || m.tree.cut != "") {
+		if m.focus != focusTree || !(m.tree.create || m.tree.field != nil || m.tree.confirm != "" || m.tree.menu || m.tree.cut != nil) {
 			t.Errorf("%v из редактора: фокус %v", k, m.focus)
 		}
 	}
-	m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, ""
+	m.tree.create, m.tree.field, m.tree.confirm, m.tree.menu, m.tree.cut = false, nil, "", false, nil
 	m.set.HideTree = true
 	m.focus = focusEditor
 	m = dkeys(t, m, ctrlA)

@@ -25,8 +25,12 @@ import (
 // передаются терминалу один раз на размер клетки и цвет; пока их нет или
 // терминал не kitty — знаком.
 
-// TreeGutter — поле слева от строк дерева.
-const TreeGutter = 2
+// TreeGutter — поле слева от строк дерева: клетка выделения («▌»,
+// select.go) и две клетки метки.
+const (
+	SelectW    = 1
+	TreeGutter = SelectW + 2
+)
 
 // mark — метка строки.
 type mark int
@@ -110,7 +114,11 @@ func (m model) markCells(k mark, s lipgloss.Style) string {
 // treeMarks — метки строки r в стиле s: поле слева, отступ и место перед
 // именем.
 func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
-	gutter, before := s.Render(strings.Repeat(" ", TreeGutter)), s.Render("  ")
+	sel := s.Render(strings.Repeat(" ", SelectW))
+	if m.tree.marked[r.path] {
+		sel = s.Foreground(m.st.List.SelectMark.GetForeground()).Render(theme.GlyphSelect)
+	}
+	gutter, before := s.Render(strings.Repeat(" ", TreeGutter-SelectW)), s.Render("  ")
 	switch d := m.dropTo(); {
 	case d.kind == dropInto && d.path == r.path:
 		gutter = m.markCells(markMove, s)
@@ -129,7 +137,7 @@ func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
 	case r.layer:
 		before = m.markCells(markLayer, s)
 	}
-	return gutter + s.Render(strings.Repeat("  ", r.depth)) + before
+	return sel + gutter + s.Render(strings.Repeat("  ", r.depth)) + before
 }
 
 // foldStyle — треугольник папки в строке стиля s: тусклее имени, фон
@@ -238,11 +246,11 @@ func (m model) dropTo() dropPlace {
 	}
 	i := t.drop
 	r := t.rows[i]
-	if r.path == t.press {
+	if t.isDragged(r.path) {
 		return dropPlace{} // на своём месте
 	}
 	if t.alt {
-		if from, parent, ok := m.nestAt(t.press, i); ok && from != parent {
+		if parent, ok := m.nestAt(t.dragged(), i); ok {
 			return dropPlace{kind: dropInto, path: parent}
 		}
 		return dropPlace{}
@@ -304,7 +312,7 @@ func (m model) dropSpot() dropSpot {
 	// Первая строка дерева — в строке 1 терминала: граница над строкой gap
 	// — под строкой терминала gap-top.
 	row := max(min(d.gap-m.tree.top, l.h), 0)
-	return dropSpot{row: row, col: 1, cells: l.treeW, from: min(TreeGutter+2*d.depth, l.treeW-1), cw: m.cw, ch: m.ch}
+	return dropSpot{row: row, col: 1 + SelectW, cells: l.treeW - SelectW, from: min(TreeGutter-SelectW+2*d.depth, l.treeW-SelectW-1), cw: m.cw, ch: m.ch}
 }
 
 // syncDrop — показать линию там, где ей быть, или убрать.
