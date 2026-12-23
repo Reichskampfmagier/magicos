@@ -62,6 +62,7 @@ type editor struct {
 	reqs  chan func(*nvim.Nvim) error
 	batch [][]any // события с прошлого flush (только горутина событий)
 
+	big     bool // Neovim оставляет место под крупные заголовки (heads.go)
 	once    sync.Once
 	running atomic.Bool   // очередь запросов работает (Neovim запущен)
 	done    chan struct{} // очередь закрыта, Neovim завершён
@@ -122,6 +123,8 @@ func (e *editor) start(dir, base, file string, w, h int) tea.Cmd {
 		for _, step := range []func() error{
 			func() error { return v.ExecLua(initLua, nil, real, AutosaveDelay.Milliseconds()) }, // isolate.go
 			func() error { return v.ExecLua(modeLua+marksLua+quitLua+wordLua, nil) },
+			func() error { return v.ExecLua(textLua, nil) },
+			func() error { return v.ExecLua(formatLua, nil) },
 			func() error { return v.AttachUI(max(w, 1), max(h, 1), uiOptions) },
 			func() error {
 				if file == "" { // все файлы закрыты (:q) — пусто
@@ -190,6 +193,21 @@ func (e *editor) notify(args ...any) {
 	}
 	if len(args) == 2 && args[0] == "closed" {
 		e.send(nvimClosedMsg{toStr(args[1])})
+	}
+	if len(args) == 2 && args[0] == "copy" {
+		e.send(nvimCopyMsg(toStr(args[1])))
+	}
+	if len(args) == 2 && args[0] == "heads" {
+		e.send(parseHeads(args[1]))
+	}
+	if len(args) == 2 && args[0] == "format" {
+		on := nvimFormatMsg{}
+		if kinds, ok := args[1].(map[string]any); ok {
+			for k, v := range kinds {
+				on[k], _ = v.(bool)
+			}
+		}
+		e.send(on)
 	}
 	if len(args) == 2 && args[0] == "select" {
 		b, _ := args[1].(bool)

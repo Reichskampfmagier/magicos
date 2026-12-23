@@ -73,13 +73,17 @@ type model struct {
 	asked       [2]int          // размер сетки, который у Neovim уже попросили
 	restarts    []time.Time     // когда Neovim перезапускали (quit.go)
 	pressed     bool            // левую кнопку нажали в тексте: движение — выделение в Neovim
+	press       pressPlace      // где её нажали (mouse.go)
+	format      formatMenu      // меню форматирования (format.go)
+	headPics    *headPics       // картинки крупных заголовков у терминала (heads.go)
+	nearHeads   nvimHeadsMsg    // заголовки на экране и рядом
 	argNext     bool            // следующая клавиша — аргумент f, t, r: знак как набран (keymap.go)
 }
 
 type savedMsg struct{ err error }
 
 func newModel(set settings, err error) model {
-	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}}
+	m := model{st: theme.New(), set: set, focus: focusEditor, hover: noPanel, logoPics: theme.NewPics(LogoID), sortPics: theme.NewPics(SortPicID), markPics: theme.NewPics(MarkPicID), dropPic: &dropLine{}, headPics: newHeadPics()}
 	if err != nil {
 		m.err = "settings: " + err.Error()
 	}
@@ -149,7 +153,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if was == focusEditor && m.focus != focusEditor {
 		m.ed.save() // фокус ушёл из редактора — автосохранение (init.lua)
 	}
-	return m.syncSize(), tea.Batch(cmd, flick, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop())
+	return m.syncSize(), tea.Batch(cmd, flick, m.syncLogo(), m.syncSortPics(), m.syncMarkPics(), m.syncDrop(), m.syncHeads())
 }
 
 // isAlt — сама клавиша Alt.
@@ -176,6 +180,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.sortPics.Delivered(msg) // стрелки сортировки (sort.go)
 		m.markPics.Delivered(msg) // метки дерева (treemarks.go)
 		m.dropPic.delivered(msg)
+		m.headPics.pics.Delivered(msg) // заголовки (heads.go)
 
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -202,6 +207,18 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			return m, nil
 		}
 		return m.key(msg)
+
+	case tea.PasteMsg:
+		return m.paste(msg.Content) // textkeys.go
+	case nvimHeadsMsg:
+		m.nearHeads = msg
+	case nvimFormatMsg:
+		m.format.on = msg
+	case nvimCopyMsg:
+		m.err = ""
+		return m, copyText(string(msg))
+	case clipErrMsg:
+		m.err = "clipboard: " + msg.err.Error()
 
 	case mountsMsg:
 		return m.mountsChanged(msg) // base.go
@@ -269,15 +286,15 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	return m, nil
 }
 
-// syncSize — место редактора изменилось (окно, панели, граница): попросить
+// syncSize — место текста изменилось (окно, панели, граница): попросить
 // у Neovim сетку того же размера.
 func (m model) syncSize() model {
 	l := m.layout()
-	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.editW, l.h} {
+	if m.ed == nil || m.nvimDown || l.small || m.asked == [2]int{l.textW, l.h} {
 		return m
 	}
-	if m.ed.resize(l.editW, l.h) {
-		m.asked = [2]int{l.editW, l.h}
+	if m.ed.resize(l.textW, l.h) {
+		m.asked = [2]int{l.textW, l.h}
 	}
 	return m
 }
@@ -339,13 +356,25 @@ func (m model) key(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	if m.menu {
 		return m.menuKey(k)
 	}
+	if m.format.open {
+		return m.formatMenuKey(k)
+	}
 	if tabsKey(k) && m.tree.field == nil && !m.tree.create && !m.tree.menu {
 		m.tree.confirm = ""
 		m, cmd := m.tabKey(k)                  // tabs.go
 		return m, tea.Batch(cmd, m.saveTree()) // вкладки — в базу сразу: окно могут и закрыть
 	}
-	if m.inConflict() && m.focus == focusEditor && !treeKeys[k] && k != "alt+left" && k != "alt+right" && k != "alt+v" {
+	text := textKeys[k] && m.focus == focusEditor && m.file != "" // а не дереву (textkeys.go)
+	if m.inConflict() && m.focus == focusEditor && (!treeKeys[k] || text) && k != "alt+left" && k != "alt+right" && k != "alt+v" {
 		return m.conflictKey(k) // conflict.go: пока не выбрано, редактору клавиши не идут
+	}
+	if text {
+		return m.textKey(msg, k)
+	}
+	if m.focus == focusEditor {
+		if mm, cmd, ok := m.formatKey(msg, k); ok { // format.go
+			return mm, cmd
+		}
 	}
 	if treeKeys[k] && m.focus == focusEditor && m.layout().tree && m.tree.kids != nil {
 		m.focus = focusTree // сочетание дерева из редактора (treeops.go)
@@ -391,6 +420,9 @@ func (m model) hints() []theme.KeyHint {
 	if m.menu {
 		return m.menuHints()
 	}
+	if m.format.open {
+		return formatHints()
+	}
 	var h []theme.KeyHint
 	if m.inConflict() && m.focus == focusEditor {
 		h = conflictHints()
@@ -409,6 +441,10 @@ func (m model) hints() []theme.KeyHint {
 			theme.KeyHint{Key: "ctrl+x/v", Do: "move"}, theme.KeyHint{Key: "ctrl+z", Do: "undo"},
 			theme.KeyHint{Key: "ctrl+shift+z", Do: "redo"},
 			theme.KeyHint{Key: "ctrl+s", Do: "sort"})
+	}
+	if m.focus == focusEditor && m.set.Write && m.file != "" && !m.inConflict() {
+		h = append(h, theme.KeyHint{Key: "ctrl+b", Do: "bold/italic"}, theme.KeyHint{Key: "ctrl+shift+b", Do: "format"},
+			theme.KeyHint{Key: "alt+↑↓", Do: "heading"})
 	}
 	if m.layout().tree {
 		h = append(h, theme.KeyHint{Key: "alt+←→", Do: "focus"})

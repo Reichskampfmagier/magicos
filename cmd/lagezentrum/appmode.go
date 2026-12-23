@@ -39,6 +39,13 @@ function _G.lagezentrum_mode(m)
 	-- write: выделенное мышью заменяется набранным (select), read:
 	-- обычное выделение, буквы — команды.
 	vim.o.selectmode = m == 'write' and 'mouse' or ''
+	-- write: граница выделения — между знаками, и курсор бывает за
+	-- последним знаком строки, как в обычных редакторах; read — как в
+	-- Neovim, знак под курсором выделен.
+	vim.o.selection = m == 'write' and 'exclusive' or 'inclusive'
+	vim.o.virtualedit = m == 'write' and 'onemore' or ''
+	lagezentrum_arrows(m == 'write') -- textkeys.lua
+	lagezentrum_format_mode(m == 'write') -- format.lua
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do apply(b) end
 	if m == 'write' and named(0) then
 		if vim.fn.mode() == 'n' then vim.cmd('startinsert') end
@@ -93,6 +100,7 @@ func (m model) setMode() {
 // toggleMode — Ctrl+I: другой режим; выбор запоминается.
 func (m model) toggleMode() (model, tea.Cmd) {
 	m.set.Write = !m.set.Write
+	m.format.open = false
 	m.ed.save() // смена режима — автосохранение
 	if m.scr != nil {
 		m.scr.clearMessages()

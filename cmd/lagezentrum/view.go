@@ -38,7 +38,7 @@ func (m model) View() tea.View {
 func (m model) cursor() *tea.Cursor {
 	l := m.layout()
 	s := m.scr
-	if l.small || m.focus != focusEditor || m.menu || m.help || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
+	if l.small || m.focus != focusEditor || m.menu || m.format.open || m.help || s == nil || s.busy || (m.file == "" && !s.cmdLineOn()) {
 		return nil
 	}
 	var c *tea.Cursor
@@ -46,10 +46,11 @@ func (m model) cursor() *tea.Cursor {
 		_, x := s.cmdLine(m.st, cl, l.editW)
 		c = tea.NewCursor(l.editX+x, l.h+1)
 	} else {
-		if s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.editW {
+		if s.row < 0 || s.row >= l.h || s.col < 0 || s.col >= l.textW {
 			return nil
 		}
-		c = tea.NewCursor(l.editX+s.col, 1+s.row)
+		row, col := m.headCell(l, s.row, s.col)
+		c = tea.NewCursor(l.textX+min(col, l.textW-1), 1+row)
 	}
 	c.Blink = false
 	switch s.cursorShape() {
@@ -228,7 +229,8 @@ func modeWord(mode string) string {
 // нечего.
 func posText(line, col int) string { return fmt.Sprintf("%d:%d", line, col) }
 
-// editorRows — редактор: l.h строк по l.editW знаков — экран Neovim.
+// editorRows — редактор: l.h строк по l.editW знаков — экран Neovim
+// колонкой посередине (layout.go).
 // Поверх — меню Alt+V или подсказки сеткой. Файла нет — серое «no file».
 func (m model) editorRows(st theme.Styles, l layout) []string {
 	var rows []string
@@ -239,7 +241,13 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 		}
 		rows = fitRows(rows, l.editW, l.h)
 	} else if m.scr != nil && m.file != "" {
-		rows = m.scr.rows(l.editW, l.h)
+		rows = m.scr.rows(l.textW, l.h)
+		m.drawHeads(l, rows) // крупные заголовки (heads.go)
+		left := strings.Repeat(" ", l.textX-l.editX)
+		right := strings.Repeat(" ", l.editX+l.editW-l.textX-l.textW)
+		for i := range rows {
+			rows[i] = left + rows[i] + right
+		}
 	} else {
 		body := lipgloss.Place(l.editW, l.h, lipgloss.Center, lipgloss.Center, st.Header.Render("no file"))
 		rows = fitRows(strings.Split(body, "\n"), l.editW, l.h)
@@ -251,6 +259,9 @@ func (m model) editorRows(st theme.Styles, l layout) []string {
 	}
 	if m.inConflict() && !m.help {
 		rows = overlay(rows, m.conflictBox(st), 1, 0, l.editW) // conflict.go
+	}
+	if m.format.open && !m.help {
+		rows = m.formatOverlay(st, l, rows) // format.go
 	}
 	if m.menu {
 		rows = overlay(rows, m.menuBox(st), 1, 0, l.editW)

@@ -136,6 +136,10 @@ end
 -- правок сам, не спрашивая FileChangedShell (проверено), и записанные
 -- здесь правки молча пропадали бы.
 vim.o.autoread = false
+
+-- Под концом текста пусто, без «~».
+vim.opt.fillchars:append({eob = ' '})
+
 local own = {}
 vim.api.nvim_create_autocmd('FileChangedShell', {callback = function(ev)
 	local reason = vim.v.fcs_reason

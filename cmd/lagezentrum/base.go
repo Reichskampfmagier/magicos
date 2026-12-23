@@ -289,6 +289,7 @@ func (m model) baseClosed() model {
 	m.open, m.ed, m.scr, m.file = false, nil, nil, ""
 	m.pos, m.asked, m.restarts, m.nvimDown = [2]int{}, [2]int{}, nil, false
 	m.pressed, m.argNext, m.menu = false, false, false
+	m.format, m.nearHeads = formatMenu{}, nil
 	m.tree, m.tabs, m.nums, m.conflicts = treeState{}, nil, nil, nil // имена из базы — только пока она открыта
 	m.watch.Close()
 	m.watch = nil

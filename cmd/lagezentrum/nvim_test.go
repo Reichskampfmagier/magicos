@@ -54,7 +54,7 @@ func newLive(t *testing.T, text string, w, h int) *live {
 	lv.m.ed, lv.m.base, lv.m.file, lv.m.cwd = e, dir, "n.md", t.TempDir()
 	lv.m.out = &sender{send: e.send}
 	l := lv.m.layout()
-	lv.update(e.start(lv.m.cwd, dir, filepath.Join(dir, "n.md"), l.editW, l.h)())
+	lv.update(e.start(lv.m.cwd, dir, filepath.Join(dir, "n.md"), l.textW, l.h)())
 	return lv
 }
 
@@ -145,7 +145,7 @@ func TestNvimLive(t *testing.T) {
 		}
 	}
 	l := lv.m.layout()
-	if c := lv.m.cursor(); c == nil || c.Shape != tea.CursorBlock || c.X != l.editX || c.Y != 1 {
+	if c := lv.m.cursor(); c == nil || c.Shape != tea.CursorBlock || c.X != l.textX || c.Y != 1 {
 		t.Errorf("курсор в normal: %+v", c)
 	}
 
@@ -202,7 +202,7 @@ func TestNvimLive(t *testing.T) {
 	// Окно уже — сетка Neovim тоже.
 	lv.update(tea.WindowSizeMsg{Width: 60, Height: 10})
 	l = lv.m.layout()
-	lv.pump("новый размер сетки", func(m model) bool { return m.scr.w == l.editW && m.scr.h == l.h })
+	lv.pump("новый размер сетки", func(m model) bool { return m.scr.w == l.textW && m.scr.h == l.h })
 
 	// Фокус в дереве — клавиши в Neovim не уходят: k не двигает курсор.
 	lv.typ(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt})
@@ -314,7 +314,7 @@ func TestNvimMouse(t *testing.T) {
 	lv := newLive(t, text.String(), 90, 14)
 	lv.pump("текст", screenHas("вторая строка"))
 	l := lv.m.layout()
-	at := func(row, col int) tea.Mouse { return tea.Mouse{X: l.editX + col, Y: 1 + row, Button: tea.MouseLeft} }
+	at := func(row, col int) tea.Mouse { return tea.Mouse{X: l.textX + col, Y: 1 + row, Button: tea.MouseLeft} }
 	click := func(row, col int) {
 		lv.update(tea.MouseClickMsg(at(row, col)))
 		lv.update(tea.MouseReleaseMsg(at(row, col)))

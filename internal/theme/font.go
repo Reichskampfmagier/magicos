@@ -10,6 +10,7 @@ import (
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 )
 
 // Текст в картинках (подписи на карте) — тем же шрифтом, что и в
@@ -99,4 +100,25 @@ func TermFace(bold bool, px float64) font.Face {
 	}
 	termFonts.faces[k] = fc
 	return fc
+}
+
+// TermHas — есть ли в шрифте терминала (bold — жирном) все знаки text.
+// Нет — в картинке вместо знака был бы пустой квадрат: эмодзи и редкое
+// письмо терминал берёт из других шрифтов.
+func TermHas(bold bool, text string) bool {
+	termFonts.once.Do(termFontsInit)
+	f := termFonts.regular
+	if bold {
+		f = termFonts.bold
+	}
+	if f == nil {
+		return false
+	}
+	var buf sfnt.Buffer
+	for _, r := range text {
+		if i, err := f.GlyphIndex(&buf, r); err != nil || i == 0 {
+			return false
+		}
+	}
+	return true
 }

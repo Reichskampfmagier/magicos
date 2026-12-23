@@ -190,7 +190,7 @@ func (s *screen) popupAt(l layout, bw, bh, cmdX int) (x, y int) {
 	if p.cmdline {
 		x, y = cmdX+p.col-2, l.h-bh // над нижней линией, слово — под словом
 	} else {
-		x, y = p.col-2, p.row+1 // под словом
+		x, y = l.textX-l.editX+p.col-2, p.row+1 // под словом
 		if y+bh > l.h {
 			y = p.row - bh // не влезает — над ним
 		}

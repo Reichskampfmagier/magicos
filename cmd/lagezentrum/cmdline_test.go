@@ -136,7 +136,7 @@ func frameWith(t *testing.T, w, h int, events ...[]any) (model, string) {
 	m := sized(settings{}, w, h)
 	m.file = "n.md"
 	l := m.layout()
-	mm, _ := m.Update(redrawMsg{append([][]any{ev("grid_resize", []any{1, l.editW, l.h})}, append(events, ev("flush", []any{}))...)})
+	mm, _ := m.Update(redrawMsg{append([][]any{ev("grid_resize", []any{1, l.textW, l.h})}, append(events, ev("flush", []any{}))...)})
 	m = mm.(model)
 	return m, ansi.Strip(m.render())
 }

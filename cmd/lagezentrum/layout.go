@@ -11,8 +11,15 @@ package main
 // Зоны три: дерево слева, редактор в центре, справа — будущий
 // blackboard (пока его нет). Редактору достаётся то, что осталось от
 // панелей. Граница между деревом и редактором тянется мышью.
+//
+// Текст заметки — колонкой посередине редактора, не шире TextWMax: длинную
+// строку трудно читать, глаз теряет начало следующей. Лишнее место поровну
+// слева и справа; его мало — колонка во весь редактор, без отступов.
 
 const (
+	// TextWMax — самая широкая колонка текста в знаках (выбор автора).
+	TextWMax = 82
+
 	TreeWDef = 30 // ширина дерева по умолчанию (без линии справа)
 	TreeWMin = 12 // уже дерево не тянется
 
@@ -33,6 +40,8 @@ type layout struct {
 	treeW int  // ширина дерева (без линии справа); 0 — не видно
 	editX int  // первый столбец редактора
 	editW int  // ширина редактора
+	textX int  // первый столбец колонки текста (сетки Neovim)
+	textW int  // ширина колонки текста: editW, но не больше TextWMax
 	h     int  // строк внутри рамки
 }
 
@@ -44,18 +53,26 @@ func newLayout(w, h int, wantTree bool, treeW int) layout {
 	}
 	l := layout{h: innerH(h), editX: 1, editW: w - 2}
 	if !wantTree {
-		return l
+		return l.column()
 	}
 	if treeW <= 0 {
 		treeW = TreeWDef
 	}
 	tw := min(treeW, maxTreeW(w))
 	if tw < TreeWMin {
-		return l // тесно — дерево прячется
+		return l.column() // тесно — дерево прячется
 	}
 	l.tree, l.treeW = true, tw
 	l.editX = 1 + tw + 1 // рамка, дерево, граница
 	l.editW = w - 2 - tw - 1
+	return l.column()
+}
+
+// column — l с колонкой текста посередине редактора. Лишнее место не
+// делится пополам — столбец остаётся справа.
+func (l layout) column() layout {
+	l.textW = min(l.editW, TextWMax)
+	l.textX = l.editX + (l.editW-l.textW)/2
 	return l
 }
 

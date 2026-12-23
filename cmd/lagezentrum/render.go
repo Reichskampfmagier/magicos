@@ -91,7 +91,7 @@ func (s *screen) style(hl int) ansi.Style {
 	if a.bg != noColor {
 		st = st.BackgroundColor(ansi.TrueColor(a.bg))
 	}
-	if a.sp != noColor {
+	if a.sp != noColor && headLevel(a) == 0 && a.sp != headPad { // метка заголовка — не цвет
 		st = st.UnderlineColor(ansi.TrueColor(a.sp))
 	}
 	if a.bold {

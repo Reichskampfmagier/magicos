@@ -179,7 +179,7 @@ func (m model) startEditor() tea.Cmd {
 	m.setMode()    // режим, выбранный пользователем
 	w, h := 80, 24 // размер окна ещё может быть неизвестен — потом syncSize
 	if l := m.layout(); m.width > 0 && !l.small {
-		w, h = l.editW, l.h
+		w, h = l.textW, l.h
 	}
 	file := ""
 	if m.file != "" {
