@@ -544,6 +544,19 @@ func (m model) treeClick(i int) (model, tea.Cmd) {
 	return m, nil
 }
 
+// treeHover — мышь над деревом с фокусом: курсор — на строке под ней. Пока
+// открыто меню, поле имени или вопрос, курсор стоит: они — про его строку.
+func (m model) treeHover(x, y int) model {
+	t := &m.tree
+	if m.focus != focusTree || t.field != nil || t.confirm != "" {
+		return m
+	}
+	if i, ok := m.treeAt(x, y); ok {
+		t.cur = t.rows[i].path
+	}
+	return m
+}
+
 // treeWheel — колесо над деревом листает его; курсор остаётся в видимом.
 func (m model) treeWheel(up bool) model {
 	t := &m.tree
@@ -625,7 +638,10 @@ func (m model) treeBody(st theme.Styles, l layout) []string {
 		return fitRows([]string{" " + st.Dim.Render("empty")}, l.treeW, l.h)
 	}
 	t.scroll(l.h)
-	cur := t.index()
+	cur := -1 // без фокуса курсора нет
+	if m.focus == focusTree {
+		cur = t.index()
+	}
 	out := make([]string, 0, l.h)
 	for i := t.top; i < len(t.rows) && len(out) < l.h; i++ {
 		line := m.treeLine(st, t.rows[i], l.treeW, i == cur)
@@ -653,7 +669,7 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	}
 	room := max(w-TreeGutter-2*r.depth-2, 1) // 2 — метка перед именем
 	chip := ""
-	if cursor && m.tree.confirm == r.path {
+	if m.tree.confirm == r.path { // вопрос виден и без курсора
 		chip = " " + st.Chip(theme.Alert, "delete?") // как в ex
 		room = max(room-ansi.StringWidth(chip), 1)
 	}
@@ -676,8 +692,8 @@ func (m model) treeLine(st theme.Styles, r treeRow, w int, cursor bool) string {
 	return m.treeMarks(r, s, cursor) + s.Render(name+pad) + chip
 }
 
-// cursorStyle — строка курсора: яркий текст на сером фоне (без инверсии),
-// с фокусом и без одинаково.
+// cursorStyle — строка курсора и открытого файла: яркий текст на сером
+// фоне (без инверсии).
 func (m model) cursorStyle(st theme.Styles) lipgloss.Style {
 	return st.Highlight(theme.Inactive)
 }

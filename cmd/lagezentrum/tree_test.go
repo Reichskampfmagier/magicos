@@ -73,12 +73,12 @@ func drive(t *testing.T, m model, msg tea.Msg) model {
 }
 
 // treeText — строки дерева без цветов, хвостовых пробелов и меток поля слева
-// (→ у курсора): вместо поля — один пробел.
+// (> у курсора): вместо поля — один пробел.
 func treeText(m model) []string {
 	var out []string
 	for _, r := range m.treeRows(m.st, m.layout()) {
 		s := ansi.Strip(r)
-		for _, g := range []string{"  ", "→ ", "⇒ "} {
+		for _, g := range []string{"  ", "> ", ">>", "⧐ "} {
 			if rest, ok := strings.CutPrefix(s, g); ok {
 				s = " " + rest
 				break
@@ -455,4 +455,73 @@ func lineFg(line, s string) string {
 		return ""
 	}
 	return line[j:i]
+}
+
+// Курсор — под мышью, без клика; ниже строк остаётся, где был; открыт
+// вопрос — не двигается; ушла в редактор — курсора нет.
+func TestTreeHover(t *testing.T) {
+	m := treeModel(t, treeBase(t))
+	m.focus, m.hover = focusEditor, focusEditor
+	hover := func(x, y int) { t.Helper(); m = drive(t, m, tea.MouseMotionMsg{X: x, Y: y}) }
+	marked := func() (out []int) {
+		for i, r := range m.treeBody(m.st, m.layout()) {
+			if strings.HasPrefix(ansi.Strip(r), "> ") {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	if got := marked(); got != nil {
+		t.Fatalf("без фокуса курсор на %v", got)
+	}
+	hover(4, 3) // зашла в дерево — сразу и фокус, и курсор
+	if got := marked(); !slices.Equal(got, []int{2}) || m.tree.cur != "я" {
+		t.Fatalf("под мышью: %v %q", got, m.tree.cur)
+	}
+	hover(4, 5)
+	if m.tree.cur != "Б.md" {
+		t.Fatalf("дальше: %q", m.tree.cur)
+	}
+	hover(4, 10) // пусто
+	if m.tree.cur != "Б.md" {
+		t.Fatalf("ниже строк: %q", m.tree.cur)
+	}
+	m = drive(t, m, altX)
+	hover(4, 1)
+	if m.tree.cur != "Б.md" || m.tree.confirm != "Б.md" {
+		t.Fatalf("вопрос: курсор %q, про %q", m.tree.cur, m.tree.confirm)
+	}
+	m = drive(t, m, esc)
+	hover(m.layout().editX+5, 5)
+	if got := marked(); got != nil || m.focus != focusEditor {
+		t.Fatalf("в редакторе курсор на %v", got)
+	}
+}
+
+// Заметку открыли, мышь осталась над деревом: дрогнула на той же строке —
+// фокус в редакторе, ушла на другую — снова дерево и курсор под мышью.
+func TestTreeHoverAfterOpen(t *testing.T) {
+	lv := newLive(t, "текст\n", 80, 14)
+	os.WriteFile(filepath.Join(lv.m.base, "а.md"), nil, 0o600)
+	lv.m.open = true
+	lv.m.tree = loadTree(lv.m.base)
+	lv.update(readTree(lv.m.base, "")())
+	lv.pump("вкладка", tabsAre("n.md", "n.md"))
+	lv.update(tea.MouseMotionMsg{X: 4, Y: 2})
+	for range 2 {
+		lv.update(tea.MouseClickMsg{X: 4, Y: 2, Button: tea.MouseLeft})
+		lv.update(tea.MouseReleaseMsg{X: 4, Y: 2, Button: tea.MouseLeft})
+	}
+	lv.pump("открыта", func(m model) bool { return m.file == "а.md" })
+	if lv.m.focus != focusEditor {
+		t.Fatal("фокус не в редакторе")
+	}
+	lv.update(tea.MouseMotionMsg{X: 6, Y: 2})
+	if lv.m.focus != focusEditor {
+		t.Fatal("мышь дрогнула — фокус сбился")
+	}
+	lv.update(tea.MouseMotionMsg{X: 6, Y: 1})
+	if lv.m.focus != focusTree || lv.m.tree.cur != "n.md" {
+		t.Fatalf("курсор завис: фокус %v, курсор %q", lv.m.focus, lv.m.tree.cur)
+	}
 }

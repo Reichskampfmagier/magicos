@@ -52,6 +52,7 @@ func (m model) mouse(msg tea.Msg) (model, tea.Cmd) {
 
 // click — нажата кнопка мыши.
 func (m model) click(ms tea.Mouse) (model, tea.Cmd) {
+	m.mouseY = ms.Y
 	if l := m.layout(); m.open && !l.small && !m.menu && !m.help && ms.Y == 0 && ms.X >= l.editX && ms.X < l.editX+l.editW {
 		if mm, ok := m.tabClick(ms, ms.X-l.editX); ok { // tabs.go
 			return mm, nil
@@ -115,7 +116,7 @@ func (m model) toNvimMouse(button, action string, ms tea.Mouse, row, col int) {
 func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 	if m.inTree(ms.X, ms.Y) {
 		if ms.Button == tea.MouseWheelUp || ms.Button == tea.MouseWheelDown {
-			m = m.treeWheel(ms.Button == tea.MouseWheelUp)
+			m = m.treeWheel(ms.Button == tea.MouseWheelUp).treeHover(ms.X, ms.Y)
 		}
 		return m, nil
 	}
@@ -134,7 +135,8 @@ func (m model) wheel(ms tea.Mouse) (model, tea.Cmd) {
 }
 
 // motion — мышь двигается. Тянут границу — дерево шире или уже. Без
-// нажатой кнопки зашла в другую панель — фокус туда. С нажатой кнопкой
+// нажатой кнопки зашла в другую панель — фокус туда; над деревом с фокусом
+// курсор идёт за мышью. С нажатой кнопкой
 // (выделяют текст) фокус не прыгает.
 func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	if m.drag {
@@ -154,8 +156,14 @@ func (m model) motion(ms tea.Mouse) (model, tea.Cmd) {
 	}
 	if f, ok := m.panelAt(ms.X, ms.Y); ok && f != m.hover {
 		m.focus, m.hover = f, f
+	} else if ok && f == focusTree && ms.Y != m.mouseY {
+		// Заметку открыли — фокус в редакторе, а мышь осталась над деревом.
+		// Сдвинулась на другую строку — снова выбирают в дереве; дрогнула на
+		// той же — набор в редакторе не сбивается.
+		m.focus = focusTree
 	}
-	return m, nil
+	m.mouseY = ms.Y
+	return m.treeHover(ms.X, ms.Y), nil // tree.go
 }
 
 // release — кнопку отпустили: выделение кончилось или новая ширина

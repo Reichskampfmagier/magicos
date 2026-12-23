@@ -563,7 +563,7 @@ func (m model) fieldBox(st theme.Styles, treeW int) []string {
 	caret := lipgloss.NewStyle().Foreground(st.Blink(m.now, f.picked)).Render(theme.GlyphCaret)
 	line := " "
 	if f.what == "folder" {
-		line += m.markCells(markFolded, st.List.File)
+		line += m.markCells(markFolded, m.foldStyle(st.List.File))
 	}
 	line += st.List.File.Render(before) + caret + st.List.File.Render(after)
 	line += strings.Repeat(" ", max(inner-lipgloss.Width(line), 0))

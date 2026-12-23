@@ -12,15 +12,15 @@ import (
 	"magicos/internal/theme"
 )
 
-// Метки в строках дерева. Слева — поле в две клетки: → у строки курсора, ⇒
-// у папки или файла, куда отпустят перетаскиваемое. Перед именем — ещё две:
-// треугольник у папки, ↑ у слоя (к файлу над ним), ⧋ у открытого файла; у
-// открытого слоя ⧋ — левее его ↑.
+// Метки в строках дерева. Слева — поле в две клетки, в нём одно из трёх, по
+// старшинству: «>>» — сюда отпустят перетаскиваемое, «>» — курсор, ⧐ —
+// открытый файл. Перед именем — ещё две: треугольник у папки (тусклее
+// имени), ↑ у слоя (к файлу над ним).
 //
-// Каждая метка — картинка kitty на две клетки (theme.FoldMark, LineArrow,
-// OpenMark): знаки из шрифта мелкие и разной величины. Картинки передаются
-// терминалу один раз на размер клетки и цвет; пока их нет или терминал не
-// kitty — знаком.
+// Каждая метка — картинка kitty на две клетки (theme.FoldMark, Chevron,
+// UpArrow, OpenMark): знаки из шрифта мелкие и разной величины. Картинки
+// передаются терминалу один раз на размер клетки и цвет; пока их нет или
+// терминал не kitty — знаком.
 
 // TreeGutter — поле слева от строк дерева.
 const TreeGutter = 2
@@ -48,11 +48,11 @@ func (k mark) glyph() string {
 func (k mark) draw(w, h int, c color.Color) []byte {
 	switch k {
 	case markCursor:
-		return theme.LineArrow(w, h, c, theme.DirRight, false)
+		return theme.Chevron(w, h, c, false)
 	case markMove:
-		return theme.LineArrow(w, h, c, theme.DirRight, true)
+		return theme.Chevron(w, h, c, true)
 	case markLayer:
-		return theme.LineArrow(w, h, c, theme.DirUp, false)
+		return theme.UpArrow(w, h, c)
 	case markOpen:
 		return theme.OpenMark(w, h, c)
 	}
@@ -74,7 +74,7 @@ func (m model) syncMarkPics() tea.Cmd {
 	cw, ch := m.cw, m.ch
 	var specs []theme.PicSpec
 	for k := range nMarks {
-		for _, s := range []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st), m.st.Row, m.st.Dim} {
+		for _, s := range []lipgloss.Style{m.st.List.File, m.cursorStyle(m.st), m.st.Row, m.st.Header, m.st.Dim} {
 			fg := s.GetForeground()
 			specs = append(specs, theme.PicSpec{Key: m.markKey(k, fg), Cols: 2, Rows: 1,
 				Draw: func() []byte { return k.draw(cw, ch, fg) }})
@@ -88,7 +88,8 @@ func (m model) syncMarkPics() tea.Cmd {
 func (m model) markCells(k mark, s lipgloss.Style) string {
 	key := m.markKey(k, s.GetForeground())
 	if m.cw <= 0 || m.markPics == nil || !m.markPics.Sent(key) {
-		return s.Render(k.glyph() + " ")
+		g := k.glyph()
+		return s.Render(g + strings.Repeat(" ", max(2-ansi.StringWidth(g), 0)))
 	}
 	ph := theme.PlaceholderRow(m.markPics.ID(key), 0, 2)
 	if bg := s.GetBackground(); bg != nil {
@@ -102,38 +103,40 @@ func (m model) markCells(k mark, s lipgloss.Style) string {
 // treeMarks — метки строки r в стиле s: поле слева, отступ и место перед
 // именем.
 func (m model) treeMarks(r treeRow, s lipgloss.Style, cursor bool) string {
-	gutter := s.Render(strings.Repeat(" ", TreeGutter))
+	gutter, before := s.Render(strings.Repeat(" ", TreeGutter)), s.Render("  ")
 	switch d := m.dropTo(); {
 	case d.kind == dropInto && d.path == r.path:
 		gutter = m.markCells(markMove, s)
 	case cursor:
 		gutter = m.markCells(markCursor, s)
+	case m.isOpen(r):
+		gutter = m.markCells(markOpen, s)
 	}
-	indent, before := 2*r.depth, s.Render("  ")
-	open := m.isOpen(r)
 	switch {
-	case r.e.dir && m.tree.open[r.path]:
-		before = m.markCells(markUnfolded, s)
 	case r.e.dir:
-		before = m.markCells(markFolded, s)
+		k := markFolded
+		if m.tree.open[r.path] {
+			k = markUnfolded
+		}
+		before = m.markCells(k, m.foldStyle(s))
 	case r.layer:
 		before = m.markCells(markLayer, s)
-		if open {
-			indent -= 2
-			before = m.markCells(markOpen, s) + before
-		}
-	case open:
-		before = m.markCells(markOpen, s)
 	}
-	return gutter + s.Render(strings.Repeat(" ", indent)) + before
+	return gutter + s.Render(strings.Repeat("  ", r.depth)) + before
+}
+
+// foldStyle — треугольник папки в строке стиля s: тусклее имени, фон
+// строки.
+func (m model) foldStyle(s lipgloss.Style) lipgloss.Style {
+	return s.Foreground(m.st.Header.GetForeground())
 }
 
 // isOpen — файл строки r сейчас открыт в текущей вкладке.
 func (m model) isOpen(r treeRow) bool { return m.file != "" && !r.e.dir && r.path == m.file }
 
-// Перемещение мышью. Над папкой (или с Alt над файлом — вложить слоем) ⇒
-// стоит у неё самой; над файлом и ниже строк — между строками: двойная
-// стрелка в поле слева и белая линия до края дерева, с отступом папки, куда
+// Перемещение мышью. Над папкой (или с Alt над файлом — вложить слоем) «>>»
+// стоит у неё самой; над файлом и ниже строк — между строками: «>>»
+// в поле слева и белая линия до края дерева, с отступом папки, куда
 // ляжет файл. Линия — картинка поверх кадра, серединой на границе строк; без
 // картинок — подчёркнутая строка над границей.
 

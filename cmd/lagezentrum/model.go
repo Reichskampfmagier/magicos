@@ -30,6 +30,7 @@ type model struct {
 	set           settings
 	focus         focus
 	hover         focus // панель, над которой мышь была последней; noPanel — ни над какой
+	mouseY        int   // строка терминала, где мышь была в прошлый раз (motion)
 	menu          bool  // меню Alt+V (какие панели видны) открыто
 	menuSel       int   // выбранный пункт меню
 	help          bool  // подсказки сеткой (Ctrl+H зажата)
